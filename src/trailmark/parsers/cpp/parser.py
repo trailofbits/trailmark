@@ -21,6 +21,7 @@ from trailmark.models.nodes import (
 )
 from trailmark.parsers._binding_index import binding_scope, units_at
 from trailmark.parsers._bindings import guard_call
+from trailmark.parsers._c_exports import index_c_declarations
 from trailmark.parsers._common import (
     add_contains_edge,
     add_module_node,
@@ -95,6 +96,9 @@ class CppParser:
         source = Path(file_path).read_bytes()
         tree = self._parser.parse(source)
         graph = CodeGraph(language="cpp", root_path=file_path)
+        graph._parse_state.c_declarations[file_path] = index_c_declarations(  # noqa: SLF001
+            tree.root_node, self._parser.language, "cpp", source
+        )
         module_id = module_id_from_path(file_path)
         recovered, markers = recover_export_markers(self._parser, source, tree)
         recovered, declaration_markers = recover_declaration_markers(

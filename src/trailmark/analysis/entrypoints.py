@@ -49,6 +49,7 @@ import dataclasses
 import logging
 import re
 import tomllib
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +57,7 @@ from trailmark._path_glob import compile_path_glob
 from trailmark.analysis._elysia import detect_elysia_entrypoints
 from trailmark.analysis._entrypoint_declarations import DeclarationCache
 from trailmark.analysis._python_decorators import DecoratorFact, python_decorators
+from trailmark.models._parsing import CDeclarationIndex
 from trailmark.models.annotations import (
     AssetValue,
     EntrypointKind,
@@ -329,7 +331,7 @@ def _detect_framework_entrypoints(graph: CodeGraph) -> dict[str, EntrypointTag]:
     and Solidity visibility. Dispatch uses the source extension; shared C and
     Objective-C headers also use the node kind to select a detector.
     """
-    cache = _SourceCache(graph.language)
+    cache = _SourceCache(graph.language, graph._parse_state.c_declarations)  # noqa: SLF001
     cache.servlet_owners = {
         e.target_id: e.source_id for e in graph.edges if e.kind == EdgeKind.CONTAINS
     }
@@ -1261,13 +1263,17 @@ def _detect_objc(unit: CodeUnit) -> EntrypointTag | None:
 class _SourceCache:
     """Lazily reads and caches source files during a detection pass."""
 
-    def __init__(self, language: str | None = None) -> None:
+    def __init__(
+        self,
+        language: str | None = None,
+        prepared: Mapping[str, CDeclarationIndex] | None = None,
+    ) -> None:
         self.servlet_owners: dict[str, str] = {}
         self.servlet_bases: dict[str, list[str]] = {}
         self._lines: dict[str, list[str]] = {}
         self._scan_cache: dict[str, set[str]] = {}
         self._python_decorators: dict[str, list[DecoratorFact]] = {}
-        self.declarations = DeclarationCache(language)
+        self.declarations = DeclarationCache(language, prepared)
 
     def python_decorators(self, path: str) -> list[DecoratorFact]:
         if path not in self._python_decorators:
