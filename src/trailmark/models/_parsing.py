@@ -60,6 +60,20 @@ class CDeclarationIndex:
     facts: dict[tuple[int, int], CExportFacts]
 
 
+@dataclass(frozen=True)
+class CHeaderFacts:
+    """Include spellings and external prototypes of one file's unmodified parse.
+
+    ``digest`` is the SHA-256 of the bytes ``grammar`` parsed; header lookups
+    reuse the facts only for a file whose current bytes have that digest.
+    """
+
+    grammar: str
+    digest: bytes
+    includes: tuple[str | None, ...]
+    prototypes: frozenset[str]
+
+
 @dataclass
 class ParseState:
     references: dict[str, PendingReference] = field(default_factory=dict)
@@ -67,6 +81,7 @@ class ParseState:
     resolved_type_files: set[str] = field(default_factory=set)
     call_sites: dict[str, CallSite] = field(default_factory=dict)
     c_declarations: dict[str, CDeclarationIndex] = field(default_factory=dict)
+    c_headers: dict[str, CHeaderFacts] = field(default_factory=dict)
 
     def stage(self, edge: CodeEdge, reference: PendingReference) -> CodeEdge:
         key = str(next(_REFERENCE_IDS))
@@ -84,6 +99,7 @@ class ParseState:
         self.resolved_type_files.update(other.resolved_type_files)
         self.call_sites.update(other.call_sites)
         self.c_declarations.update(other.c_declarations)
+        self.c_headers.update(other.c_headers)
 
     def clear_references(self) -> None:
         self.references.clear()

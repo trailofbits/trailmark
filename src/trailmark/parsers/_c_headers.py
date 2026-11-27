@@ -1,10 +1,15 @@
 """Root-bounded header reads shared by one C directory parse."""
 
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
+from hashlib import sha256
 from pathlib import Path
 
 from tree_sitter import Node, Parser, Tree
+
+from trailmark.models._parsing import CHeaderFacts
+
+_MAX_HEADER_BYTES = 4 * 1024 * 1024
 
 _DIRECTIVES = frozenset({"preproc_def", "preproc_function_def", "preproc_call", "preproc_include"})
 
@@ -34,12 +39,34 @@ def _include_spelling(node: Node) -> str | None:
     return include.text.decode()[1:-1]
 
 
-class HeaderSources:
-    """Cache headers only for the current operation, including failed lookups."""
+def header_facts(grammar: str, source: bytes, root: Node) -> CHeaderFacts:
+    """Record what header lookups read from a tree, so they need not parse it again."""
+    return CHeaderFacts(
+        grammar,
+        sha256(source).digest(),
+        tuple(_include_spelling(node) for node in _directive_nodes(root)),
+        frozenset(_external_prototypes(root)),
+    )
 
-    def __init__(self, root: Path, parser: Parser) -> None:
+
+class HeaderSources:
+    """Cache headers only for the current operation, including failed lookups.
+
+    ``prepared`` maps canonical paths to facts recorded while parsing those
+    files with ``parser``'s grammar. A fact replaces a parse only when the file
+    passes the same checks as a read and its bytes still have the same digest.
+    """
+
+    def __init__(
+        self,
+        root: Path,
+        parser: Parser,
+        prepared: Mapping[Path, CHeaderFacts] | None = None,
+    ) -> None:
         self.root = root.resolve()
         self.parser = parser
+        self._prepared = prepared or {}
+        self._verified: dict[Path, CHeaderFacts | None] = {}
         self._headers: dict[Path, Tree | None] = {}
         self._directives: dict[int, tuple[Node, ...]] = {}
         self._conditions: dict[int, dict[int, bool]] = {}
@@ -83,9 +110,37 @@ class HeaderSources:
             return []
         path = resolved
         if path not in self._links:
-            root = self.get(path)
-            self._links[path] = self._include_paths(root, path) if root is not None else []
+            facts = self._facts(path)
+            if facts is not None:
+                self._links[path] = [
+                    target
+                    for spelling in facts.includes
+                    if (target := self._quoted_target(spelling, path)) is not None
+                ]
+            else:
+                root = self.get(path)
+                self._links[path] = self._include_paths(root, path) if root is not None else []
         return self._links[path]
+
+    def _facts(self, path: Path) -> CHeaderFacts | None:
+        """Prepared facts for a canonical path that ``get`` would read and parse."""
+        if path in self._headers or not path.is_relative_to(self.root):
+            return None
+        if path not in self._verified:
+            facts = self._prepared.get(path)
+            if facts is not None and self._digest(path) != facts.digest:
+                facts = None
+            self._verified[path] = facts
+        return self._verified[path]
+
+    @staticmethod
+    def _digest(path: Path) -> bytes | None:
+        try:
+            if not path.is_file() or path.stat().st_size > _MAX_HEADER_BYTES:
+                return None
+            return sha256(path.read_bytes()).digest()
+        except OSError:
+            return None
 
     def _include_paths(self, root: Node, path: Path) -> list[Path]:
         return [
@@ -95,18 +150,22 @@ class HeaderSources:
         ]
 
     def _quoted_include(self, node: Node, path: Path) -> Path | None:
-        spelling = _include_spelling(node)
+        return self._quoted_target(_include_spelling(node), path)
+
+    def _quoted_target(self, spelling: str | None, path: Path) -> Path | None:
         if spelling is None:
             return None
         for base in (path.parent, self.root):
             target = self.resolve(base / spelling)
-            if (
-                target is not None
-                and target.is_relative_to(self.root)
-                and self.get(target) is not None
-            ):
+            if target is not None and target.is_relative_to(self.root) and self._available(target):
                 return target
         return None
+
+    def _available(self, path: Path) -> bool:
+        resolved = self.resolve(path)
+        if resolved is not None and self._facts(resolved) is not None:
+            return True
+        return self.get(path) is not None
 
     def include(self, node: Node, path: Path) -> tuple[Path, Node] | None:
         """Find a quoted include beside its source, then at the analysis root."""
@@ -147,13 +206,19 @@ class HeaderSources:
         if resolved is None:
             return set()
         if resolved not in self._prototypes:
-            root = self.get(resolved)
-            self._prototypes[resolved] = _external_prototypes(root) if root is not None else set()
+            facts = self._facts(resolved)
+            if facts is not None:
+                self._prototypes[resolved] = set(facts.prototypes)
+            else:
+                root = self.get(resolved)
+                self._prototypes[resolved] = (
+                    _external_prototypes(root) if root is not None else set()
+                )
         return self._prototypes[resolved]
 
     def _read(self, path: Path) -> Tree | None:
         try:
-            if not path.is_file() or path.stat().st_size > 4 * 1024 * 1024:
+            if not path.is_file() or path.stat().st_size > _MAX_HEADER_BYTES:
                 return None
             source = path.read_bytes()
         except OSError:
