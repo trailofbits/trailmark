@@ -51,8 +51,15 @@ from trailmark.parsers.cpp._cast_receivers import (
     call_attributes,
     class_attributes,
 )
-from trailmark.parsers.cpp._declaration_markers import recover_declaration_markers
-from trailmark.parsers.cpp._export_markers import mark_recovered_classes, recover_export_markers
+from trailmark.parsers.cpp._declaration_markers import (
+    DeclarationMarker,
+    recover_declaration_markers,
+)
+from trailmark.parsers.cpp._export_markers import (
+    ExportMarker,
+    mark_recovered_classes,
+    recover_export_markers,
+)
 
 _BRANCH_NODE_TYPES = frozenset(
     {
@@ -106,10 +113,17 @@ class CppParser:
         )
         recovered, bodies = recover_block_bodies(self._parser, source, recovered)
         # A repaired body can expose a previously swallowed class boundary.
-        recovered, more_markers = recover_export_markers(self._parser, source, recovered)
-        markers = (*markers, *more_markers)
-        recovered, more_declarations = recover_declaration_markers(self._parser, source, recovered)
-        declaration_markers = (*declaration_markers, *more_declarations)
+        # Recovery is a pure function of (source, tree): when every pass above
+        # returned the original tree, repeating them cannot find anything new.
+        more_markers: tuple[ExportMarker, ...] = ()
+        more_declarations: tuple[DeclarationMarker, ...] = ()
+        if recovered is not tree:
+            recovered, more_markers = recover_export_markers(self._parser, source, recovered)
+            markers = (*markers, *more_markers)
+            recovered, more_declarations = recover_declaration_markers(
+                self._parser, source, recovered
+            )
+            declaration_markers = (*declaration_markers, *more_declarations)
         if more_markers or more_declarations:
             recovered, more_bodies = recover_block_bodies(self._parser, source, recovered)
             bodies = (*bodies, *more_bodies)
