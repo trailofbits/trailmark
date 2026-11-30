@@ -16,6 +16,7 @@ from tree_sitter import Parser
 from tree_sitter_language_pack import get_language
 
 from trailmark.analysis.proxies import ensure_proxy_nodes
+from trailmark.models._parsing import CHeaderFacts
 from trailmark.models.diagnostics import ParseDiagnostic
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
@@ -785,6 +786,7 @@ class _CrossFileTargets:
         self.included_files = included_files
         paths = {unit.location.file_path for unit in graph.nodes.values()}
         resolved = {path: str(Path(path).resolve()) for path in paths}
+        self.resolved = resolved
         self.files = {
             node_id: resolved[unit.location.file_path] for node_id, unit in graph.nodes.items()
         }
@@ -829,9 +831,20 @@ class _CrossFileTargets:
         if not isinstance(self.headers, HeaderSources):
             root = Path(self.graph.root_path)
             self.headers = HeaderSources(
-                root.parent if root.is_file() else root, Parser(get_language("cpp"))
+                root.parent if root.is_file() else root,
+                Parser(get_language("cpp")),
+                self._prepared_headers(),
             )
         return self.headers
+
+    def _prepared_headers(self) -> dict[Path, CHeaderFacts]:
+        """Facts the C++ grammar recorded for parsed files, by canonical path."""
+        prepared = {}
+        for path, facts in self.graph._parse_state.c_headers.items():  # noqa: SLF001
+            if facts.grammar == "cpp":
+                canonical = self.resolved.get(path)
+                prepared[Path(canonical or Path(path).resolve())] = facts
+        return prepared
 
     def external(self, source: str, name: str) -> bool:
         path = self.files[source]

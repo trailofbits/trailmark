@@ -7,20 +7,23 @@ import re
 from bisect import bisect_right
 from dataclasses import dataclass, replace
 
-from tree_sitter import Parser, Range, Tree
+from tree_sitter import Language, Node, Parser, Range, Tree
 
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import NodeKind
+from trailmark.parsers._binding_index import query_nodes
 from trailmark.parsers._common import node_text
 
-_OPAQUE = {
-    "comment",
-    "string_literal",
-    "char_literal",
-    "raw_string_literal",
-    "number_literal",
-    "system_lib_string",
-}
+_OPAQUE = frozenset(
+    {
+        "comment",
+        "string_literal",
+        "char_literal",
+        "raw_string_literal",
+        "number_literal",
+        "system_lib_string",
+    }
+)
 _TOKEN = re.compile(rb"[A-Za-z_]\w*|\.\.\.|[^\s]")
 _MARKER = re.compile(rb"[A-Z][A-Z0-9_]*\Z")
 _CONDITIONAL = re.compile(rb"\s*#\s*(if|ifdef|ifndef|else|elif|endif)\b")
@@ -42,15 +45,36 @@ class RecoveredBody:
     markers: tuple[tuple[int, int, str], ...]
 
 
-def _tokens(source: bytes, tree: Tree) -> list[_Token] | None:
-    opaque = []
-    pending = [tree.root_node]
-    while pending:
-        node = pending.pop()
-        if node.type in _OPAQUE:
-            opaque.append((node.start_byte, node.end_byte))
-        else:
-            pending.extend(node.named_children)
+def _captures(root: Node, language: Language | None, types: frozenset[str]) -> list[Node]:
+    """All nodes of the given named types; callers sort or collect them."""
+    return query_nodes(root, language, types)
+
+
+def _opaque_spans(tree: Tree, language: Language | None) -> list[tuple[int, int]]:
+    """Opaque spans that a walk stopping at each opaque node would collect."""
+    nodes = _captures(tree.root_node, language, _OPAQUE)
+    nodes.sort(key=lambda node: (node.start_byte, -node.end_byte))
+    spans: list[tuple[int, int]] = []
+    for node in nodes:
+        # A descendant lies within its ancestor, which sorts first.
+        nested = spans and node.end_byte <= spans[-1][1]
+        if (nested or node.start_byte == node.end_byte) and _inside_opaque(node):
+            continue
+        spans.append((node.start_byte, node.end_byte))
+    return spans
+
+
+def _inside_opaque(node: Node) -> bool:
+    parent = node.parent
+    while parent is not None:
+        if parent.type in _OPAQUE:
+            return True
+        parent = parent.parent
+    return False
+
+
+def _tokens(source: bytes, tree: Tree, language: Language | None) -> list[_Token] | None:
+    opaque = _opaque_spans(tree, language)
     opaque.sort()
     opaque_starts = [start for start, _ in opaque]
     directives = []
@@ -160,22 +184,13 @@ def recover_block_bodies(
 ) -> tuple[Tree, tuple[RecoveredBody, ...]]:
     if not original.root_node.has_error:
         return original, ()
-    tokens = _tokens(source, original)
-    if tokens is None:
-        return original, ()
-    positions = {token.start: index for index, token in enumerate(tokens)}
-    candidates = []
-    pending = [original.root_node]
-    while pending:
-        node = pending.pop()
-        pending.extend(node.named_children)
-        if node.type != "function_definition":
-            continue
+    language = parser.language
+    possible = []
+    for node in _captures(original.root_node, language, frozenset({"function_definition"})):
         body, declarator = node.child_by_field_name("body"), node.child_by_field_name("declarator")
         if (
             body is None
             or not body.has_error
-            or body.start_byte not in positions
             or declarator is None
             or declarator.type != "function_declarator"
             or declarator.has_error
@@ -188,6 +203,18 @@ def recover_block_bodies(
             and _MARKER.fullmatch(name.text or b"")
             and node.child_by_field_name("type") is None
         ):
+            continue
+        possible.append((node, body, declarator))
+    # Tokenizing the whole file is needed only for a definition with a broken body.
+    if not possible:
+        return original, ()
+    tokens = _tokens(source, original, language)
+    if tokens is None:
+        return original, ()
+    positions = {token.start: index for index, token in enumerate(tokens)}
+    candidates = []
+    for node, body, declarator in possible:
+        if body.start_byte not in positions:
             continue
         start = positions[body.start_byte]
         end = _physical_end(tokens, start)
@@ -230,12 +257,9 @@ def recover_block_bodies(
     bounded.included_ranges = ranges
     tree = bounded.parse(source)
     verified = set()
-    pending = [tree.root_node]
-    while pending:
-        node = pending.pop()
-        pending.extend(node.named_children)
+    for node in _captures(tree.root_node, language, frozenset({"function_definition"})):
         declarator = node.child_by_field_name("declarator")
-        if node.type == "function_definition" and not node.has_error and declarator is not None:
+        if not node.has_error and declarator is not None:
             nested = list(node.named_children)
             safe = True
             while nested:

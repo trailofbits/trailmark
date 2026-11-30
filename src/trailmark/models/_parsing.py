@@ -37,12 +37,51 @@ class PendingReference:
     enclosing: str | None = None
 
 
+@dataclass(frozen=True)
+class CExportFacts:
+    """Export syntax of one C-family callable declaration, independent of its unit."""
+
+    markers: tuple[str, ...]
+    qualified: bool
+    static: bool
+    extern_c: bool
+
+
+@dataclass(frozen=True)
+class CDeclarationIndex:
+    """Callable declarations of one file's unmodified parse, keyed by 1-based start point.
+
+    ``digest`` is the SHA-256 of the exact bytes that ``grammar`` parsed, so a
+    consumer can prove it would parse the same tree before reusing the facts.
+    """
+
+    grammar: str
+    digest: bytes
+    facts: dict[tuple[int, int], CExportFacts]
+
+
+@dataclass(frozen=True)
+class CHeaderFacts:
+    """Include spellings and external prototypes of one file's unmodified parse.
+
+    ``digest`` is the SHA-256 of the bytes ``grammar`` parsed; header lookups
+    reuse the facts only for a file whose current bytes have that digest.
+    """
+
+    grammar: str
+    digest: bytes
+    includes: tuple[str | None, ...]
+    prototypes: frozenset[str]
+
+
 @dataclass
 class ParseState:
     references: dict[str, PendingReference] = field(default_factory=dict)
     arguments: dict[str, dict[str, ArgumentScope]] = field(default_factory=dict)
     resolved_type_files: set[str] = field(default_factory=set)
     call_sites: dict[str, CallSite] = field(default_factory=dict)
+    c_declarations: dict[str, CDeclarationIndex] = field(default_factory=dict)
+    c_headers: dict[str, CHeaderFacts] = field(default_factory=dict)
 
     def stage(self, edge: CodeEdge, reference: PendingReference) -> CodeEdge:
         key = str(next(_REFERENCE_IDS))
@@ -59,6 +98,8 @@ class ParseState:
             self.arguments.setdefault(owner, {}).update(scopes)
         self.resolved_type_files.update(other.resolved_type_files)
         self.call_sites.update(other.call_sites)
+        self.c_declarations.update(other.c_declarations)
+        self.c_headers.update(other.c_headers)
 
     def clear_references(self) -> None:
         self.references.clear()

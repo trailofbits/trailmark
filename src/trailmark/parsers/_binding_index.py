@@ -48,6 +48,25 @@ def syntax_nodes(
     return nodes
 
 
+def _named_nodes(root: Node, types: frozenset[str]) -> list[Node]:
+    """Walk named nodes when no grammar is known to build a query."""
+    nodes = []
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        if node.type in types:
+            nodes.append(node)
+        pending.extend(reversed(node.named_children))
+    return nodes
+
+
+def query_nodes(root: Node, language: Language | None, types: frozenset[str]) -> list[Node]:
+    """All nodes of named ``types`` in ``root``'s subtree, root included, unordered."""
+    if language is None:
+        return _named_nodes(root, types)
+    return QueryCursor(_binding_query(language, types)).captures(root).get("binding", [])
+
+
 def _same_span_depth(node: Node) -> int:
     """Order ancestors before descendants even when they occupy the same span."""
     parent = node.parent

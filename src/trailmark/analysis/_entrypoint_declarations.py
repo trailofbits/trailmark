@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from hashlib import sha256
 from pathlib import Path
 
 from tree_sitter import Node, Parser
 from tree_sitter_language_pack import get_language
 
-from trailmark.models.nodes import CodeUnit, NodeKind, SourceLocation
+from trailmark.models._parsing import CDeclarationIndex, CExportFacts
+from trailmark.models.nodes import CodeUnit, SourceLocation
+from trailmark.parsers._c_exports import CALLABLE_NODES, c_export_facts, c_export_markers
 
 _LANGUAGES = {
     ".py": "python",
@@ -37,23 +41,7 @@ _LANGUAGES = {
     ".hh": "cpp",
     ".hxx": "cpp",
 }
-_CALLABLE_NODES = frozenset(
-    {
-        "function_definition",
-        "function_item",
-        "function_declaration",
-        "generator_function_declaration",
-        "function_expression",
-        "generator_function",
-        "arrow_function",
-        "method_definition",
-        "method_declaration",
-        "constructor_declaration",
-        "local_function_statement",
-        "method_signature",
-        "function_signature",
-    }
-)
+_CALLABLE_NODES = CALLABLE_NODES
 _ATTRIBUTES = frozenset(
     {"decorator", "annotation", "marker_annotation", "attribute", "attribute_item"}
 )
@@ -134,18 +122,43 @@ class DeclarationCache:
     attributes from a neighbouring declaration, an enclosing class, or a body.
     """
 
-    def __init__(self, language: str | None = None) -> None:
+    def __init__(
+        self,
+        language: str | None = None,
+        prepared: Mapping[str, CDeclarationIndex] | None = None,
+    ) -> None:
         self._files: dict[str, dict[tuple[int, int], Node]] = {}
         self._exports: dict[str, _ModuleExports] = {}
         self._ecmascript_roots: dict[str, Node] = {}
         self._language = language
+        self._prepared = prepared or {}
+        self._facts: dict[str, dict[tuple[int, int], CExportFacts] | None] = {}
 
-    def _load(self, path: str) -> None:
-        declarations: dict[tuple[int, int], Node] = {}
+    def _grammar(self, path: str) -> str | None:
         extension = Path(path).suffix.lower()
         language = _LANGUAGES.get(extension)
         if extension == ".h" and self._language in {"c", "cpp"}:
             language = self._language
+        return language
+
+    def _prepared_facts(self, path: str) -> dict[tuple[int, int], CExportFacts] | None:
+        """Reuse the parser's facts only when this cache would parse the same tree."""
+        if path not in self._facts:
+            index = self._prepared.get(path)
+            facts = None
+            if index is not None and index.grammar == self._grammar(path):
+                try:
+                    source = Path(path).read_bytes()
+                except OSError:
+                    source = b""
+                if sha256(source).digest() == index.digest:
+                    facts = index.facts
+            self._facts[path] = facts
+        return self._facts[path]
+
+    def _load(self, path: str) -> None:
+        declarations: dict[tuple[int, int], Node] = {}
+        language = self._grammar(path)
         pending = [] if language is None else _parse_roots(path, language)
         if language in _ECMASCRIPT:
             self._exports[path] = _index_exports(pending[0], path)
@@ -170,15 +183,7 @@ class DeclarationCache:
         path = unit.location.file_path
         if path not in self._files:
             self._load(path)
-        declarations = self._files[path]
-        line = unit.location.start_line
-        column = unit.location.start_col
-        if column is not None:
-            return declarations.get((line, column))
-        # Imported/manual graphs can omit columns. Only use an unambiguous
-        # declaration; a line may contain several independent methods.
-        candidates = [node for (row, _), node in declarations.items() if row == line]
-        return candidates[0] if len(candidates) == 1 else None
+        return _at(self._files[path], unit.location)
 
     def decorators(self, unit: CodeUnit) -> list[str]:
         node = self._declaration(unit)
@@ -248,60 +253,13 @@ class DeclarationCache:
 
     def c_export_markers(self, unit: CodeUnit) -> list[str]:
         """Inspect actual export attributes and C linkage, excluding literals."""
-        node = self._declaration(unit)
-        if node is None:
-            return []
-        result: list[str] = []
-        pending = [node]
-        while pending:
-            current = pending.pop()
-            if current.type in {"attribute_specifier", "ms_declspec_modifier"}:
-                result.append(_text(current))
-            else:
-                pending.extend(
-                    child
-                    for child in current.named_children
-                    if child.type
-                    in {
-                        "function_declarator",
-                        "pointer_declarator",
-                        "reference_declarator",
-                        "parenthesized_declarator",
-                        "attributed_declarator",
-                        "attribute_specifier",
-                        "ms_declspec_modifier",
-                    }
-                )
-        # Class members retain C++ linkage even inside an extern "C" block.
-        # A qualified definition may be an out-of-class member; without type
-        # resolution, do not infer C linkage for it from an enclosing block.
-        declarator = node.child_by_field_name("declarator")
-        while declarator is not None:
-            if declarator.type == "qualified_identifier":
-                return result
-            declarator = declarator.child_by_field_name("declarator")
-        if unit.kind == NodeKind.METHOD:
-            return result
-        if any(
-            child.type == "storage_class_specifier" and _text(child) == "static"
-            for child in node.named_children
-        ):
-            return result
-        owner = node.parent
-        while owner is not None:
-            if owner.type in _CALLABLE_NODES or owner.type in {
-                "class_specifier",
-                "struct_specifier",
-                "union_specifier",
-            }:
-                break
-            if owner.type == "linkage_specification":
-                value = owner.child_by_field_name("value")
-                if value is not None and _text(value) == '"C"':
-                    result.append('extern "C"')
-                break
-            owner = owner.parent
-        return result
+        prepared = self._prepared_facts(unit.location.file_path)
+        if prepared is not None:
+            facts = _at(prepared, unit.location)
+        else:
+            node = self._declaration(unit)
+            facts = c_export_facts(node) if node is not None else None
+        return [] if facts is None else c_export_markers(facts, unit.kind)
 
     def is_swift_main(self, unit: CodeUnit) -> bool:
         """Match a type main method declared directly inside an @main type."""
@@ -328,6 +286,17 @@ class DeclarationCache:
 
 def _text(node: Node) -> str:
     return (node.text or b"").decode("utf-8", errors="replace")
+
+
+def _at[T](declarations: Mapping[tuple[int, int], T], location: SourceLocation) -> T | None:
+    line = location.start_line
+    column = location.start_col
+    if column is not None:
+        return declarations.get((line, column))
+    # Imported/manual graphs can omit columns. Only use an unambiguous
+    # declaration; a line may contain several independent methods.
+    candidates = [item for (row, _), item in declarations.items() if row == line]
+    return candidates[0] if len(candidates) == 1 else None
 
 
 def _parse_roots(path: str, language: str) -> list[Node]:
