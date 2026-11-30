@@ -7,13 +7,26 @@ from tree_sitter import Node
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import NodeKind
-from trailmark.parsers._binding_index import syntax_nodes
+from trailmark.parsers._binding_index import child_syntax_nodes
 from trailmark.parsers._bindings import lexical_declaration
 from trailmark.parsers._c_headers import function_prototype_name
 from trailmark.parsers._common import make_location, node_text
 
 _SCOPES = frozenset(
     {"translation_unit", "function_definition", "compound_statement", "for_statement"}
+)
+# Parents from which _value_context can continue; it rejects any other parent.
+_VALUE_PARENTS = frozenset(
+    {
+        "argument_list",
+        "init_declarator",
+        "assignment_expression",
+        "parenthesized_expression",
+        "initializer_list",
+        "pointer_expression",
+        "initializer_pair",
+        "cast_expression",
+    }
 )
 _DECLARATIONS = (
     ("declaration", "declarator"),
@@ -22,6 +35,11 @@ _DECLARATIONS = (
     ("type_definition", "declarator"),
     ("enumerator", "name"),
 )
+
+
+# Syntax this module queries in a whole file: its scope index and value candidates.
+REFERENCE_SYNTAX = _SCOPES | {name for name, _ in _DECLARATIONS}
+REFERENCE_CANDIDATES = ("identifier", _VALUE_PARENTS)
 
 
 def collect_function_references(root: Node, module: str, graph: CodeGraph) -> None:
@@ -35,7 +53,7 @@ def collect_function_references(root: Node, module: str, graph: CodeGraph) -> No
         unit for unit in graph.nodes.values() if unit.kind in {NodeKind.FUNCTION, NodeKind.METHOD}
     ]
     local = {unit.name: unit.id for unit in units if unit.kind == NodeKind.FUNCTION}
-    for node in syntax_nodes(root, frozenset({"identifier"})):
+    for node in child_syntax_nodes(root, "identifier", _VALUE_PARENTS):
         context = _value_context(node)
         if context is None:
             continue

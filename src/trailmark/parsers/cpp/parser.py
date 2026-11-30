@@ -19,9 +19,9 @@ from trailmark.models.nodes import (
     Parameter,
     TypeRef,
 )
-from trailmark.parsers._binding_index import binding_scope, units_at
-from trailmark.parsers._bindings import guard_call
-from trailmark.parsers._c_exports import index_c_declarations
+from trailmark.parsers._binding_index import binding_scope, index_tree, units_at
+from trailmark.parsers._bindings import guard_call, scope_syntax
+from trailmark.parsers._c_exports import CALLABLE_NODES, index_c_declarations
 from trailmark.parsers._c_headers import header_facts
 from trailmark.parsers._common import (
     add_contains_edge,
@@ -43,9 +43,14 @@ from trailmark.parsers._declarations import (
     resolve_local_method_calls,
 )
 from trailmark.parsers._evidence import collect_source_evidence
+from trailmark.parsers._exceptions import exception_syntax
 from trailmark.parsers._nesting import bounded_nesting
-from trailmark.parsers._walk import walk_owned
-from trailmark.parsers.c._references import collect_function_references
+from trailmark.parsers._walk import owned_syntax, walk_owned
+from trailmark.parsers.c._references import (
+    REFERENCE_CANDIDATES,
+    REFERENCE_SYNTAX,
+    collect_function_references,
+)
 from trailmark.parsers.cpp._block_macros import mark_recovered_bodies, recover_block_bodies
 from trailmark.parsers.cpp._cast_receivers import (
     bind_cast_calls,
@@ -88,6 +93,20 @@ _CPP_TYPE_NODES = frozenset(
 )
 
 
+_DEFERRED_TYPES = frozenset({"lambda_expression", "class_specifier", "struct_specifier"})
+_DEFERRED_BOUNDARIES = _DEFERRED_TYPES | {"function_definition"}
+_INDEXED_SYNTAX = (
+    CALLABLE_NODES
+    | {"class_specifier", "type_identifier", "call_expression"}
+    | _BRANCH_NODE_TYPES
+    | _THROW_TYPES
+    | _DEFERRED_BOUNDARIES
+    | scope_syntax("cpp")
+    | REFERENCE_SYNTAX
+    | exception_syntax("cpp")
+)
+
+
 class CppParser:
     """Parses C++ source files into CodeGraph using tree-sitter."""
 
@@ -104,6 +123,8 @@ class CppParser:
         source = Path(file_path).read_bytes()
         tree = self._parser.parse(source)
         graph = CodeGraph(language="cpp", root_path=file_path)
+        # One query traversal serves the whole-file and per-body syntax queries below.
+        index_tree(tree.root_node, _INDEXED_SYNTAX, (REFERENCE_CANDIDATES,))
         graph._parse_state.c_declarations[file_path] = index_c_declarations(  # noqa: SLF001
             tree.root_node, self._parser.language, "cpp", source
         )
@@ -847,12 +868,14 @@ def _extract_deferred_callables(
     calls: list[tuple[str, Node]],
 ) -> None:
     if body is not None:
-        for deferred in walk_owned(
-            body,
-            boundaries=frozenset(
-                {"lambda_expression", "class_specifier", "struct_specifier", "function_definition"}
-            ),
-        ):
+        # owned_syntax finds the same boundaries in the same pre-order without
+        # visiting every node; walk_owned still enters a root that is a boundary.
+        deferred_nodes = (
+            walk_owned(body, boundaries=_DEFERRED_BOUNDARIES)
+            if body.type in _DEFERRED_BOUNDARIES
+            else owned_syntax(body, _DEFERRED_TYPES, boundaries=_DEFERRED_BOUNDARIES)
+        )
+        for deferred in deferred_nodes:
             if deferred.type == "lambda_expression":
                 _extract_function(
                     deferred,
@@ -909,6 +932,7 @@ def _function_unit(
             skip_types=frozenset(
                 {"lambda_expression", "class_specifier", "struct_specifier", "function_definition"}
             ),
+            named_types=True,
         )
 
     complexity = compute_complexity(branches)
@@ -969,4 +993,5 @@ def _collect_captures(
             branches,
             exception_types,
             calls,
+            named_types=True,
         )
