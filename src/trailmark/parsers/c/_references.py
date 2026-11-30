@@ -53,25 +53,28 @@ def collect_function_references(root: Node, module: str, graph: CodeGraph) -> No
         unit for unit in graph.nodes.values() if unit.kind in {NodeKind.FUNCTION, NodeKind.METHOD}
     ]
     local = {unit.name: unit.id for unit in units if unit.kind == NodeKind.FUNCTION}
+    spans = [
+        (
+            (unit.location.start_line, unit.location.start_col or 0),
+            (unit.location.end_line, unit.location.end_col or 0),
+            unit.location.end_line - unit.location.start_line,
+            unit,
+        )
+        for unit in units
+    ]
     for node in child_syntax_nodes(root, "identifier", _VALUE_PARENTS):
         context = _value_context(node)
         if context is None:
             continue
         location = make_location(node, graph.nodes[module].location.file_path)
-        enclosing = [
-            unit
-            for unit in units
-            if (
-                (unit.location.start_line, unit.location.start_col or 0)
-                <= (location.start_line, location.start_col or 0)
-                <= (unit.location.end_line, unit.location.end_col or 0)
-            )
-        ]
-        owner = min(
-            enclosing,
-            key=lambda unit: unit.location.end_line - unit.location.start_line,
-            default=graph.nodes[module],
-        )
+        # The innermost enclosing callable by line span; the first one wins ties,
+        # as min() would.
+        point = (location.start_line, location.start_col or 0)
+        owner = graph.nodes[module]
+        best: int | None = None
+        for start, end, size, unit in spans:
+            if start <= point <= end and (best is None or size < best):
+                owner, best = unit, size
         name = node_text(node)
         if name in {parameter.name for parameter in owner.parameters}:
             continue

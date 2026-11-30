@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import replace
 from pathlib import Path
 
 from tree_sitter import Node
 
+from trailmark.models._replace import replace
 from trailmark.models.edges import CodeEdge, EdgeConfidence
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import CodeUnit
