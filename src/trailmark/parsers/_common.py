@@ -578,11 +578,7 @@ def _generic_parameter_block(text: str) -> str | None:
         if template is not None:
             return template.group("params")
 
-    brace = text.find("{")
-    header = text if brace < 0 else text[:brace]
-    arrow_index = header.find("=>")
-    if arrow_index >= 0:
-        header = header[:arrow_index]
+    header = text.partition("{")[0].partition("=>")[0]
     if "<" not in header and "[" not in header:
         return None
     leading = re.search(r"^\s*(?:[\w@[\]().,\"']+\s+)*<", header)
