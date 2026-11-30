@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from trailmark import __version__
+from trailmark._progress import analysis_progress
 from trailmark.diagram import add_diagram_arguments, build_engine, render_diagram
 from trailmark.models.binary import BinaryImportOptions, BinaryLimits, BinarySelection
 from trailmark.models.graph import CodeGraph
@@ -150,6 +151,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--json",
         action="store_true",
         help="Print the summary as JSON (graph and resolution output already use JSON)",
+    )
+    analyze.add_argument(
+        "--no-progress",
+        action="store_true",
+        help="Disable the progress indicator on stderr (automatically hidden outside terminals)",
     )
 
     diff_cmd = subparsers.add_parser(
@@ -350,13 +356,14 @@ def _run_analyze(args: argparse.Namespace) -> None:
     """Execute the analyze subcommand."""
     if args.json and args.complexity is not None:
         raise ValueError("--json cannot be combined with --complexity")
-    engine = QueryEngine.from_directory(
-        args.path,
-        language=args.language,
-        allow_empty=args.allow_empty,
-        strict=args.strict,
-        source_policy=_source_policy(args),
-    )
+    with analysis_progress(enabled=not args.no_progress):
+        engine = QueryEngine.from_directory(
+            args.path,
+            language=args.language,
+            allow_empty=args.allow_empty,
+            strict=args.strict,
+            source_policy=_source_policy(args),
+        )
 
     if args.resolution:
         print(json.dumps(engine.call_resolution(), indent=2))

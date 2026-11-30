@@ -8,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
+from trailmark._progress import report_progress
 from trailmark.analysis.links import apply_repository_links
 from trailmark.analysis.proxies import ensure_proxy_nodes, materialize_type_use_edges
 from trailmark.models.constraints import CallSite
@@ -182,9 +183,11 @@ def parse_directory(
     if not root.is_dir():
         msg = f"Not a directory: {path}"
         raise ValueError(msg)
+    report_progress(f"Discovering source files: {path}")
     manifest = SourcePolicy((SourceRoot(path, "root"),)).discover()
     files = cast(list[dict[str, str]], manifest["files"])
     selected = [f["path"] for f in files if f["status"] == "inspected" and f["unit"] == "file"]
+    report_progress("Selecting source languages")
     languages = _resolve_directory_languages(
         path, language, allow_empty=allow_empty, selected_files=selected
     )
@@ -334,10 +337,12 @@ def parse_roots(
     policy: SourcePolicy, language: str = "auto", *, allow_empty: bool = False, strict: bool = False
 ) -> CodeGraph:
     """Parse explicit roots once, retaining root identity and effective policy."""
+    report_progress("Discovering source files across selected roots")
     manifest = policy.discover()
     files = cast(list[dict[str, str]], manifest["files"])
     merged = CodeGraph(language="polyglot", root_path=os.path.abspath(policy.roots[0].path))
     for selected in policy.roots:
+        report_progress(f"Selecting source languages: {selected.name}")
         paths = [
             str(f["path"])
             for f in files
@@ -362,6 +367,7 @@ def parse_roots(
     merged.source_policy = manifest
     from trailmark.parsers.php._includes import link_php_includes
 
+    report_progress("Linking source roots")
     link_php_includes(merged)
     if len(policy.roots) > 1 and merged.source_file_counts.get("python"):
         from trailmark.parsers.python.parser import link_cross_root_imports
@@ -468,14 +474,19 @@ def _merge_language_graphs(path: str, languages: list[str]) -> CodeGraph:
     """Parse ``path`` with each language parser and merge into one graph."""
     if len(languages) == 1:
         # Single-language directory parses also apply repository links and proxies.
+        report_progress(f"Loading {languages[0]} parser")
         graph = _get_parser(languages[0]).parse_directory(path)
+        report_progress("Applying repository links")
         apply_repository_links(graph, path)
+        report_progress("Resolving external references")
         return ensure_proxy_nodes(graph)
 
     merged = CodeGraph(language="polyglot", root_path=str(Path(path).resolve()))
     node_languages: dict[str, str] = {}
     for lang in languages:
+        report_progress(f"Loading {lang} parser")
         sub = _get_parser(lang).parse_directory(path)
+        report_progress(f"Merging {lang} graph")
         # Resolve local type uses before another language can introduce an
         # unrelated same-named type. Calls stay raw until after graph merging.
         materialize_type_use_edges(sub)
@@ -496,6 +507,7 @@ def _merge_language_graphs(path: str, languages: list[str]) -> CodeGraph:
     c_family_ids = {
         node_id for node_id, lang in node_languages.items() if lang in {"c", "cpp", "objc"}
     }
+    report_progress("Linking language graphs")
     link_cross_file_calls(merged, eligible_ids=c_family_ids)
     if any(lang in {"javascript", "typescript"} for lang in languages):
         from trailmark.parsers._ecmascript import bind_imported_constructors
@@ -503,7 +515,9 @@ def _merge_language_graphs(path: str, languages: list[str]) -> CodeGraph:
         bind_imported_constructors(merged)
     # merge() doesn't touch `language`; preserve the polyglot marker.
     merged.language = "polyglot"
+    report_progress("Applying repository links")
     apply_repository_links(merged, path)
+    report_progress("Resolving external references")
     return ensure_proxy_nodes(merged)
 
 

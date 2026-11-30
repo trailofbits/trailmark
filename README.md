@@ -122,6 +122,10 @@ summary includes selected languages and inspected file counts; use
 Graph JSON includes the exporting Trailmark version and an export schema version
 (v0.7+); compare snapshots built with the same Trailmark version and languages.
 
+`analyze` shows progress on terminal stderr, including the current phase, file
+counts, filename, and elapsed time. Use `--no-progress` to hide it; redirected
+stderr stays quiet. See the [CLI reference](https://github.com/trailofbits/trailmark/blob/main/docs/cli.md#trailmark-analyze).
+
 The same questions from Python:
 
 ```python
