@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
 from hashlib import sha256
 from pathlib import Path
 
@@ -9,6 +10,7 @@ import pytest
 from tree_sitter import Range
 from tree_sitter_language_pack import get_parser
 
+from trailmark.models._parsing import CHeaderFacts
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import (
@@ -20,6 +22,8 @@ from trailmark.models.nodes import (
     TypeRef,
 )
 from trailmark.parsers._common import (
+    _DIRECTORY_SOURCES,
+    _CrossFileTargets,
     _generic_parameter_block,
     _parse_type_parameter,
     _split_top_level,
@@ -33,6 +37,56 @@ from trailmark.parsers._common import (
     parse_directory,
     walk_source_files,
 )
+
+
+@pytest.mark.mutation_fast
+def test_directory_source_plan_cannot_change_during_a_parse(tmp_path: Path) -> None:
+    path = tmp_path / "source.cpp"
+    with directory_sources(str(tmp_path), {str(path): "cpp"}):
+        plan = _DIRECTORY_SOURCES.get()
+        assert plan is not None
+        with pytest.raises(FrozenInstanceError):
+            plan.root = tmp_path / "elsewhere"  # ty: ignore[invalid-assignment]
+
+
+@pytest.mark.mutation_fast
+def test_cross_file_linker_prepares_only_cpp_facts_for_files_with_or_without_nodes(
+    tmp_path: Path,
+) -> None:
+    indexed = tmp_path / "indexed.cpp"
+    unindexed = tmp_path / "unindexed.h"
+    other_grammar = tmp_path / "other.c"
+    sources = {
+        indexed: b"void indexed() {}\n",
+        unindexed: b"extern int declared();\n",
+        other_grammar: b"extern int other(void);\n",
+    }
+    for path, source in sources.items():
+        path.write_bytes(source)
+    facts = {
+        str(path): CHeaderFacts(
+            grammar="c" if path == other_grammar else "cpp",
+            digest=sha256(source).digest(),
+            includes=(),
+            prototypes=frozenset({path.stem}),
+        )
+        for path, source in sources.items()
+    }
+    unit = CodeUnit(
+        "indexed:indexed",
+        "indexed",
+        NodeKind.FUNCTION,
+        SourceLocation(str(indexed), 1, 1),
+    )
+    graph = CodeGraph(nodes={unit.id: unit}, language="cpp", root_path=str(tmp_path))
+    graph._parse_state.c_headers.update(facts)  # noqa: SLF001 - inspect the linker's parse cache
+
+    prepared = _CrossFileTargets(graph, None)._prepared_headers()  # noqa: SLF001
+
+    assert prepared == {
+        indexed.resolve(): facts[str(indexed)],
+        unindexed.resolve(): facts[str(unindexed)],
+    }
 
 
 @pytest.mark.mutation_fast
