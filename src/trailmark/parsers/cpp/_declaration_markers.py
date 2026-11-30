@@ -150,9 +150,8 @@ def _template(node: Node, source: bytes) -> bool:
 
 
 def _constructor(node: Node, source: bytes, annotations: Callable[[], set[bytes]]) -> bool:
-    known = annotations()
-    if node.text not in known:
-        return False
+    # Every check is pure; the structural ones run first so that the
+    # whole-file annotation scan is needed only for a plausible position.
     declaration = node.parent
     if declaration is None or declaration.type not in {
         "declaration",
@@ -168,6 +167,9 @@ def _constructor(node: Node, source: bytes, annotations: Callable[[], set[bytes]
         ancestor = ancestor.parent
     name = ancestor.child_by_field_name("name") if ancestor is not None else None
     if name is None or name.type != "type_identifier":
+        return False
+    known = annotations()
+    if node.text not in known:
         return False
     following = b"|".join(re.escape(marker) for marker in sorted(known))
     return (

@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import cast
 
+from trailmark._paths import lower_suffix
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.entrypoints import EntrypointEvidence
 from trailmark.models.graph import CodeGraph, source_manifests
@@ -44,7 +45,8 @@ def discover_entrypoint_candidates(graph: CodeGraph) -> None:
     discover_callable_references(graph)
     discover_pyramid_includes(graph)
     index = _ReferenceIndex(graph)
-    edges = set(graph.edges)
+    # Hashing every edge is needed only once a declarative literal resolves.
+    edges: set[CodeEdge] | None = None
     owners: dict[str, list[CodeUnit]] = {}
     for unit in graph.nodes.values():
         owners.setdefault(unit.location.file_path, []).append(unit)
@@ -106,6 +108,8 @@ def discover_entrypoint_candidates(graph: CodeGraph) -> None:
                         ("symbol", literal.value),
                     ),
                 )
+                if edges is None:
+                    edges = set(graph.edges)
                 if edge not in edges:
                     edges.add(edge)
                     graph.edges.append(edge)
@@ -115,7 +119,7 @@ def _declarative_files(graph: CodeGraph) -> list[str]:
     files = {
         node.location.file_path
         for node in graph.nodes.values()
-        if Path(node.location.file_path).suffix.lower() in _DECLARATIVE_EXTENSIONS
+        if lower_suffix(node.location.file_path) in _DECLARATIVE_EXTENSIONS
     }
     for file in [
         file
@@ -125,7 +129,7 @@ def _declarative_files(graph: CodeGraph) -> list[str]:
         if (
             file["status"] == "unparsed"
             and file["unit"] == "file"
-            and Path(file["path"]).suffix.lower() in _DECLARATIVE_EXTENSIONS
+            and lower_suffix(file["path"]) in _DECLARATIVE_EXTENSIONS
         ):
             files.add(file["path"])
     return sorted(files)
@@ -173,7 +177,7 @@ class _ReferenceIndex:
     def resolve(self, value: str, location: SourceLocation) -> tuple[list[str], bool] | None:
         """Return possible targets and whether their qualifier/base is exact."""
         normalized_path = value.replace("\\", "/").rsplit("::", 1)[-1]
-        if Path(normalized_path).suffix.lower() in self.extensions:
+        if lower_suffix(normalized_path) in self.extensions:
             if "://" in value or any(char in value for char in "*?["):
                 return None
             anchored = Path(normalized_path)

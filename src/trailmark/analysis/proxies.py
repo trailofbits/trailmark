@@ -228,10 +228,35 @@ def _proxy_id(kind: str, raw_symbol: str) -> str:
     return f"{_PROXY_MODULE}.{kind}:{_escape_proxy_symbol(raw_symbol)}"
 
 
+_SYMBOL_BYTES = frozenset(b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_.@$:-")
+# Map every byte outside the symbol alphabet to a space, the separator of bytes.split().
+_SYMBOL_SPACES = bytes(byte if byte in _SYMBOL_BYTES else 32 for byte in range(256))
+
+
 def _escape_proxy_symbol(raw_symbol: str) -> str:
+    """Replace each whitespace run, then each run outside the symbol alphabet, with ``_``.
+
+    Unresolved C++ call targets can be whole chained expressions, so their
+    total length grows quadratically with chain length. Regex substitution
+    with a match every few characters is slow, so this uses C-level
+    split/join, which collapse runs the same way: ``str.split()`` splits on
+    exactly the characters ``\\s`` matches, and the stripped text has no
+    leading or trailing whitespace. Non-ASCII text keeps the regex.
+    """
     text = raw_symbol.strip() or "unknown"
-    text = re.sub(r"\s+", "_", text)
-    return re.sub(r"[^0-9A-Za-z_.@$:-]+", "_", text)
+    text = "_".join(text.split())
+    if not text.isascii():
+        return re.sub(r"[^0-9A-Za-z_.@$:-]+", "_", text)
+    mapped = text.encode("ascii").translate(_SYMBOL_SPACES)
+    words = mapped.split()
+    if not words:
+        return "_"
+    escaped = b"_".join(words)
+    if mapped[0] == 32:
+        escaped = b"_" + escaped
+    if mapped[-1] == 32:
+        escaped += b"_"
+    return escaped.decode("ascii")
 
 
 def _type_index(graph: CodeGraph) -> dict[str, str | None]:
