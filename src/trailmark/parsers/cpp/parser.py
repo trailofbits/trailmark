@@ -188,6 +188,7 @@ class CppParser:
             dir_path,
             _EXTENSIONS,
             link_calls=_link_cpp_calls,
+            parser_factory=CppParser,
         )
 
 
