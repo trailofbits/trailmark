@@ -690,6 +690,12 @@ def test_analyze_defaults_match_docs() -> None:
     assert complexity.default is None
     assert "-c" in complexity.option_strings
     assert "The default is `python`" in _flat("docs/cli.md")
+    assert _find_option(analyze, "--no-progress").default is False
+    cli_doc = _flat("docs/cli.md")
+    assert "When stderr is a terminal" in cli_doc
+    assert "completed/total file counts for that language in the current source root" in cli_doc
+    assert "Progress never appears in stdout" in cli_doc
+    assert "`analyze` shows progress on terminal stderr" in _flat("README.md")
 
 
 # ── Python API ─────────────────────────────────────────────────────────

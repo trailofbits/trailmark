@@ -24,7 +24,7 @@ in the analysis summary; selecting one language does not cover the others.
 ## `trailmark analyze`
 
 ```bash
-trailmark analyze [--language LANG] [--allow-empty] [--json] [--summary | --complexity N | --resolution] PATH
+trailmark analyze [--language LANG] [--allow-empty] [--no-progress] [--json] [--summary | --complexity N | --resolution] PATH
 ```
 
 Parses `PATH` and prints the graph. `--summary`, `--complexity`, and `--resolution`
@@ -37,6 +37,17 @@ are mutually exclusive.
 | `--complexity N`, `-c N` | One line per function with cyclomatic complexity &ge; `N`: ID, complexity, and `file:line` |
 | `--resolution` | Call-resolution report as JSON; see [Call resolution](call-resolution.md) |
 | `--json` | With `--summary`, the same object as `QueryEngine.summary()` as JSON (v0.7+); graph and resolution output already use JSON |
+| `--no-progress` | Disable the terminal progress indicator |
+
+When stderr is a terminal, `analyze` shows an animated progress indicator with
+elapsed time and the current phase. While parsing, it shows the language,
+completed/total file counts for that language in the current source root, and
+the current filename. Counts measure files, not total analysis time; linking,
+entrypoint detection, and indexing continue after parsing finishes. The
+indicator keeps animating during those phases and clears when analysis ends,
+including on errors. Use `--no-progress` to hide it. Redirected stderr and
+`TERM=dumb` disable it automatically. Progress never appears in stdout, so JSON
+output can be redirected while progress remains visible in the terminal.
 
 `--summary --json` writes only the summary object to stdout, including
 `languages`, `source_files`, and `source_file_counts`. It does not include the

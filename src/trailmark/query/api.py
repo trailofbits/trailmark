@@ -8,6 +8,7 @@ from typing import Any
 
 import trailmark.parse as _parse_api
 from trailmark import __version__
+from trailmark._progress import report_progress
 from trailmark.analysis.augment import augment_from_sarif, augment_from_weaudit
 from trailmark.analysis.binary import augment_from_binary_graph
 from trailmark.analysis.diff import compute_diff
@@ -83,8 +84,11 @@ class QueryEngine:
             source_policy=source_policy,
         )
         if detect_entrypoints_:
+            report_progress("Detecting entrypoints")
             graph.entrypoints.update(detect_entrypoints(graph, path))
+            report_progress("Discovering entrypoint candidates")
             discover_entrypoint_candidates(graph)
+        report_progress("Indexing graph")
         store = GraphStore(graph)
         return cls(store)
 

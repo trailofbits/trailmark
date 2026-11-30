@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 from tree_sitter import Parser
 from tree_sitter_language_pack import get_language
 
+from trailmark._progress import report_progress
 from trailmark.analysis.proxies import ensure_proxy_nodes
 from trailmark.models.diagnostics import ParseDiagnostic
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
@@ -236,12 +237,16 @@ def parse_directory(
 
     merged = CodeGraph(language=language, root_path=dir_path)
     inspected = 0
+    total = sum(owner == language for owner in sources.owners.values())
     for fpath in walk_source_files(dir_path, extensions):
         if sources.owners.get(_absolute_lexical_path(Path(fpath))) != language:
             continue
+        relative = os.path.relpath(fpath, dir_path)
+        report_progress(f"Parsing {language} [{inspected}/{total} files]: {relative}")
         file_graph = _parse_with_diagnostics(parse_file_fn, fpath, language)
         merged.merge(file_graph)
         inspected += 1
+    report_progress(f"Linking {language} graph [{inspected}/{total} files parsed]: {dir_path}")
     coverage_language = "c_sharp" if language == "csharp" else language
     merged.source_file_counts = {coverage_language: inspected}
     link_type_relationships(merged)
