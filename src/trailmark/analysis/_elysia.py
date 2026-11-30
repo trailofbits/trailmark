@@ -8,10 +8,10 @@ is mounted or listening. No calls are invented for route registration itself.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 
 from tree_sitter import Node
 
+from trailmark._paths import lower_suffix
 from trailmark.analysis._entrypoint_declarations import DeclarationCache
 from trailmark.models.annotations import AssetValue, EntrypointKind, EntrypointTag, TrustLevel
 from trailmark.models.entrypoints import EntrypointEvidence
@@ -94,7 +94,7 @@ def detect_elysia_entrypoints(
     files: dict[str, dict[tuple[int, int | None], CodeUnit]] = {}
     for unit in graph.nodes.values():
         path = unit.location.file_path
-        if Path(path).suffix.lower() in _EXTENSIONS:
+        if lower_suffix(path) in _EXTENSIONS:
             units = files.setdefault(path, {})
             if unit.kind in {NodeKind.FUNCTION, NodeKind.METHOD}:
                 units[(unit.location.start_line, unit.location.start_col)] = unit

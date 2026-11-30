@@ -54,6 +54,7 @@ from pathlib import Path
 from typing import Any
 
 from trailmark._path_glob import compile_path_glob
+from trailmark._paths import lower_suffix
 from trailmark.analysis._elysia import detect_elysia_entrypoints
 from trailmark.analysis._entrypoint_declarations import DeclarationCache
 from trailmark.analysis._python_decorators import DecoratorFact, python_decorators
@@ -349,7 +350,7 @@ def _detect_framework_entrypoints(graph: CodeGraph) -> dict[str, EntrypointTag]:
         tag = _detect_for_unit(cache, unit, path, graph)
         if tag is not None:
             result[node_id] = tag
-        if Path(path).suffix.lower() in {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}:
+        if lower_suffix(path) in {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}:
             _record_module_exports(graph, unit, cache)
     result.update(detect_elysia_entrypoints(graph, cache.declarations))
     _annotate_overridden_solidity_entrypoints(graph, result)
@@ -375,6 +376,8 @@ def _record_module_exports(graph: CodeGraph, unit: CodeUnit, cache: _SourceCache
 
 
 def _record_python_decorators(graph: CodeGraph, cache: _SourceCache) -> None:
+    if not cache._python_decorators:
+        return  # Nothing below runs without decorator facts; skip hashing every edge.
     edges = set(graph.edges)
     units = {
         (unit.location.file_path, unit.location.start_line, unit.location.start_col): unit
@@ -425,7 +428,7 @@ def _record_python_decorators(graph: CodeGraph, cache: _SourceCache) -> None:
 def _detect_for_unit(
     cache: _SourceCache, unit: CodeUnit, path: str, graph: CodeGraph
 ) -> EntrypointTag | None:
-    extension = Path(path).suffix.lower()
+    extension = lower_suffix(path)
     if extension == ".java":
         return _detect_java(
             cache, unit, path, servlet_callback=_java_servlet_callback(graph, unit, cache)
@@ -583,10 +586,7 @@ def _annotate_overridden_solidity_entrypoints(
     for edge in graph.edges:
         if edge.kind == EdgeKind.CONTAINS and edge.target_id in graph.nodes:
             unit = graph.nodes[edge.target_id]
-            if (
-                unit.kind is NodeKind.METHOD
-                and Path(unit.location.file_path).suffix.lower() == ".sol"
-            ):
+            if unit.kind is NodeKind.METHOD and lower_suffix(unit.location.file_path) == ".sol":
                 containers[edge.target_id] = edge.source_id
 
     methods: dict[tuple[str, tuple[str, ...]], dict[str, str]] = {}
@@ -1415,7 +1415,7 @@ def _detect_main_functions(graph: CodeGraph) -> dict[str, EntrypointTag]:
     for node_id, unit in graph.nodes.items():
         if dict(unit.attributes).get("executable") is False:
             continue
-        is_vb = Path(unit.location.file_path).suffix.lower() == ".vb"
+        is_vb = lower_suffix(unit.location.file_path) == ".vb"
         if (is_vb and not dict(unit.attributes).get("vb_main")) or (
             not is_vb and unit.name != "main"
         ):

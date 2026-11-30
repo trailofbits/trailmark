@@ -59,6 +59,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 from tree_sitter_language_pack import get_language
 
+from trailmark._paths import lower_suffix
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.entrypoints import EntrypointEvidence
 from trailmark.models.graph import CodeGraph
@@ -87,7 +88,7 @@ def discover_callable_references(graph: CodeGraph) -> None:
     python = _PythonProject(index)
     php: _PhpSymbols | None = None
     for module_id, path in sorted(index.modules.items()):
-        suffix = Path(path).suffix.lower()
+        suffix = lower_suffix(path)
         if suffix == ".py":
             module = python.module(module_id)
             if module is not None:
@@ -530,7 +531,7 @@ class _PythonProject:
 
     def __init__(self, index: _GraphIndex) -> None:
         self.index = index
-        self.paths = {m: p for m, p in index.modules.items() if Path(p).suffix.lower() == ".py"}
+        self.paths = {m: p for m, p in index.modules.items() if lower_suffix(p) == ".py"}
         self.names = {m: _python_import_name(m, p) for m, p in self.paths.items()}
         self._modules: dict[str, _PythonModule | None] = {}
         self._matches: dict[str, list[str]] = {}
@@ -972,7 +973,7 @@ class _PhpSymbols:
         self.method_names: set[str] = set()
         nodes = index.graph.nodes
         for unit in nodes.values():
-            if Path(unit.location.file_path).suffix.lower() not in _PHP_SUFFIXES:
+            if lower_suffix(unit.location.file_path) not in _PHP_SUFFIXES:
                 continue
             if unit.kind == NodeKind.METHOD:
                 self.method_names.add(unit.name.lower())

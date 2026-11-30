@@ -576,11 +576,16 @@ def extract_type_parameters(
 
 def _generic_parameter_block(text: str) -> str | None:
     """Return the first likely generic parameter block from a declaration."""
-    template = re.search(r"\btemplate\s*<(?P<params>[^<>]*)>", text)
-    if template is not None:
-        return template.group("params")
+    # Each search below needs a literal the text may lack; checking for it first
+    # avoids scanning whole function and class bodies with the regexes.
+    if "template" in text:
+        template = re.search(r"\btemplate\s*<(?P<params>[^<>]*)>", text)
+        if template is not None:
+            return template.group("params")
 
-    header = text.split("{", 1)[0].split("=>", 1)[0]
+    header = text.partition("{")[0].partition("=>")[0]
+    if "<" not in header and "[" not in header:
+        return None
     leading = re.search(r"^\s*(?:[\w@[\]().,\"']+\s+)*<", header)
     if leading is not None:
         result = _delimited_block_at(header, leading.end() - 1, "<", ">")

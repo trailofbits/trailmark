@@ -10,6 +10,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 from tree_sitter_language_pack import get_language
 
+from trailmark._paths import lower_suffix
 from trailmark.models._parsing import CDeclarationIndex, CExportFacts
 from trailmark.models.nodes import CodeUnit, SourceLocation
 from trailmark.parsers._c_exports import CALLABLE_NODES, c_export_facts, c_export_markers
@@ -135,7 +136,7 @@ class DeclarationCache:
         self._facts: dict[str, dict[tuple[int, int], CExportFacts] | None] = {}
 
     def _grammar(self, path: str) -> str | None:
-        extension = Path(path).suffix.lower()
+        extension = lower_suffix(path)
         language = _LANGUAGES.get(extension)
         if extension == ".h" and self._language in {"c", "cpp"}:
             language = self._language
@@ -200,7 +201,7 @@ class DeclarationCache:
             if previous.type in _ATTRIBUTES:
                 result.extend(_attribute_texts(previous))
             elif previous.type in _COMMENTS:
-                if Path(unit.location.file_path).suffix.lower() in {".php", ".phtml"}:
+                if lower_suffix(unit.location.file_path) in {".php", ".phtml"}:
                     text = _text(previous)
                     if text.startswith("/**"):
                         result.extend(

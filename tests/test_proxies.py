@@ -2,18 +2,38 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from unittest.mock import Mock, call
 
 import pytest
 
-from trailmark.analysis.proxies import _callable_owner, ensure_proxy_nodes
+from trailmark.analysis.proxies import _callable_owner, _escape_proxy_symbol, ensure_proxy_nodes
 from trailmark.models.edges import CodeEdge, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import CodeUnit, NodeKind, NodeOrigin, SourceLocation, TypeRef
 from trailmark.parse import parse_directory
 
 _LOCATION = SourceLocation("app.py", 1, 3)
+
+
+@pytest.mark.parametrize(
+    "symbol",
+    [
+        "",
+        " \t\n ",
+        "a! b",
+        "!a!!b!",
+        "a\x00b\x1fc",
+        "a\u00a0b\u2003c",
+        'call("x").value(1)',
+        "".join(chr(code) for code in range(128)),
+    ],
+)
+def test_proxy_symbol_escaping_preserves_existing_ids(symbol: str) -> None:
+    original = symbol.strip() or "unknown"
+    expected = re.sub(r"[^0-9A-Za-z_.@$:-]+", "_", re.sub(r"\s+", "_", original))
+    assert _escape_proxy_symbol(symbol) == expected
 
 
 def _unit(node_id: str, name: str, kind: NodeKind = NodeKind.FUNCTION) -> CodeUnit:
