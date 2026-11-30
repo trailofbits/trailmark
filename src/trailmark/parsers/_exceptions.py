@@ -357,6 +357,13 @@ class _Owners:
         )
 
 
+def exception_syntax(language: str) -> frozenset[str]:
+    """Every node type the collector may select for ``language``."""
+    return (
+        frozenset(_KINDS.get(language, {})) | _CALL_NODES | _EXTRA_SYNTAX.get(language, frozenset())
+    )
+
+
 def collect_exception_events(root: Node, file_path: str, graph: CodeGraph) -> None:
     """Attach ordered, source-located evidence to already extracted owners."""
     if graph.language not in _KINDS and graph.language not in _CALLS:

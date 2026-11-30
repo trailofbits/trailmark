@@ -1,10 +1,12 @@
 """Recover literal declarations around bounded macro annotation positions."""
 
 import re
-from collections.abc import Iterator
+from collections.abc import Callable
 from dataclasses import dataclass
 
-from tree_sitter import Node, Parser, Range, Tree
+from tree_sitter import Language, Node, Parser, Range, Tree
+
+from trailmark.parsers._binding_index import query_nodes
 
 _UPPER = re.compile(rb"[A-Z][A-Z0-9_]*\Z")
 _CONTAINERS = frozenset(
@@ -29,12 +31,17 @@ class DeclarationMarker:
     role: str
 
 
-def _nodes(root: Node) -> Iterator[Node]:
-    pending = [root]
-    while pending:
-        node = pending.pop()
-        yield node
-        pending.extend(reversed(node.named_children))
+_LITERALS = frozenset({"comment", "string_literal", "raw_string_literal", "char_literal"})
+_DEFINITIONS = frozenset({"preproc_def", "preproc_function_def"})
+
+
+def _nodes(root: Node, language: Language | None, types: frozenset[str]) -> list[Node]:
+    """Every node of the given named types, in no particular order.
+
+    Callers only collect into sets, byte masks, or lists they sort, so a query
+    replaces a pre-order walk over every named node.
+    """
+    return query_nodes(root, language, types)
 
 
 def _annotation_body(value: bytes) -> bool:
@@ -47,18 +54,18 @@ def _annotation_body(value: bytes) -> bool:
     )
 
 
-def _annotation_macros(root: Node, source: bytes) -> set[bytes]:
+def _annotation_macros(root: Node, source: bytes, language: Language | None) -> set[bytes]:
     definitions: dict[bytes, list[bytes | None]] = {}
     view = bytearray(source)
-    for node in _nodes(root):
-        if node.type in {"comment", "string_literal", "raw_string_literal", "char_literal"}:
+    for node in _nodes(root, language, _LITERALS | _DEFINITIONS):
+        if node.type in _LITERALS:
             # Literal contents cannot introduce directives or empty macro bodies.
             fill = 32 if node.type == "comment" else 64
             view[node.start_byte : node.end_byte] = bytes(
                 byte if node.type != "comment" and byte in (10, 13) else fill
                 for byte in source[node.start_byte : node.end_byte]
             )
-        if node.type in {"preproc_def", "preproc_function_def"}:
+        if node.type in _DEFINITIONS:
             name = node.child_by_field_name("name")
             if name is None:
                 continue
@@ -142,7 +149,8 @@ def _template(node: Node, source: bytes) -> bool:
     return re.match(rb"template\s*<", source[offset:]) is not None
 
 
-def _constructor(node: Node, source: bytes, known: set[bytes]) -> bool:
+def _constructor(node: Node, source: bytes, annotations: Callable[[], set[bytes]]) -> bool:
+    known = annotations()
     if node.text not in known:
         return False
     declaration = node.parent
@@ -204,12 +212,19 @@ def recover_declaration_markers(
     Constructor annotations additionally require every inspected object-macro
     definition to be a bounded constructor annotation, and an exact class name.
     """
-    known = _annotation_macros(original.root_node, source)
+    known: list[set[bytes]] = []
+
+    def annotations() -> set[bytes]:
+        # Scanning every literal and directive is needed only for a candidate.
+        if not known:
+            known.append(_annotation_macros(original.root_node, source, parser.language))
+        return known[0]
+
     tree, recovered = original, []
     for _ in range(64):
         markers = []
-        for node in _nodes(tree.root_node):
-            if node.type != "type_identifier" or _UPPER.fullmatch(node.text or b"") is None:
+        for node in _nodes(tree.root_node, parser.language, frozenset({"type_identifier"})):
+            if _UPPER.fullmatch(node.text or b"") is None:
                 continue
             parent = node.parent
             if parent is None or (
@@ -217,7 +232,7 @@ def recover_declaration_markers(
                 and not (
                     parent.type == "ERROR"
                     and parent.named_children[0] == node
-                    and (_template(node, source) or _constructor(node, source, known))
+                    and (_template(node, source) or _constructor(node, source, annotations))
                 )
             ):
                 continue
@@ -227,7 +242,7 @@ def recover_declaration_markers(
                 else "template_prefix"
                 if _template(node, source)
                 else "constructor_annotation"
-                if _constructor(node, source, known)
+                if _constructor(node, source, annotations)
                 else None
             )
             if role is not None:

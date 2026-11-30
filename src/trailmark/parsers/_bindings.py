@@ -114,6 +114,12 @@ _DECLARATIONS: dict[str, tuple[tuple[str, str], ...]] = {
 }
 
 
+def scope_syntax(language: str) -> frozenset[str]:
+    """Node types the call-guard scope index captures for ``language``."""
+    policy = _DECLARATIONS.get(language, ())
+    return _SCOPE_POLICIES.get(language, _SCOPES) | {name for name, _ in policy}
+
+
 def guard_call(edge: CodeEdge, occurrence: Node, *, graph: CodeGraph) -> CodeEdge:
     """Keep lexical values from binding to unrelated named declarations."""
     function = occurrence.child_by_field_name("function")

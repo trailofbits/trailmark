@@ -19,8 +19,10 @@ from trailmark.models.nodes import (
     Parameter,
     TypeRef,
 )
-from trailmark.parsers._binding_index import binding_scope, units_at
-from trailmark.parsers._bindings import guard_call
+from trailmark.parsers._binding_index import binding_scope, index_tree, units_at
+from trailmark.parsers._bindings import guard_call, scope_syntax
+from trailmark.parsers._c_exports import CALLABLE_NODES, index_c_declarations
+from trailmark.parsers._c_headers import header_facts
 from trailmark.parsers._common import (
     add_contains_edge,
     add_module_node,
@@ -41,17 +43,29 @@ from trailmark.parsers._declarations import (
     resolve_local_method_calls,
 )
 from trailmark.parsers._evidence import collect_source_evidence
+from trailmark.parsers._exceptions import exception_syntax
 from trailmark.parsers._nesting import bounded_nesting
-from trailmark.parsers._walk import walk_owned
-from trailmark.parsers.c._references import collect_function_references
+from trailmark.parsers._walk import owned_syntax, walk_owned
+from trailmark.parsers.c._references import (
+    REFERENCE_CANDIDATES,
+    REFERENCE_SYNTAX,
+    collect_function_references,
+)
 from trailmark.parsers.cpp._block_macros import mark_recovered_bodies, recover_block_bodies
 from trailmark.parsers.cpp._cast_receivers import (
     bind_cast_calls,
     call_attributes,
     class_attributes,
 )
-from trailmark.parsers.cpp._declaration_markers import recover_declaration_markers
-from trailmark.parsers.cpp._export_markers import mark_recovered_classes, recover_export_markers
+from trailmark.parsers.cpp._declaration_markers import (
+    DeclarationMarker,
+    recover_declaration_markers,
+)
+from trailmark.parsers.cpp._export_markers import (
+    ExportMarker,
+    mark_recovered_classes,
+    recover_export_markers,
+)
 
 _BRANCH_NODE_TYPES = frozenset(
     {
@@ -79,6 +93,20 @@ _CPP_TYPE_NODES = frozenset(
 )
 
 
+_DEFERRED_TYPES = frozenset({"lambda_expression", "class_specifier", "struct_specifier"})
+_DEFERRED_BOUNDARIES = _DEFERRED_TYPES | {"function_definition"}
+_INDEXED_SYNTAX = (
+    CALLABLE_NODES
+    | {"class_specifier", "type_identifier", "call_expression"}
+    | _BRANCH_NODE_TYPES
+    | _THROW_TYPES
+    | _DEFERRED_BOUNDARIES
+    | scope_syntax("cpp")
+    | REFERENCE_SYNTAX
+    | exception_syntax("cpp")
+)
+
+
 class CppParser:
     """Parses C++ source files into CodeGraph using tree-sitter."""
 
@@ -95,6 +123,14 @@ class CppParser:
         source = Path(file_path).read_bytes()
         tree = self._parser.parse(source)
         graph = CodeGraph(language="cpp", root_path=file_path)
+        # One query traversal serves the whole-file and per-body syntax queries below.
+        index_tree(tree.root_node, _INDEXED_SYNTAX, (REFERENCE_CANDIDATES,))
+        graph._parse_state.c_declarations[file_path] = index_c_declarations(  # noqa: SLF001
+            tree.root_node, self._parser.language, "cpp", source
+        )
+        graph._parse_state.c_headers[file_path] = header_facts(  # noqa: SLF001
+            "cpp", source, tree.root_node
+        )
         module_id = module_id_from_path(file_path)
         recovered, markers = recover_export_markers(self._parser, source, tree)
         recovered, declaration_markers = recover_declaration_markers(
@@ -102,10 +138,17 @@ class CppParser:
         )
         recovered, bodies = recover_block_bodies(self._parser, source, recovered)
         # A repaired body can expose a previously swallowed class boundary.
-        recovered, more_markers = recover_export_markers(self._parser, source, recovered)
-        markers = (*markers, *more_markers)
-        recovered, more_declarations = recover_declaration_markers(self._parser, source, recovered)
-        declaration_markers = (*declaration_markers, *more_declarations)
+        # Recovery is a pure function of (source, tree): when every pass above
+        # returned the original tree, repeating them cannot find anything new.
+        more_markers: tuple[ExportMarker, ...] = ()
+        more_declarations: tuple[DeclarationMarker, ...] = ()
+        if recovered is not tree:
+            recovered, more_markers = recover_export_markers(self._parser, source, recovered)
+            markers = (*markers, *more_markers)
+            recovered, more_declarations = recover_declaration_markers(
+                self._parser, source, recovered
+            )
+            declaration_markers = (*declaration_markers, *more_declarations)
         if more_markers or more_declarations:
             recovered, more_bodies = recover_block_bodies(self._parser, source, recovered)
             bodies = (*bodies, *more_bodies)
@@ -159,9 +202,20 @@ def _bind_out_of_line_methods(graph: CodeGraph) -> None:
     """Attach simple qualified definitions to an identifiable class owner."""
     owners = {e.target_id: e.source_id for e in graph.edges if e.kind == EdgeKind.CONTAINS}
     types: dict[str, list[CodeUnit]] = {}
+    local_types: dict[tuple[str, str], list[CodeUnit]] = {}
     for unit in graph.nodes.values():
-        if unit.kind in {NodeKind.CLASS, NodeKind.STRUCT, NodeKind.NAMESPACE}:
-            types.setdefault(unit.id.split(":", 1)[-1], []).append(unit)
+        if unit.kind not in {NodeKind.CLASS, NodeKind.STRUCT, NodeKind.NAMESPACE}:
+            continue
+        if dict(unit.attributes).get("declaration_only"):
+            continue
+        qualified_name = unit.id.split(":", 1)[-1]
+        types.setdefault(qualified_name, []).append(unit)
+        local_types.setdefault((unit.location.file_path, qualified_name), []).append(unit)
+        # An unnamed namespace injects its names into the enclosing namespace,
+        # but those names must never identify an owner in another source file.
+        if "$anonymous" in qualified_name.split("."):
+            visible_name = ".".join(p for p in qualified_name.split(".") if p != "$anonymous")
+            local_types.setdefault((unit.location.file_path, visible_name), []).append(unit)
     replacements: dict[str, str] = {}
     for unit in list(graph.nodes.values()):
         if unit.kind != NodeKind.FUNCTION or "::" not in unit.name:
@@ -178,9 +232,10 @@ def _bind_out_of_line_methods(graph: CodeGraph) -> None:
         prefix = (
             container.id.split(":", 1)[-1] + "." if container.kind == NodeKind.NAMESPACE else ""
         )
-        candidates = types.get(prefix + qualifier.replace("::", "."), [])
-        local = [c for c in candidates if c.location.file_path == unit.location.file_path]
-        candidates = local or candidates
+        owner_name = prefix + qualifier.replace("::", ".")
+        candidates = local_types.get((unit.location.file_path, owner_name)) or types.get(
+            owner_name, []
+        )
         if len(candidates) != 1 or candidates[0].kind not in {NodeKind.CLASS, NodeKind.STRUCT}:
             continue
         replacements[unit.id] = candidates[0].id
@@ -391,6 +446,7 @@ def _extract_class(
     owner = _owner(node, module_id, graph)
     class_id = _owned_id(owner, class_name)
     location = make_location(node, file_path)
+    declaration_only = node.child_by_field_name("body") is None
 
     unit = CodeUnit(
         id=class_id,
@@ -398,7 +454,8 @@ def _extract_class(
         kind=NodeKind.CLASS,
         location=location,
         type_parameters=extract_type_parameters(generic_node or node),
-        attributes=class_attributes(node),
+        attributes=class_attributes(node)
+        + ((("declaration_only", True),) if declaration_only else ()),
         docstring=_extract_docstring(node),
     )
     add_type(graph, unit)
@@ -525,6 +582,7 @@ def _extract_struct(
     owner = _owner(node, module_id, graph)
     struct_id = _owned_id(owner, struct_name)
     location = make_location(node, file_path)
+    declaration_only = node.child_by_field_name("body") is None
 
     unit = CodeUnit(
         id=struct_id,
@@ -532,10 +590,12 @@ def _extract_struct(
         kind=NodeKind.STRUCT,
         location=location,
         type_parameters=extract_type_parameters(generic_node or node),
-        attributes=class_attributes(node),
+        attributes=class_attributes(node)
+        + ((("declaration_only", True),) if declaration_only else ()),
     )
     add_type(graph, unit)
     add_contains_edge(graph, owner, struct_id)
+    _extract_base_classes(node, struct_id, module_id, graph)
     _visit_class_body(node, file_path, module_id, struct_id, graph)
 
 
@@ -559,6 +619,9 @@ def _extract_enum(
         name=enum_name,
         kind=NodeKind.ENUM,
         location=location,
+        attributes=(
+            (("declaration_only", True),) if node.child_by_field_name("body") is None else ()
+        ),
     )
     add_type(graph, unit)
     add_contains_edge(graph, owner, enum_id)
@@ -586,7 +649,7 @@ def _extract_function(
         container_id = class_id
     else:
         container_id = _owner(node, module_id, graph)
-        func_id = _owned_id(container_id, func_name)
+        func_id = _owned_id(container_id, func_name.replace("::", "."))
         kind = NodeKind.FUNCTION
 
     unit, calls = _function_unit(
@@ -825,12 +888,14 @@ def _extract_deferred_callables(
     calls: list[tuple[str, Node]],
 ) -> None:
     if body is not None:
-        for deferred in walk_owned(
-            body,
-            boundaries=frozenset(
-                {"lambda_expression", "class_specifier", "struct_specifier", "function_definition"}
-            ),
-        ):
+        # owned_syntax finds the same boundaries in the same pre-order without
+        # visiting every node; walk_owned still enters a root that is a boundary.
+        deferred_nodes = (
+            walk_owned(body, boundaries=_DEFERRED_BOUNDARIES)
+            if body.type in _DEFERRED_BOUNDARIES
+            else owned_syntax(body, _DEFERRED_TYPES, boundaries=_DEFERRED_BOUNDARIES)
+        )
+        for deferred in deferred_nodes:
             if deferred.type == "lambda_expression":
                 _extract_function(
                     deferred,
@@ -887,6 +952,7 @@ def _function_unit(
             skip_types=frozenset(
                 {"lambda_expression", "class_specifier", "struct_specifier", "function_definition"}
             ),
+            named_types=True,
         )
 
     complexity = compute_complexity(branches)
@@ -947,4 +1013,5 @@ def _collect_captures(
             branches,
             exception_types,
             calls,
+            named_types=True,
         )

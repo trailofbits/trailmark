@@ -17,6 +17,7 @@ from tree_sitter_language_pack import get_language
 
 from trailmark._progress import report_progress
 from trailmark.analysis.proxies import ensure_proxy_nodes
+from trailmark.models._parsing import CHeaderFacts
 from trailmark.models.diagnostics import ParseDiagnostic
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
@@ -70,9 +71,11 @@ _DIRECTORY_SOURCES: ContextVar[_DirectorySources | None] = ContextVar(
 )
 
 
-def _relative_module_id(path: Path, root: Path) -> str:
+def _relative_module_id(path: Path, root: Path, *, include_extension: bool) -> str:
     relative = path.relative_to(root)
-    if relative.stem == "__init__":
+    if include_extension:
+        module_path = relative
+    elif relative.stem == "__init__":
         module_path = relative.parent
         if module_path == Path("."):
             return _escape_module_path_part(root.name)
@@ -87,13 +90,17 @@ def directory_sources(
 ) -> Generator[None]:
     """Plan source ownership and module identities before any graph is merged.
 
-    Unique module IDs retain their historical form. Colliding stems use the
+    C-family identities always retain the extension. Other unique module IDs retain
+    their historical form. Colliding stems use the
     full root-relative filename, including its escaped extension. Planning all
     selected languages together makes identities independent of parser order.
     """
     root = _absolute_lexical_path(Path(dir_path))
     absolute_owners = {_absolute_lexical_path(Path(path)): lang for path, lang in owners.items()}
-    module_ids = {path: _relative_module_id(path, root) for path in absolute_owners}
+    module_ids = {
+        path: _relative_module_id(path, root, include_extension=lang in {"c", "cpp", "objc"})
+        for path, lang in absolute_owners.items()
+    }
     # An expanded name can itself meet an unexpanded stem (a.py vs a.py.py).
     # Expand the whole collision group until all relative filenames are unique.
     # Each collision pass expands at least one previously unexpanded path.
@@ -290,32 +297,66 @@ def collect_body_info(
     calls: list[tuple[str, Node]],
     *,
     skip_types: frozenset[str] = frozenset(),
+    named_types: bool = False,
 ) -> None:
     """Collect branches, exceptions, and calls from a function body.
 
     Uses an explicit stack instead of recursion to avoid stack overflow
-    on deeply nested ASTs from untrusted source files.
+    on deeply nested ASTs from untrusted source files. When every selected
+    type is a named node type (``named_types``), a syntax query finds them in
+    the same pre-order instead of visiting every token in Python.
     """
+    if named_types:
+        from trailmark.parsers._walk import owned_syntax
+
+        selected = (branch_types | throw_types | {call_type}) - skip_types
+        for node in owned_syntax(body, selected, boundaries=skip_types):
+            _collect_body_node(
+                node,
+                file_path,
+                branch_types,
+                call_type,
+                throw_types,
+                branches,
+                exception_types,
+                calls,
+            )
+        return
     stack: list[Node] = [body]
     while stack:
         node = stack.pop()
         if node.type in skip_types:
             continue
-        if node.type in branch_types:
-            condition = _extract_condition_text(node)
-            branches.append(
-                BranchInfo(
-                    location=make_location(node, file_path),
-                    condition=condition,
-                )
-            )
-        if node.type in throw_types:
-            _collect_throw_type(node, exception_types)
-        if node.type == call_type:
-            call_name = extract_call_name(node)
-            if call_name:
-                calls.append((call_name, node))
+        _collect_body_node(
+            node, file_path, branch_types, call_type, throw_types, branches, exception_types, calls
+        )
         stack.extend(reversed(node.children))
+
+
+def _collect_body_node(
+    node: Node,
+    file_path: str,
+    branch_types: frozenset[str],
+    call_type: str,
+    throw_types: frozenset[str],
+    branches: list[BranchInfo],
+    exception_types: list[TypeRef],
+    calls: list[tuple[str, Node]],
+) -> None:
+    if node.type in branch_types:
+        condition = _extract_condition_text(node)
+        branches.append(
+            BranchInfo(
+                location=make_location(node, file_path),
+                condition=condition,
+            )
+        )
+    if node.type in throw_types:
+        _collect_throw_type(node, exception_types)
+    if node.type == call_type:
+        call_name = extract_call_name(node)
+        if call_name:
+            calls.append((call_name, node))
 
 
 def _extract_condition_text(node: Node) -> str:
@@ -784,6 +825,7 @@ class _CrossFileTargets:
         self.included_files = included_files
         paths = {unit.location.file_path for unit in graph.nodes.values()}
         resolved = {path: str(Path(path).resolve()) for path in paths}
+        self.resolved = resolved
         self.files = {
             node_id: resolved[unit.location.file_path] for node_id, unit in graph.nodes.items()
         }
@@ -828,9 +870,20 @@ class _CrossFileTargets:
         if not isinstance(self.headers, HeaderSources):
             root = Path(self.graph.root_path)
             self.headers = HeaderSources(
-                root.parent if root.is_file() else root, Parser(get_language("cpp"))
+                root.parent if root.is_file() else root,
+                Parser(get_language("cpp")),
+                self._prepared_headers(),
             )
         return self.headers
+
+    def _prepared_headers(self) -> dict[Path, CHeaderFacts]:
+        """Facts the C++ grammar recorded for parsed files, by canonical path."""
+        prepared = {}
+        for path, facts in self.graph._parse_state.c_headers.items():  # noqa: SLF001
+            if facts.grammar == "cpp":
+                canonical = self.resolved.get(path)
+                prepared[Path(canonical or Path(path).resolve())] = facts
+        return prepared
 
     def external(self, source: str, name: str) -> bool:
         path = self.files[source]

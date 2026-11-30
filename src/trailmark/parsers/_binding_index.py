@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -34,8 +34,10 @@ def syntax_nodes(
     """Capture selected syntax with the active parser's exact grammar."""
     session = _CURRENT.get()
     if session is not None and session.language is not None:
-        query = _binding_query(session.language, types, tokens)
-        nodes = QueryCursor(query).captures(root).get("binding", [])
+        nodes = capture_nodes(root, session.language, types) if not tokens else None
+        if nodes is None:
+            query = _binding_query(session.language, types, tokens)
+            nodes = QueryCursor(query).captures(root).get("binding", [])
         sort_syntax(nodes)
         return nodes
     nodes = []
@@ -45,6 +47,172 @@ def syntax_nodes(
         if node.type in (types if node.is_named else tokens):
             nodes.append(node)
         pending.extend(reversed(node.children))
+    return nodes
+
+
+@lru_cache(maxsize=128)
+def _child_query(language: Language, child: str, parents: frozenset[str]) -> Query:
+    patterns = " ".join(
+        f"({parent} ({child}) @binding)"
+        for parent in sorted(parents)
+        if language.id_for_node_kind(parent, True) is not None
+    )
+    return Query(language, f"[{patterns}]" if patterns else "")
+
+
+def child_syntax_nodes(root: Node, child: str, parents: frozenset[str]) -> list[Node]:
+    """``syntax_nodes(root, {child})`` restricted to direct children of ``parents``."""
+    session = _CURRENT.get()
+    if session is not None and session.language is not None:
+        if session.language.id_for_node_kind(child, True) is None:
+            return []
+        captures = session.captures
+        if captures is not None and root == captures.root and (child, parents) in captures.children:
+            nodes = list(captures.children[(child, parents)])
+        else:
+            query = _child_query(session.language, child, parents)
+            nodes = QueryCursor(query).captures(root).get("binding", [])
+        sort_syntax(nodes)
+        return nodes
+    return [
+        node
+        for node in syntax_nodes(root, frozenset({child}))
+        if node.parent is not None and node.parent.type in parents
+    ]
+
+
+@lru_cache(maxsize=32)
+def _tree_query(
+    language: Language,
+    types: frozenset[str],
+    children: tuple[tuple[str, frozenset[str]], ...],
+) -> tuple[Query, tuple[str, ...]]:
+    """One query capturing each named type, and each child pattern, under its own name."""
+    names = tuple(sorted(t for t in types if language.id_for_node_kind(t, True) is not None))
+    patterns = [f"({name}) @t{index}" for index, name in enumerate(names)]
+    for index, (child, parents) in enumerate(children):
+        alternatives = " ".join(
+            f"({parent} ({child}) @c{index})"
+            for parent in sorted(parents)
+            if language.id_for_node_kind(parent, True) is not None
+        )
+        if alternatives and language.id_for_node_kind(child, True) is not None:
+            patterns.append(f"[{alternatives}]")
+    return Query(language, "\n".join(patterns)), names
+
+
+@lru_cache(maxsize=256)
+def _present(language: Language, types: frozenset[str]) -> frozenset[str]:
+    return frozenset(t for t in types if language.id_for_node_kind(t, True) is not None)
+
+
+@dataclass
+class _TreeCaptures:
+    """Every node of selected types in one tree, from a single query traversal."""
+
+    root: Node
+    language: Language
+    by_type: dict[str, list[Node]]
+    children: dict[tuple[str, frozenset[str]], list[Node]]
+    ordered: dict[frozenset[str], tuple[list[Node], list[int]]] = field(default_factory=dict)
+
+    def nodes(self, types: frozenset[str]) -> list[Node]:
+        return [node for name in types for node in self.by_type[name]]
+
+    def sorted_nodes(self, types: frozenset[str]) -> tuple[list[Node], list[int]]:
+        if types not in self.ordered:
+            nodes = self.nodes(types)
+            sort_syntax(nodes)
+            self.ordered[types] = nodes, [node.start_byte for node in nodes]
+        return self.ordered[types]
+
+
+def index_tree(
+    root: Node,
+    types: frozenset[str],
+    children: tuple[tuple[str, frozenset[str]], ...] = (),
+) -> None:
+    """Capture ``types`` (and child patterns) in ``root``'s tree once for this parse.
+
+    Later whole-tree and subtree requests for a subset of these types reuse the
+    captures instead of running another query; other requests are unaffected.
+    """
+    session = _CURRENT.get()
+    if session is None or session.language is None:
+        return
+    query, names = _tree_query(session.language, types, children)
+    cursor = QueryCursor(query)
+    raw = cursor.captures(root)
+    if cursor.did_exceed_match_limit:
+        session.captures = None
+        return
+    session.captures = _TreeCaptures(
+        root,
+        session.language,
+        {name: raw.get(f"t{index}", []) for index, name in enumerate(names)},
+        {key: raw.get(f"c{index}", []) for index, key in enumerate(children)},
+    )
+
+
+def _descendant_or_self(node: Node, ancestor: Node) -> bool:
+    current: Node | None = node
+    while current is not None:
+        if current == ancestor:
+            return True
+        current = current.parent
+    return False
+
+
+def capture_nodes(root: Node, language: Language, types: frozenset[str]) -> list[Node] | None:
+    """Nodes of ``types`` in ``root``'s subtree (root included), unordered, if indexed.
+
+    Returns None when the active parse has not indexed ``root``'s tree for all
+    of ``types``; callers then run their own query.
+    """
+    session = _CURRENT.get()
+    captures = session.captures if session is not None else None
+    if captures is None or language != captures.language:
+        return None
+    present = _present(language, types)
+    if not present <= captures.by_type.keys():
+        return None
+    if root == captures.root:
+        return captures.nodes(present)
+    if not _descendant_or_self(root, captures.root):
+        return None
+    nodes, starts = captures.sorted_nodes(present)
+    start, end = root.start_byte, root.end_byte
+    result = []
+    for index in range(bisect_left(starts, start), bisect_right(starts, end)):
+        node = nodes[index]
+        if node.end_byte > end:
+            continue
+        # Only an identical span or a zero-width node at the end can be outside.
+        boundary = (node.start_byte, node.end_byte) == (start, end) or node.start_byte == end
+        if not boundary or _descendant_or_self(node, root):
+            result.append(node)
+    return result
+
+
+def query_nodes(root: Node, language: Language | None, types: frozenset[str]) -> list[Node]:
+    """All nodes of named ``types`` in ``root``'s subtree, root included, unordered."""
+    if language is None:
+        return _named_nodes(root, types)
+    nodes = capture_nodes(root, language, types)
+    if nodes is None:
+        nodes = QueryCursor(_binding_query(language, types)).captures(root).get("binding", [])
+    return nodes
+
+
+def _named_nodes(root: Node, types: frozenset[str]) -> list[Node]:
+    """Walk named nodes when no grammar is known to build a query."""
+    nodes = []
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        if node.type in types:
+            nodes.append(node)
+        pending.extend(reversed(node.named_children))
     return nodes
 
 
@@ -123,11 +291,7 @@ class ScopeIndex:
         types = scopes | fields.keys()
         if self._python:
             types |= {"class_definition", "global_statement", "nonlocal_statement"}
-        captures = (
-            QueryCursor(_binding_query(language, frozenset(types)))
-            .captures(root)
-            .get("binding", [])
-        )
+        captures = query_nodes(root, language, frozenset(types))
         sort_syntax(captures)
         enclosing: list[Node] = []
         skipped_until = -1
@@ -392,6 +556,7 @@ def _scope_parameters(node: Node) -> list[Node]:
 class _Session:
     language: Language | None = None
     root: Node | None = None
+    captures: _TreeCaptures | None = None
     errors: list[tuple[int, int]] | None = None
     indexes: dict[tuple[frozenset[str], tuple[tuple[str, str], ...]], ScopeIndex] = field(
         default_factory=dict

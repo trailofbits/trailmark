@@ -5,11 +5,17 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, replace
 
-from tree_sitter import Parser, Range, Tree
+from tree_sitter import Language, Node, Parser, Range, Tree
 
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import NodeKind
+from trailmark.parsers._binding_index import query_nodes
 from trailmark.parsers._common import node_text
+
+
+def _captures(root: Node, language: Language | None, kind: str) -> list[Node]:
+    """All nodes of one named type; callers sort or collect them into sets."""
+    return query_nodes(root, language, frozenset({kind}))
 
 
 @dataclass(frozen=True)
@@ -33,12 +39,7 @@ def recover_export_markers(
     initializer cannot contain that reserved label. This does not expand macros.
     """
     candidates = []
-    pending = [original.root_node]
-    while pending:
-        node = pending.pop()
-        pending.extend(reversed(node.named_children))
-        if node.type != "function_definition":
-            continue
+    for node in _captures(original.root_node, parser.language, "function_definition"):
         specifier = node.child_by_field_name("type")
         declarator = node.child_by_field_name("declarator")
         body = node.child_by_field_name("body")
@@ -102,11 +103,8 @@ def recover_export_markers(
     bounded.included_ranges = ranges
     recovered = bounded.parse(source)
     declarations = set()
-    pending = [recovered.root_node]
-    while pending:
-        node = pending.pop()
-        pending.extend(node.named_children)
-        if node.type == "class_specifier" and node.child_by_field_name("body") is not None:
+    for node in _captures(recovered.root_node, parser.language, "class_specifier"):
+        if node.child_by_field_name("body") is not None:
             name = node.child_by_field_name("name")
             declarations.add((node.start_byte, node.end_byte, node_text(name) if name else ""))
     if not all(
