@@ -292,32 +292,66 @@ def collect_body_info(
     calls: list[tuple[str, Node]],
     *,
     skip_types: frozenset[str] = frozenset(),
+    named_types: bool = False,
 ) -> None:
     """Collect branches, exceptions, and calls from a function body.
 
     Uses an explicit stack instead of recursion to avoid stack overflow
-    on deeply nested ASTs from untrusted source files.
+    on deeply nested ASTs from untrusted source files. When every selected
+    type is a named node type (``named_types``), a syntax query finds them in
+    the same pre-order instead of visiting every token in Python.
     """
+    if named_types:
+        from trailmark.parsers._walk import owned_syntax
+
+        selected = (branch_types | throw_types | {call_type}) - skip_types
+        for node in owned_syntax(body, selected, boundaries=skip_types):
+            _collect_body_node(
+                node,
+                file_path,
+                branch_types,
+                call_type,
+                throw_types,
+                branches,
+                exception_types,
+                calls,
+            )
+        return
     stack: list[Node] = [body]
     while stack:
         node = stack.pop()
         if node.type in skip_types:
             continue
-        if node.type in branch_types:
-            condition = _extract_condition_text(node)
-            branches.append(
-                BranchInfo(
-                    location=make_location(node, file_path),
-                    condition=condition,
-                )
-            )
-        if node.type in throw_types:
-            _collect_throw_type(node, exception_types)
-        if node.type == call_type:
-            call_name = extract_call_name(node)
-            if call_name:
-                calls.append((call_name, node))
+        _collect_body_node(
+            node, file_path, branch_types, call_type, throw_types, branches, exception_types, calls
+        )
         stack.extend(reversed(node.children))
+
+
+def _collect_body_node(
+    node: Node,
+    file_path: str,
+    branch_types: frozenset[str],
+    call_type: str,
+    throw_types: frozenset[str],
+    branches: list[BranchInfo],
+    exception_types: list[TypeRef],
+    calls: list[tuple[str, Node]],
+) -> None:
+    if node.type in branch_types:
+        condition = _extract_condition_text(node)
+        branches.append(
+            BranchInfo(
+                location=make_location(node, file_path),
+                condition=condition,
+            )
+        )
+    if node.type in throw_types:
+        _collect_throw_type(node, exception_types)
+    if node.type == call_type:
+        call_name = extract_call_name(node)
+        if call_name:
+            calls.append((call_name, node))
 
 
 def _extract_condition_text(node: Node) -> str:

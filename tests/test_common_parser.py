@@ -155,6 +155,14 @@ def test_boolean_branch_collection_preserves_the_operator_kind() -> None:
 
 
 @pytest.mark.mutation_fast
+def test_default_body_collection_visits_unnamed_syntax_tokens() -> None:
+    root = get_parser("python").parse(b"if ready:\n    pass\n").root_node
+    branches: list[BranchInfo] = []
+    collect_body_info(root, "branch.py", frozenset({"if"}), "call", frozenset(), branches, [], [])
+    assert [branch.condition for branch in branches] == ["if"]
+
+
+@pytest.mark.mutation_fast
 @pytest.mark.parametrize(
     "language,source,call,expected",
     [
