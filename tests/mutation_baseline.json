@@ -29,7 +29,14 @@
     "src/trailmark/analysis/proxies.py": [
       "_connect_deferred_calls"
     ],
-    "src/trailmark/analysis/constraint_freshness.py": "*"
+    "src/trailmark/analysis/constraint_freshness.py": "*",
+    "src/trailmark/analysis/_diff_evidence.py": "*",
+    "src/trailmark/models/source_paths.py": "*",
+    "src/trailmark/analysis/diff.py": [
+      "compute_diff", "_unit_properties", "_compare_units", "_type_summary",
+      "_format_summary", "_format_nodes", "_format_node", "_format_entrypoints",
+      "_format_evidence", "format_diff"
+    ]
   },
   "exceptions": [
     {

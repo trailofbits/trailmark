@@ -342,6 +342,7 @@ def test_attribute_order_and_absolute_source_locations_do_not_change_structure()
     assert diff["nodes"]["modified"] == []
 
 
+@pytest.mark.mutation_fast
 class TestFormatDiff:
     """Precise assertions on format_diff's human-readable output.
 

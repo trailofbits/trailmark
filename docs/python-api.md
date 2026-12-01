@@ -331,6 +331,8 @@ after = QueryEngine.from_directory("after/")
 diff = after.diff_against(before)
 # Keys: source_coverage {before, after}, summary_delta, nodes {added, removed, modified},
 #       edges {added, removed}, entrypoints {added, removed, modified}
+#       annotations, call_sites, parse_diagnostics, entrypoint_evidence {added, removed},
+#       subgraphs {name: {added, removed, created, deleted}}
 ```
 
 `source_coverage` contains the two graphs' per-language `source_file_counts`,
@@ -352,11 +354,35 @@ A confidence change appears as removal of the old edge and addition of the new
 one. Parallel edges with identical endpoints, kind, and confidence are collapsed
 in the edge lists; the summary delta still reflects total edge counts.
 
-This is a comparison of extracted structure, not semantic equivalence. It ignores
-source bodies, docstrings, branch conditions, absolute positions (except line
-span), edge attributes and locations, annotations, and subgraphs. Build both
+Evidence sections compare multisets, retaining duplicate records. Call identities
+include a one-based occurrence ordinal among matching syntax in the same caller
+and source file. Swapping claims between identical calls therefore changes the
+annotation diff. Comparison excludes source positions and derived hashes; display
+locations remain on added and removed calls, diagnostics and entrypoint evidence.
+Named root-relative paths and canonical occurrence references make evidence
+portable across checkouts and blank-line insertions. Position suffixes in callable
+IDs become occurrence ordinals. Paths outside recorded roots remain explicitly
+unresolved and retain their literal spelling.
+
+Constraint records include their call identity, semantics, predicate, source
+evidence identities, named assumptions, justification, active state and stale
+reasons. Site-scoped assumptions use the same call identity. Entrypoint evidence
+references use canonical source occurrences rather than location-derived IDs.
+Annotation descriptions and sources remain significant, including preanalysis
+annotations. Subgraph changes include membership and creation or deletion of
+empty named subgraphs. Call-site changes include operands, receiver, execution,
+gaps, target bindings, confidence and edge attributes.
+
+Diffs compare extracted evidence and do not establish semantic equivalence. Comparison ignores
+source bodies, docstrings, branch conditions, absolute positions (except node line
+span), and attributes or locations of edges without call-site evidence. Missing
+call sites retain an explicit missing state; their original occurrence cannot be
+reconstructed from a claim alone. Build both
 snapshots with the same Trailmark version and language selection before
 interpreting the result.
+
+Upgrade note: strict diff validators must accept the new `annotations`,
+`subgraphs`, `call_sites`, `parse_diagnostics` and `entrypoint_evidence` sections.
 
 ## JSON export
 

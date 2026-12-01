@@ -157,6 +157,9 @@ The text report shows up to 20 each of the added, removed, and modified nodes
 (for example, changed complexity, parameter/return types, declaration attributes,
 or line span), the number of
 added and removed edges, and every added, removed, or modified entrypoint.
+It also counts changes to annotations, call sites, parse diagnostics, entrypoint
+evidence and named subgraphs. Evidence comparisons retain duplicate occurrences
+while ignoring checkout paths and source positions within recorded roots.
 `--json` emits the complete structure returned by `QueryEngine.diff_against()`,
 including each changed edge's confidence and both snapshots' per-language
 `source_coverage`. Confidence changes appear as removed and added edges. See the

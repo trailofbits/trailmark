@@ -1,0 +1,298 @@
+"""Evidence diffs preserve occurrence attachment and ignore checkout paths and positions."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from trailmark.analysis._diff_evidence import _value, diff_evidence
+from trailmark.analysis.diff import _type_summary, compute_diff, format_diff
+from trailmark.models import (
+    Annotation,
+    AnnotationKind,
+    ArgumentRef,
+    CodeGraph,
+    CodeUnit,
+    ConstraintBoolean,
+    ConstraintEvidence,
+    ConstraintLiteral,
+    ConstraintPredicate,
+    EdgeConfidence,
+    NodeKind,
+    ParseDiagnostic,
+    SourceLocation,
+    TypeRef,
+)
+from trailmark.models.entrypoints import EntrypointEvidence
+from trailmark.query.api import QueryEngine
+from trailmark.source_policy import SourcePolicy, SourceRoot
+
+pytestmark = pytest.mark.mutation_fast
+
+
+def _engine(root: Path, *, prefix: str = "", calls: int = 2) -> QueryEngine:
+    root.mkdir()
+    source = prefix + "def target(value): return value\ndef caller(value):\n"
+    source += "    target(value)\n" * calls
+    (root / "app.py").write_text(source)
+    (root / "support.py").write_text("# supporting evidence, with no calls\n")
+    return QueryEngine.from_directory(str(root))
+
+
+def _claims(engine: QueryEngine, values: tuple[str, ...], *, scoped: bool = False) -> None:
+    sites = engine._store.call_sites("app:caller")
+    for site, value in zip(sites, values, strict=True):
+        assumptions = (
+            (
+                f"argument_mapping:{site.id}:0=0",
+                f"identity_parameter_value:{site.id}:0",
+                "complete_callers:app:target",
+                "exclude_external_entrypoint:app:target",
+            )
+            if scoped
+            else ()
+        )
+        engine.annotate_constraint(
+            "caller",
+            site.id,
+            ConstraintPredicate(ArgumentRef(0), "equals", (ConstraintLiteral("text", value),)),
+            semantics="python:text",
+            reviewed=True,
+            evidence=(ConstraintEvidence(site.location, site.source_sha256),),
+            assumptions=assumptions,
+        )
+
+
+@pytest.mark.parametrize("prefix", ["", "\n\n\n"])
+def test_relocated_reannotated_graphs_have_no_evidence_churn(tmp_path: Path, prefix: str) -> None:
+    before, after = _engine(tmp_path / "before"), _engine(tmp_path / "after", prefix=prefix)
+    for engine in (before, after):
+        _claims(engine, ("alpha", "beta"), scoped=True)
+        graph = engine._store._graph
+        unit = graph.nodes["app:caller"]
+        fact = EntrypointEvidence(unit.id, "heuristic", "review", unit.location)
+        graph.add_entrypoint_evidence(fact)
+        site = engine._store.call_sites("app:caller")[0]
+        graph.add_entrypoint_evidence(
+            replace(
+                fact,
+                rule="reference",
+                details=(("evidence", fact.id), ("site", site.id), ("weight", 1)),
+            )
+        )
+        graph.edges = [
+            replace(edge, attributes=(*edge.attributes, ("site", site.id), ("entry", fact.id)))
+            if edge.location == site.location
+            else edge
+            for edge in graph.edges
+        ]
+        graph.subgraphs["reviewed"] = {unit.id}
+    result = diff_evidence(before._store._graph, after._store._graph)
+    assert result == {
+        "annotations": {"added": [], "removed": []},
+        "call_sites": {"added": [], "removed": []},
+        "parse_diagnostics": {"added": [], "removed": []},
+        "entrypoint_evidence": {"added": [], "removed": []},
+        "subgraphs": {},
+    }
+
+
+def test_swapping_claims_on_identical_calls_changes_their_occurrence_attachment(
+    tmp_path: Path,
+) -> None:
+    before, after = _engine(tmp_path / "before"), _engine(tmp_path / "after")
+    _claims(before, ("alpha", "beta"))
+    _claims(after, ("beta", "alpha"))
+    result = diff_evidence(before._store._graph, after._store._graph)
+    assert result["call_sites"] == {"added": [], "removed": []}
+    assert len(result["annotations"]["added"]) == len(result["annotations"]["removed"]) == 2
+    attachments = {
+        (
+            item["constraint"]["call"]["occurrence"],
+            item["constraint"]["predicate"]["values"][0]["value"],
+        )
+        for item in result["annotations"]["added"]
+    }
+    assert attachments == {(1, "beta"), (2, "alpha")}
+
+
+def test_multisets_keep_duplicate_annotations_and_repeated_calls(tmp_path: Path) -> None:
+    before, after = _engine(tmp_path / "before", calls=1), _engine(tmp_path / "after")
+    annotation = Annotation(AnnotationKind.AUDIT_NOTE, "reviewed", "manual")
+    before._store._graph.annotations["app:caller"] = [annotation]
+    after._store._graph.annotations["app:caller"] = [annotation, annotation]
+    result = compute_diff(before._store._graph, after._store._graph)
+    assert len(result["annotations"]["added"]) == 1
+    assert not result["annotations"]["removed"]
+    assert [site["occurrence"] for site in result["call_sites"]["added"]] == [2]
+    assert not result["call_sites"]["removed"]
+    assert "Call sites: +1  -0" in format_diff(result)
+    assert "Annotations: +1  -0" in format_diff(result)
+
+
+def test_freshness_changes_are_visible_without_comparing_claim_digests(tmp_path: Path) -> None:
+    engine = _engine(tmp_path / "source", calls=1)
+    _claims(engine, ("alpha",))
+    before = engine._store._graph
+    after = deepcopy(before)
+    site = next(iter(after.call_sites.values()))
+    after.source_digests[site.location.file_path] = "f" * 64
+    result = diff_evidence(before, after)["annotations"]
+    assert result["removed"][0]["constraint"]["active"]
+    claim = result["added"][0]["constraint"]
+    assert not claim["active"]
+    assert claim["stale_reasons"] == ("evidence_file_changed",)
+    assert "dependencies" not in claim
+    after.call_sites.clear()
+    missing = diff_evidence(before, after)["annotations"]["added"][0]["constraint"]
+    assert missing["call"]["missing"]
+    assert "call_site_missing" in missing["stale_reasons"]
+
+
+def test_snapshot_round_trip_preserves_every_evidence_section(tmp_path: Path) -> None:
+    engine = _engine(tmp_path / "source")
+    _claims(engine, ("alpha", "beta"))
+    graph = engine._store._graph
+    graph.subgraphs["empty"] = set()
+    restored = QueryEngine.from_snapshot(engine.to_snapshot())
+    result = compute_diff(graph, restored._store._graph)
+    assert all(
+        not result[name][direction]
+        for name in ("annotations", "call_sites", "parse_diagnostics", "entrypoint_evidence")
+        for direction in ("added", "removed")
+    )
+    assert result["subgraphs"] == {}
+
+
+def test_new_syntax_error_and_empty_named_subgraphs_are_reported(tmp_path: Path) -> None:
+    engine = _engine(tmp_path / "source")
+    before = engine._store._graph
+    after = deepcopy(before)
+    location = next(iter(after.call_sites.values())).location
+    after.parse_diagnostics = [
+        ParseDiagnostic("python", "python", location, "syntax_error", "new error")
+    ]
+    after.subgraphs["new"] = set()
+    after.entrypoint_evidence.clear()
+    result = compute_diff(before, after)
+    assert result["parse_diagnostics"]["added"][0]["message"] == "new error"
+    assert result["parse_diagnostics"]["added"][0]["location"] == {
+        "file_path": location.file_path,
+        "start_line": location.start_line,
+        "end_line": location.end_line,
+        "start_col": location.start_col,
+        "end_col": location.end_col,
+    }
+    assert result["subgraphs"]["new"] == {
+        "added": [],
+        "removed": [],
+        "created": True,
+        "deleted": False,
+    }
+    reverse = compute_diff(after, before)
+    assert reverse["subgraphs"]["new"]["deleted"]
+    assert "Parse diagnostics: +1  -0" in format_diff(result)
+    assert "Subgraph new (created): +0  -0" in format_diff(result)
+
+
+def test_binding_confidence_and_annotation_attribution_are_semantic_changes(tmp_path: Path) -> None:
+    engine = _engine(tmp_path / "source")
+    before = engine._store._graph
+    before.annotations["app:caller"] = [Annotation(AnnotationKind.AUDIT_NOTE, "note", "manual")]
+    after = deepcopy(before)
+    after.edges = [replace(edge, confidence=EdgeConfidence.UNCERTAIN) for edge in after.edges]
+    after.annotations["app:caller"] = [Annotation(AnnotationKind.AUDIT_NOTE, "note", "preanalysis")]
+    result = diff_evidence(before, after)
+    assert result["annotations"]["removed"][0]["source"] == "manual"
+    assert result["annotations"]["added"][0]["source"] == "preanalysis"
+    assert len(result["call_sites"]["added"]) == len(result["call_sites"]["removed"]) == 2
+
+
+def test_named_root_evidence_without_calls_remains_portable_and_distinct(tmp_path: Path) -> None:
+    graphs = []
+    for checkout in ("before", "after"):
+        root = tmp_path / checkout
+        app, dep = root / "app", root / "dep"
+        app.mkdir(parents=True)
+        dep.mkdir()
+        for directory in (app, dep):
+            (directory / "same.py").write_text("def guard(value): return value\n")
+        engine = QueryEngine.from_directory(
+            str(app),
+            source_policy=SourcePolicy((SourceRoot(str(app), "app"), SourceRoot(str(dep), "dep"))),
+        )
+        graph = engine._store._graph
+        for owner in ("app::same:guard", "dep::same:guard"):
+            graph.annotations[owner] = [Annotation(AnnotationKind.AUDIT_NOTE, owner, "manual")]
+        graphs.append(graph)
+    assert diff_evidence(*graphs)["annotations"] == {"added": [], "removed": []}
+    graphs[1].annotations["dep::same:guard"][0] = Annotation(
+        AnnotationKind.AUDIT_NOTE, "changed", "manual"
+    )
+    change = diff_evidence(*graphs)["annotations"]["added"][0]
+    assert change["node"]["source"] == {"root": "dep", "relative": "same.py"}
+
+
+def test_evidence_nesting_has_an_explicit_bound() -> None:
+    assert _value((EdgeConfidence.CERTAIN, None, 1, 1.5, False)) == ["certain", None, 1, 1.5, False]
+    value: object = "leaf"
+    for _ in range(512):
+        value = (value,)
+    assert _value(value) is not None
+    with pytest.raises(ValueError, match="nesting exceeds 512"):
+        _value((value,))
+    with pytest.raises(TypeError, match="Unsupported diff evidence"):
+        _value(object())
+    cyclic: list[object] = []
+    cyclic.append(cyclic)
+    with pytest.raises(ValueError, match="nesting exceeds 512"):
+        _value(cyclic)
+    expression = ConstraintBoolean("true")
+    for _ in range(128):
+        expression = ConstraintBoolean("not", (expression,))
+    encoded = _value(expression)
+    assert isinstance(encoded, dict)
+    assert encoded["operation"] == "not"
+
+
+def test_anonymous_caller_positions_do_not_change_call_identity(tmp_path: Path) -> None:
+    graphs = []
+    for name, prefix in (("before", ""), ("after", "\n\n")):
+        root = tmp_path / name
+        root.mkdir()
+        (root / "app.py").write_text(
+            prefix + "def target(value): return value\nfn = lambda value: target(value)\n"
+        )
+        graphs.append(QueryEngine.from_directory(str(root))._store._graph)
+    assert diff_evidence(*graphs)["call_sites"] == {"added": [], "removed": []}
+
+
+def test_diff_type_nesting_has_an_explicit_bound() -> None:
+    reference = TypeRef("leaf")
+    for _ in range(128):
+        reference = TypeRef("outer", generic_args=(reference,))
+    summary = _type_summary(reference)
+    for _ in range(128):
+        assert summary is not None
+        summary = summary["generic_args"][0]
+    assert summary == {"name": "leaf", "module": None, "generic_args": []}
+    with pytest.raises(ValueError, match="Diff type nesting exceeds 128"):
+        _type_summary(TypeRef("outer", generic_args=(reference,)))
+
+
+def test_colocated_entrypoint_facts_do_not_sort_by_checkout_derived_hashes() -> None:
+    graphs = []
+    for root in ("/old", "/new"):
+        location = SourceLocation(f"{root}/app.py", 1, 1)
+        unit = CodeUnit("app:caller", "caller", NodeKind.FUNCTION, location)
+        graph = CodeGraph(root_path=root, nodes={unit.id: unit})
+        for weight in (1, 2):
+            fact = EntrypointEvidence(
+                unit.id, "heuristic", "rule", location, details=(("weight", weight),)
+            )
+            graph.add_entrypoint_evidence(fact)
+        graphs.append(graph)
+    assert diff_evidence(*graphs)["entrypoint_evidence"] == {"added": [], "removed": []}
