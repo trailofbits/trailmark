@@ -18,7 +18,7 @@ from trailmark.models.constraint_support import (
     ConstraintSupport,
     constraint_support_for,
 )
-from trailmark.models.constraints import CallSite, ConstraintSummary
+from trailmark.models.constraints import CallSite, ClaimDependencies, ConstraintSummary
 from trailmark.models.diagnostics import ParseDiagnostic
 from trailmark.models.edges import CodeEdge, EdgeKind
 from trailmark.models.entrypoints import EntrypointEvidence
@@ -26,7 +26,7 @@ from trailmark.models.exception_support import ExceptionSupport
 from trailmark.models.exceptions import ExceptionEvent
 from trailmark.models.graph import CodeGraph
 from trailmark.models.lookup import resolve_node_id
-from trailmark.models.nodes import CodeUnit, NodeKind, NodeOrigin
+from trailmark.models.nodes import CodeUnit, NodeKind, NodeOrigin, SourceLocation
 from trailmark.storage.binary_index import IntervalIndex
 
 _CALL_EDGE_KINDS = frozenset({EdgeKind.CALLS})
@@ -83,10 +83,24 @@ class GraphStore:
         return tuple(constraint_support_for(language) for language in sorted(languages))
 
     def call_site_edges(self, site_id: str) -> list[CodeEdge]:
-        from trailmark.analysis.constraints import site_edges
+        """Return indexed target bindings for one source occurrence."""
+        site = self._graph.call_sites.get(site_id)
+        return list(self._site_edges.get((site.caller_id, site.location), ())) if site else []
+
+    def _index_call_site_edges(self) -> None:
+        self._site_edges: dict[tuple[str, SourceLocation | None], list[CodeEdge]] = {}
+        for edge in self._graph.edges:
+            if edge.kind == EdgeKind.CALLS:
+                self._site_edges.setdefault((edge.source_id, edge.location), []).append(edge)
+
+    def constraint_dependencies(self, site_id: str) -> ClaimDependencies:
+        """Capture current dependencies for an existing source occurrence."""
+        from trailmark.analysis.constraint_freshness import claim_dependencies
 
         site = self._graph.call_sites.get(site_id)
-        return site_edges(self._graph, site) if site is not None else []
+        if site is None:
+            raise ValueError("Constraint call site does not belong to its annotation owner")
+        return claim_dependencies(self._graph, site, edges=self.call_site_edges(site_id))
 
     def constraints_for(self, node_id: str) -> list[Annotation]:
         return (
@@ -108,16 +122,22 @@ class GraphStore:
             self._fingerprint_cache = (context, graph_fingerprint(self._graph, context=context))
         return self._fingerprint_cache[1]
 
-    def constraint_states(self, node_id: str) -> list[tuple[Annotation, bool]]:
-        from trailmark.analysis.constraints import current_claim
+    def constraint_states(self, node_id: str) -> list[tuple[Annotation, tuple[str, ...]]]:
+        """Return retained claims and their source-local stale reasons."""
+        from trailmark.analysis.constraint_freshness import stale_reasons
 
-        annotations = self.constraints_for(node_id)
-        if not annotations:
-            return []
-        fingerprint = self.graph_fingerprint()
         return [
-            (annotation, current_claim(self._graph, annotation.constraint, fingerprint))
-            for annotation in annotations
+            (
+                annotation,
+                stale_reasons(
+                    self._graph,
+                    annotation.constraint,
+                    current=self.constraint_dependencies(annotation.constraint.call_site_id)
+                    if annotation.constraint.call_site_id in self._graph.call_sites
+                    else None,
+                ),
+            )
+            for annotation in self.constraints_for(node_id)
             if annotation.constraint is not None
         ]
 
@@ -128,9 +148,7 @@ class GraphStore:
 
         if node_id not in self._graph.nodes:
             return None
-        return summarize(
-            self._graph, node_id, parameter, assumptions, fingerprint=self.graph_fingerprint()
-        )
+        return summarize(self._graph, node_id, parameter, assumptions)
 
     def to_snapshot(
         self,
@@ -187,6 +205,7 @@ class GraphStore:
     def rebuild_index(self) -> None:
         """Rebuild all rustworkx indexes after graph nodes or edges change."""
         self._fingerprint_cache = None
+        self._index_call_site_edges()
         self._digraph: rx.PyDiGraph[str, CodeEdge] = rx.PyDiGraph()
         self._id_to_idx: dict[str, int] = {}
         self._idx_to_id: dict[int, str] = {}
@@ -675,7 +694,9 @@ class GraphStore:
         self._graph.add_annotation(
             node_id,
             annotation,
-            _fingerprint=self.graph_fingerprint() if annotation.constraint is not None else None,
+            _dependencies=self.constraint_dependencies(annotation.constraint.call_site_id)
+            if annotation.constraint is not None
+            else None,
         )
         return True
 

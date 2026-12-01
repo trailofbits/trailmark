@@ -407,6 +407,9 @@ identify source occurrences independently of target lookup. `parameter_bindings`
 retains reviewed signature binding modes where available. The `constraint`
 annotation kind adds a typed payload to `Annotation`; legacy prose annotations
 retain their existing interface. Full snapshots preserve this evidence in format 2.
+`ConstraintClaim.dependencies` stores portable digests of its source occurrence,
+target bindings and target signatures. Cited source-file digests remain separate
+evidence; unrelated graph changes preserve matching local claims.
 
 See [Constraint annotations](constraints.md) for the versioned predicate grammar,
 source invalidation, conditional summaries, and frontend capability matrix.

@@ -24,6 +24,7 @@ from trailmark.models.constraints import (
     ArgumentRef,
     CallArgument,
     CallSite,
+    ClaimDependencies,
     ConstraintBoolean,
     ConstraintClaim,
     ConstraintEvidence,
@@ -54,6 +55,7 @@ from trailmark.models.nodes import (
 )
 
 __all__ = [
+    "ClaimDependencies",
     "Annotation",
     "AnnotationKind",
     "ArgumentRef",

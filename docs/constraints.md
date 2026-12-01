@@ -88,6 +88,7 @@ snapshots serialize those fields without executable expressions.
 | `ConstraintLiteral(sort, value)` | A typed `bytes`, `text`, `integer`, `real`, `boolean`, or `null` constant |
 | `ConstraintPredicate(subject, operation, values, unit=None)` | A predicate over one subject |
 | `ConstraintBoolean(operation, terms=())` | `true`, `false`, `and`, `or`, or unary `not` |
+| `ClaimDependencies(call_site, bindings, signatures)` | SHA-256 digests of the source occurrence, target bindings and target signatures |
 
 Byte literals use lowercase hexadecimal. Text literals use Unicode code points.
 Real constants must be finite. Booleans do not count as integer literals.
@@ -149,7 +150,7 @@ The caller supplies these named assumptions only after checking their meaning:
   dispatch, FFI, external clients, and excluded or generated code.
 - `accept_asserted_constraints`: include unreviewed claims in a conditional
   summary. The default excludes them.
-- `exclude_external_entrypoint:NODE_ID`: exclude an otherwise known external
+- `exclude_external_entrypoint:NODE_ID`: exclude a known or candidate external
   entrypoint for a deliberately narrower analysis. It remains visible as an assumption.
 - `argument_mapping:CALL_SITE_ID:PARAMETER_INDEX=ARGUMENT_INDEX`: attest a specific
   unchanged value transfer from an operand to a parameter where a frontend cannot
@@ -191,17 +192,27 @@ differently named roots remain distinct. Locations keep absolute paths for displ
 and digest lookup. Repeated calls to one callee remain distinct. Target rebinding
 does not rename a source occurrence, but invalidates dependent claims.
 
-`active` means the claim's context matches this graph snapshot, including source
-fingerprints, selection policy, signatures, target edges, entrypoint candidates,
-dependency and binary evidence, diagnostics, and operand evidence. It does not
-check the current filesystem. Use
+`active` means the claim's local dependencies and cited source evidence match
+this graph snapshot. `ConstraintClaim.dependencies` records separate SHA-256
+digests for call syntax, receiver, operands, execution and gaps; target bindings,
+confidence and deferred status; and target kinds, parameters and binding profiles.
+The digests use canonical JSON without absolute paths. Unrelated file edits and
+other graph metadata changes preserve claims whose local evidence is unchanged.
+Freshness compares saved source receipts. Use
 `QueryEngine.from_snapshot(snapshot, verify_sources=True)` when claims must match
 current source files. Historical snapshots remain usable without those files.
 
-Storage reuses graph fingerprints while the context is unchanged. Before reuse,
-it compares the fingerprinted containers, including nested source-policy data,
-so direct graph edits also invalidate the cache. Ordinary annotations and named
-subgraphs do not change the constraint context.
+Summaries use current local evidence without hashing the entire graph. The unreleased
+summary format no longer includes `graph_fingerprint`; persisted claims carry their
+own dependency digests. After directly editing nodes or edges, call
+`GraphStore.rebuild_index()` to refresh topology and call-site binding indexes.
+Ordinary annotations and named subgraphs preserve source claims.
+
+New external-entry evidence is a summary gap, `entrypoint_evidence_unreviewed`.
+The summary recomputes this gap independently of claim freshness. Check the
+evidence, then use `exclude_external_entrypoint:NODE_ID` only for an explicitly
+narrower analysis; that assumption remains in the result. Caller completeness
+still requires a separate explicit assumption.
 
 Full analysis snapshots use **snapshot format 2** and preserve call sites,
 parameter binding modes, and typed annotations. Format-1 snapshots are rejected;
@@ -209,8 +220,10 @@ reparse their sources with this Trailmark version because the older format lacks
 operand and binding evidence. The lightweight `to_json()`
 export continues to omit annotations and full call-site evidence.
 
-Changing context makes stored claims stale rather than deleting them.
-`constraints_of()` exposes stale claims for inspection; summaries exclude them.
+Changed local dependencies make stored claims stale rather than deleting them.
+`constraints_of()` includes `stale_reasons`: `call_site_missing`,
+`call_site_changed`, `evidence_file_missing`, `evidence_file_changed`,
+`binding_changed`, or `signature_changed`. Summaries exclude stale claims.
 Historical supporting evidence can refer to a changed or excluded source file.
 Reloading preserves that evidence and keeps its claim inactive. New claims require
 current evidence. Reparsing a changed call creates a new occurrence ID; annotations
