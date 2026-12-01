@@ -50,7 +50,7 @@ jobs:
         with:
           python-version: "3.13"
 
-      - run: npm ci
+      - uses: ./.github/actions/setup-tree-sitter
       - run: uv sync --locked --all-groups
 
       - run: uv run --locked ty check
@@ -74,7 +74,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - run: npm ci
+      - uses: ./.github/actions/setup-tree-sitter
       - run: uv sync --locked --all-groups
 
       - run: uv run --locked pytest -q tests/
@@ -103,7 +103,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: sudo apt-get update && sudo apt-get install -y llvm binutils-multiarch
-      - run: npm ci
+      - uses: ./.github/actions/setup-tree-sitter
       - run: uv sync --locked --all-groups --extra binary
       - run: uv run --locked --extra binary pytest -q tests/test_native_binary.py tests/test_binary_models.py
 
@@ -166,7 +166,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - run: npm ci
+      - uses: ./.github/actions/setup-tree-sitter
       - run: uv run --no-project --with hatchling python tests/sdist_smoke.py
       - run: uv build --python ${{ matrix.python-version }}
       - run: uv venv --python ${{ matrix.python-version }} /tmp/trailmark-wheel

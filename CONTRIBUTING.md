@@ -17,6 +17,12 @@ configuration disables scripts, run
 See [docs/installation.md](docs/installation.md#from-a-git-checkout) for how
 generated grammar sources are handled.
 
+CI installs the locked npm package with scripts disabled, then downloads the
+pinned generator through the authenticated GitHub release API. The shared
+`setup-tree-sitter` action retries failed downloads at most three times and
+verifies the executable version before installing it. This avoids stale public
+download redirects while retaining the same generator pin.
+
 ## Running Checks
 
 Run these checks before submitting changes:

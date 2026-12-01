@@ -1,0 +1,11 @@
+name: Set up the pinned grammar generator
+description: Install the locked npm package and fetch its native tool through GitHub's release API
+runs:
+  using: composite
+  steps:
+    - run: npm ci --ignore-scripts
+      shell: bash
+    - run: python tests/install_grammar_generator.py
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
