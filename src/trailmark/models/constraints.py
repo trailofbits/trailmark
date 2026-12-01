@@ -15,6 +15,10 @@ from trailmark.models.nodes import SourceLocation
 
 type ConstraintUnit = Literal["bytes", "codepoints", "utf16_code_units", "elements"]
 type ConstraintSort = Literal["bytes", "text", "integer", "real", "boolean", "null"]
+type ConstraintOperation = Literal[
+    "type", "equals", "one_of", "range", "length", "prefix", "suffix", "charset", "contains"
+]
+type ConstraintDecision = Literal["yes", "no", "unknown"]
 
 
 def _named(value: object) -> bool:
@@ -146,7 +150,7 @@ class ConstraintPredicate:
     """
 
     subject: ArgumentRef | ParameterRef
-    operation: Literal["type", "equals", "one_of", "range", "length", "prefix", "suffix", "charset"]
+    operation: ConstraintOperation
     values: tuple[ConstraintLiteral, ...]
     unit: ConstraintUnit | None = None
 
@@ -205,8 +209,13 @@ def _validate_sequence_predicate(predicate: ConstraintPredicate) -> None:
         raise ValueError("Sequence literal and predicate units differ")
 
 
+def _validate_contains(predicate: ConstraintPredicate) -> None:
+    if not predicate.values[0].value:
+        raise ValueError("Contains requires a nonempty literal")
+
+
 def _validate_predicate_units(predicate: ConstraintPredicate) -> None:
-    needs_unit = predicate.operation in {"length", "prefix", "suffix", "charset"}
+    needs_unit = predicate.operation in {"length", "prefix", "suffix", "charset", "contains"}
     slice_units = {item.unit for item in predicate.subject.slices}
     if len(slice_units) > 1 or (slice_units and needs_unit and slice_units != {predicate.unit}):
         raise ValueError("Constraint slice and predicate units differ")
@@ -238,6 +247,7 @@ _PREDICATE_ARITIES = {
     "prefix": (1,),
     "suffix": (1,),
     "charset": (1,),
+    "contains": (1,),
 }
 _PREDICATE_VALIDATORS = {
     "type": (_validate_type_predicate,),
@@ -248,6 +258,7 @@ _PREDICATE_VALIDATORS = {
     "prefix": (_validate_sequence_predicate,),
     "suffix": (_validate_sequence_predicate,),
     "charset": (_validate_sequence_predicate,),
+    "contains": (_validate_sequence_predicate, _validate_contains),
 }
 
 
@@ -513,6 +524,21 @@ def _validate_claim_assumptions(assumptions: tuple[str, ...]) -> None:
 
 
 @dataclass(frozen=True)
+class SiteContribution:
+    """One observed incoming route and the assumptions needed to summarize it."""
+
+    call_site_id: str | None
+    caller_id: str
+    location: SourceLocation | None
+    status: Literal["conditional", "unknown"]
+    predicate: ConstraintExpr
+    gaps: tuple[str, ...] = field(default=(), kw_only=True)
+    unblock: tuple[str, ...] = field(default=(), kw_only=True)
+    claims: tuple[ConstraintClaim, ...] = field(default=(), kw_only=True)
+    forwarded: tuple[ConstraintSummary, ...] = field(default=(), kw_only=True)
+
+
+@dataclass(frozen=True)
 class ConstraintSummary:
     node_id: str
     parameter: int
@@ -522,3 +548,69 @@ class ConstraintSummary:
     call_site_ids: tuple[str, ...]
     semantics: tuple[str, ...]
     status: Literal["conditional", "unknown"]
+    sites: tuple[SiteContribution, ...] = field(default=(), kw_only=True)
+    unblock: tuple[str, ...] = field(default=(), kw_only=True)
+
+
+def validate_parameter_predicate(predicate: ConstraintExpr, parameter: int) -> None:
+    """Reject foreign operands and bound all supplied predicate nesting."""
+    pending = [(predicate, 0)]
+    while pending:
+        expression, depth = pending.pop()
+        if depth > 128:
+            raise ValueError("Precondition predicate nesting exceeds 128")
+        if isinstance(expression, ConstraintBoolean):
+            pending.extend((term, depth + 1) for term in expression.terms)
+            continue
+        if (
+            not isinstance(expression, ConstraintPredicate)
+            or not isinstance(expression.subject, ParameterRef)
+            or expression.subject.parameter != parameter
+        ):
+            raise ValueError("Predicate must use the selected callee parameter")
+
+
+@dataclass(frozen=True)
+class ConstraintRequirement:
+    """A typed input policy tied to one saved declaration signature."""
+
+    parameter: int
+    predicate: ConstraintExpr
+    signature_sha256: str
+    semantics: str
+    assumptions: tuple[str, ...] = field(default=(), kw_only=True)
+    grammar_version: int = field(default=1, kw_only=True)
+
+    def __post_init__(self) -> None:
+        if type(self.parameter) is not int or self.parameter < 0:
+            raise ValueError("Unknown precondition parameter index")
+        if not _named(self.semantics):
+            raise ValueError("Precondition semantics must be nonempty")
+        if type(self.grammar_version) is not int or self.grammar_version != 1:
+            raise ValueError("Invalid precondition grammar version")
+        validate_digest(self.signature_sha256)
+        _validate_claim_assumptions(self.assumptions)
+        validate_parameter_predicate(self.predicate, self.parameter)
+
+
+@dataclass(frozen=True)
+class SiteEntailment:
+    contribution: SiteContribution
+    result: ConstraintDecision
+
+
+@dataclass(frozen=True)
+class ConstraintEntailment:
+    result: ConstraintDecision
+    summary: ConstraintSummary
+    sites: tuple[SiteEntailment, ...]
+
+
+@dataclass(frozen=True)
+class PreconditionCheck:
+    description: str
+    source: str
+    requirement: ConstraintRequirement
+    status: Literal["yes", "no", "unknown", "stale"]
+    entailment: ConstraintEntailment | None
+    gaps: tuple[str, ...] = field(default=(), kw_only=True)

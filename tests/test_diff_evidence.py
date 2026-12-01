@@ -15,6 +15,7 @@ from trailmark.models import (
     Annotation,
     AnnotationKind,
     ArgumentRef,
+    ClaimProvenance,
     CodeGraph,
     CodeUnit,
     ConstraintBoolean,
@@ -23,6 +24,8 @@ from trailmark.models import (
     ConstraintPredicate,
     EdgeConfidence,
     NodeKind,
+    Parameter,
+    ParameterRef,
     ParseDiagnostic,
     SourceLocation,
     TypeRef,
@@ -32,6 +35,86 @@ from trailmark.query.api import QueryEngine
 from trailmark.source_policy import SourcePolicy, SourceRoot
 
 pytestmark = pytest.mark.mutation_fast
+
+
+def test_imported_producer_attribution_remains_visible_in_evidence_diffs(tmp_path: Path) -> None:
+    before, after = _engine(tmp_path / "before", calls=1), _engine(tmp_path / "after", calls=1)
+    for engine in (before, after):
+        _claims(engine, ("safe",))
+    graph = after._store._graph
+    annotation = graph.annotations["app:caller"][0]
+    assert annotation.constraint is not None
+    graph.annotations["app:caller"] = [
+        replace(
+            annotation,
+            constraint=replace(
+                annotation.constraint, provenance=(ClaimProvenance("reviewer", "reviewed"),)
+            ),
+        )
+    ]
+    delta = diff_evidence(before._store._graph, graph)["annotations"]
+    assert len(delta["added"]) == len(delta["removed"]) == 1
+    assert delta["added"][0]["constraint"]["provenance"] == [
+        {"source": "reviewer", "justification": "reviewed"}
+    ]
+    assert delta["removed"][0]["constraint"]["provenance"] == []
+
+
+def test_typed_policy_diffs_compare_meaning_and_freshness_not_saved_digests(tmp_path: Path) -> None:
+    before, after = _engine(tmp_path / "before"), _engine(tmp_path / "after", prefix="\n")
+    predicate = ConstraintPredicate(
+        ParameterRef(0), "equals", (ConstraintLiteral("text", "allowed"),)
+    )
+    graph = after._store._graph
+    graph.nodes["app:target"] = replace(
+        graph.nodes["app:target"], parameters=(Parameter("value", default="'allowed'"),)
+    )
+    for engine in (before, after):
+        assert engine.annotate_precondition("target", 0, predicate, semantics="python:text")
+    assert compute_diff(before._store._graph, graph)["annotations"] == {"added": [], "removed": []}
+    graph.nodes["app:target"] = replace(
+        graph.nodes["app:target"], parameters=(Parameter("renamed"),)
+    )
+    delta = compute_diff(before._store._graph, graph)["annotations"]
+    assert delta["added"][0]["requirement"]["stale"] is True
+    assert delta["removed"][0]["requirement"]["stale"] is False
+    assert "signature_sha256" not in delta["added"][0]["requirement"]
+
+
+@pytest.mark.parametrize("change", ["predicate", "semantics", "assumptions", "missing_owner"])
+def test_typed_policy_meaning_and_missing_owners_remain_visible(
+    tmp_path: Path, change: str
+) -> None:
+    before, after = _engine(tmp_path / "before"), _engine(tmp_path / "after")
+    for engine in (before, after):
+        engine.annotate_precondition(
+            "target",
+            0,
+            ConstraintPredicate(ParameterRef(0), "equals", (ConstraintLiteral("text", "safe"),)),
+            semantics="text",
+        )
+    graph = after._store._graph
+    annotation = graph.annotations["app:target"][0]
+    policy = annotation.requirement
+    assert policy is not None
+    if change == "predicate":
+        policy = replace(
+            policy,
+            predicate=ConstraintPredicate(
+                ParameterRef(0), "equals", (ConstraintLiteral("text", "unsafe"),)
+            ),
+        )
+    elif change == "semantics":
+        policy = replace(policy, semantics="locale-text")
+    elif change == "assumptions":
+        policy = replace(policy, assumptions=("complete_callers",))
+    else:
+        graph.nodes.pop("app:target")
+    graph.annotations["app:target"] = [replace(annotation, requirement=policy)]
+    delta = diff_evidence(before._store._graph, graph)["annotations"]
+    assert len(delta["added"]) == len(delta["removed"]) == 1
+    if change == "missing_owner":
+        assert delta["added"][0]["requirement"]["stale"] is True
 
 
 def test_evidence_encoding_uses_linear_bounded_work() -> None:

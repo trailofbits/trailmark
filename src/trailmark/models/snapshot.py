@@ -304,37 +304,17 @@ def load_snapshot(snapshot: dict[str, object], *, verify_sources: bool) -> CodeG
 
 
 def _validate_graph(graph: CodeGraph) -> None:
-    from trailmark.analysis.constraints import validate_claim
-
-    if any(
-        len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest)
-        for digest in graph.source_digests.values()
-    ):
-        raise ValueError("Invalid source file digest")
-    for node_id, profile in graph.parameter_bindings.items():
-        if node_id not in graph.nodes or tuple(slot.name for slot in profile) != tuple(
-            slot.name for slot in graph.nodes[node_id].parameters
-        ):
-            raise ValueError("Invalid parameter binding profile")
-    for key, site in graph.call_sites.items():
-        if (
-            key != site.id
-            or site.caller_id not in graph.nodes
-            or graph.source_digests.get(site.location.file_path) != site.source_sha256
-        ):
-            raise ValueError("Invalid call-site identity, caller, or source")
-    for node_id, node_annotations in graph.annotations.items():
-        for annotation in node_annotations:
-            if annotation.constraint is not None:
-                validate_claim(graph, node_id, annotation.constraint, require_current=False)
+    _validate_source_digests(graph)
+    _validate_parameter_bindings(graph)
+    _validate_call_sites(graph)
+    _validate_annotations(graph)
     if any(count < 0 for count in graph.source_file_counts.values()):
         raise ValueError("Invalid source file count")
     for key, unit in graph.nodes.items():
         if key != unit.id:
             raise ValueError("Snapshot node key does not match its ID")
-    for name in ("annotations", "entrypoints"):
-        if set(getattr(graph, name)) - graph.nodes.keys():
-            raise ValueError(f"Unknown node in {name}")
+    if graph.entrypoints.keys() - graph.nodes.keys():
+        raise ValueError("Unknown node in entrypoints")
     if any(ids - graph.nodes.keys() for ids in graph.subgraphs.values()):
         raise ValueError("Unknown node in subgraph")
     for key, fact in graph.entrypoint_evidence.items():
@@ -342,6 +322,50 @@ def _validate_graph(graph: CodeGraph) -> None:
             node is not None and node not in graph.nodes for node in (fact.node_id, fact.source_id)
         ):
             raise ValueError("Invalid entrypoint evidence identity or endpoint")
+    _validate_binary(graph)
+
+
+def _validate_source_digests(graph: CodeGraph) -> None:
+    if any(
+        len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest)
+        for digest in graph.source_digests.values()
+    ):
+        raise ValueError("Invalid source file digest")
+
+
+def _validate_parameter_bindings(graph: CodeGraph) -> None:
+    for node_id, profile in graph.parameter_bindings.items():
+        if node_id not in graph.nodes or tuple(slot.name for slot in profile) != tuple(
+            slot.name for slot in graph.nodes[node_id].parameters
+        ):
+            raise ValueError("Invalid parameter binding profile")
+
+
+def _validate_call_sites(graph: CodeGraph) -> None:
+    for key, site in graph.call_sites.items():
+        if (
+            key != site.id
+            or site.caller_id not in graph.nodes
+            or graph.source_digests.get(site.location.file_path) != site.source_sha256
+        ):
+            raise ValueError("Invalid call-site identity, caller, or source")
+
+
+def _validate_annotations(graph: CodeGraph) -> None:
+    from trailmark.analysis.constraint_requirements import validate_requirement
+    from trailmark.analysis.constraints import validate_claim
+
+    for node_id, node_annotations in graph.annotations.items():
+        if node_id not in graph.nodes:
+            raise ValueError("Unknown node in annotations")
+        for annotation in node_annotations:
+            if annotation.constraint is not None:
+                validate_claim(graph, node_id, annotation.constraint, require_current=False)
+            if annotation.requirement is not None:
+                validate_requirement(graph, node_id, annotation.requirement, require_current=False)
+
+
+def _validate_binary(graph: CodeGraph) -> None:
     for name in ("binary_artifacts", "binary_ranges", "binary_source_mappings"):
         if any(key != value.id for key, value in getattr(graph, name).items()):
             raise ValueError(f"Invalid {name} identity")

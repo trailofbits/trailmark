@@ -90,6 +90,13 @@ sidecars. Keep the artifact's root names and relative layout when relocating it.
 Review stale records and orphan candidates; import never activates a candidate
 or adopts saved assumptions. Imported review attestations become `asserted`
 claims with preserved producer provenance.
+Inspect each summary's `sites` and review its proposed `unblock` assumptions;
+the engine never adopts those assumptions automatically.
+Feature-detect `constraint_entails()`, `annotate_precondition()`, and
+`check_preconditions()` before using typed policies. Preserve `summary_status`,
+`gaps`, assumptions and per-site decisions beside every `yes` or `no` result.
+Check for `stale` policies after signature changes. Policy assumptions are never
+accepted automatically, and unsupported implications remain `unknown`.
 Automatic constraint inference is not supported in this milestone.
 
 ## Finding and state workflows
