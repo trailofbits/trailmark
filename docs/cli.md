@@ -21,13 +21,21 @@ in the analysis summary; selecting one language does not cover the others.
 - [`trailmark binary`](#trailmark-binary)
 - [`trailmark version`](#trailmark-version)
 
+## Output and exit status
+
+Successful commands write their result to stdout. Progress and
+`trailmark: error:` diagnostics use stderr, so machine-readable output contains
+exactly one result. Exit codes are 0 for success, 1 when no subcommand was
+supplied, 2 for invalid input, strict source diagnostics or a bad snapshot, and
+3 for incomplete binary evidence.
+
 ## `trailmark analyze`
 
 ```bash
-trailmark analyze [--language LANG] [--allow-empty] [--no-progress] [--json] [--summary | --complexity N | --resolution] PATH
+trailmark analyze [--language LANG] [--allow-empty] [--no-progress] [--preanalysis] [--json] [--summary | --complexity N | --resolution | --snapshot] PATH
 ```
 
-Parses `PATH` and prints the graph. `--summary`, `--complexity`, and `--resolution`
+Parses `PATH` and prints the graph. `--summary`, `--complexity`, `--resolution`, and `--snapshot`
 are mutually exclusive.
 
 | Flag | Output |
@@ -36,6 +44,8 @@ are mutually exclusive.
 | `--summary`, `-s` | Node counts (functions, classes, proxies), call-edge count, dependencies, entrypoint count, selected languages, and inspected source-file count |
 | `--complexity N`, `-c N` | One line per function with cyclomatic complexity &ge; `N`: ID, complexity, and `file:line` |
 | `--resolution` | Call-resolution report as JSON; see [Call resolution](call-resolution.md) |
+| `--snapshot` | Complete reloadable analysis as compact JSON, including annotations, call sites and source provenance |
+| `--preanalysis` | Populate preanalysis annotations and named subgraphs before producing the result |
 | `--json` | With `--summary`, the same object as `QueryEngine.summary()` as JSON (v0.7+); graph and resolution output already use JSON |
 | `--no-progress` | Disable the terminal progress indicator |
 
@@ -71,7 +81,13 @@ trailmark analyze --language auto --summary --json path/to/project > summary.jso
 trailmark analyze --language auto path/to/project > graph.json
 trailmark analyze --complexity 10 path/to/project
 trailmark analyze --language rust --resolution path/to/project
+trailmark analyze -l auto --preanalysis --snapshot path/to/project > analysis.json
 ```
+
+Graph-evolution and review-gate workflows use `--preanalysis --snapshot` to
+capture annotations and named subgraphs for later comparison. Preanalysis is
+opt-in; without it, analysis preserves its existing default behavior. Load a
+snapshot through `QueryEngine.from_snapshot()` with the same Trailmark version.
 
 ## `trailmark entrypoints`
 
@@ -111,14 +127,31 @@ trailmark entrypoints --language auto --candidates \
 ## `trailmark diff`
 
 ```bash
-trailmark diff [--language LANG] [--repo REPO] [--allow-empty] [--json] BEFORE AFTER
+trailmark diff [--language LANG] [--repo REPO] [--allow-empty] [--include GLOB] [--exclude GLOB] [--preanalysis] [--json] BEFORE AFTER
 ```
 
-Compares two snapshots of a codebase. Each side is a directory if one exists at
-that path; otherwise it is treated as a git ref (branch, tag, or commit) in
+Compares two snapshots of a codebase. Each side is read as a full analysis
+snapshot when it is a file, as source when it is a directory, or as a git ref
+(branch, tag, or commit) in
 `--repo` (default: the current directory). Refs are checked out into temporary
 `git worktree` directories, which are removed afterwards; your working tree is
 not touched.
+
+Snapshot inputs preserve historical evidence without checking current source
+files. They must have the same Trailmark version as the running command. A
+version mismatch exits with code 2 and explains how to rebuild the snapshot or
+compare its recorded source revision as a git ref. The command never reparses
+a snapshot automatically.
+
+Repeatable `--include GLOB` and `--exclude GLOB` apply only to sides parsed from
+source, including temporary git worktrees. Patterns are relative to each side's
+root, and includes override exclusions. Snapshot inputs retain their stored
+source selection. `--language`, `--strict` and `--allow-empty` also apply only to
+sides parsed from source.
+
+`--preanalysis` populates preanalysis annotations and named subgraphs on both
+sides before comparison. It is intended for graph-evolution and review-gate
+workflows and leaves the default analysis behavior unchanged.
 
 The text report shows up to 20 each of the added, removed, and modified nodes
 (for example, changed complexity, parameter/return types, declaration attributes,
@@ -134,6 +167,8 @@ and limits. Both sides must inspect source files unless `--allow-empty` is set.
 trailmark diff before/ after/
 trailmark diff --repo . main HEAD
 trailmark diff --language auto --json v0.6.0 HEAD
+trailmark diff --json before.json after.json
+trailmark diff --exclude 'generated/**' before.json path/to/current/source
 ```
 
 Some node IDs include a source position (for example, overloads and repeated

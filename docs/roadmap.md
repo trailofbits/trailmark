@@ -33,15 +33,17 @@ after reviewing the corrected behavior.
 
 ## Recorded release gaps
 
-The current feature branch addresses five reproduced remaining-code defects:
+Version 0.8.0 shipped fixes for five reproduced remaining-code defects:
 stale subgraph membership (REMAINING-001), Mermaid ID collisions
 (REMAINING-005), oversized XML numeric references (REMAINING-006), future and
 conditional decorator bindings (REMAINING-007), and Unicode comment delimiters
 in Rust and Verus scanners (REMAINING-008). Focused regressions cover each fix.
 These corrections do not close the wider language audit backlog.
 
-- The reviewed mutation campaign had 22 unreviewed survivors out of 443 mutants;
-  its gate failed. A full repository campaign was not run.
+- The current mutation gate runs across 32 shards, with reviewed exceptions
+  recorded in `tests/mutation_baseline.json`. Pull requests use the focused test
+  pool; weekly and manual audits compare it with the full pool. The older audit's
+  survivor counts describe its historical campaign only.
 - The source-distribution smoke expected an outdated public-guide set. Keep its
   allowlist synchronized when adding guides, including exception documentation.
 - Fresh exact-lock checks and broader interpreter/platform coverage remained

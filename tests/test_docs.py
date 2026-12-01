@@ -289,6 +289,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/python-api.md", "ignore stale members left in the mutable `CodeGraph`"),
     ("docs/cli.md", "Distinct graph nodes receive distinct Mermaid identifiers"),
     ("docs/roadmap.md", "These corrections do not close the wider language audit backlog"),
+    ("docs/roadmap.md", "Version 0.8.0 shipped fixes"),
+    ("docs/roadmap.md", "current mutation gate runs across 32 shards"),
     ("docs/graph-model.md", "Specification references do not become calls"),
     (
         "docs/graph-model.md",
@@ -731,6 +733,29 @@ def test_analyze_defaults_match_docs() -> None:
     assert "completed/total file counts for that language in the current source root" in cli_doc
     assert "Progress never appears in stdout" in cli_doc
     assert "`analyze` shows progress on terminal stderr" in _flat("README.md")
+
+
+def test_snapshot_cli_options_and_exit_status_are_documented() -> None:
+    commands = _subparsers(build_parser())
+    assert _find_option(commands["analyze"], "--snapshot").default is False
+    for command in ("analyze", "diff"):
+        assert _find_option(commands[command], "--preanalysis").default is False
+    guide = _flat("docs/cli.md")
+    assert "## Output and exit status" in guide
+    assert "3 for incomplete binary evidence" in guide
+    assert "Graph-evolution and review-gate workflows use `--preanalysis --snapshot`" in guide
+    assert "Export them from the CLI with `analyze --snapshot`" in _flat("README.md")
+
+
+def test_snapshot_diff_inputs_and_source_selection_are_documented() -> None:
+    diff = _subparsers(build_parser())["diff"]
+    assert _find_option(diff, "--include").default == []
+    assert _find_option(diff, "--exclude").default == []
+    guide = _flat("docs/cli.md")
+    assert "Snapshot inputs preserve historical evidence" in guide
+    assert "The command never reparses a snapshot automatically" in guide
+    assert "including temporary git worktrees" in guide
+    assert "Compare saved snapshots, directories or git refs" in _flat("README.md")
 
 
 # ── Python API ─────────────────────────────────────────────────────────
