@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import subprocess
 from pathlib import Path
@@ -138,3 +139,85 @@ def test_unknown_runner_architecture_fails_before_any_download(
     monkeypatch.setattr(installer.platform, "machine", lambda: "unknown")
     with pytest.raises(ValueError, match="Unsupported CI grammar-generator platform"):
         installer.install(project)
+
+
+def _parser_downloads(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    version: str = "1.25.2",
+    corrupt: str = "",
+) -> list[tuple[str, str, str]]:
+    (project / "uv.lock").write_text(
+        '[[package]]\nname = "tree-sitter-language-pack"\nversion = "1.25.2"\n'
+    )
+    commands: list[tuple[str, str, str]] = []
+    payload = b"verified parser archive"
+
+    def download(version: str, asset: str, directory: Path, *, repository: str) -> None:
+        commands.append((version, asset, repository))
+        if asset != "parsers.json":
+            (directory / asset).write_bytes(payload)
+            return
+        bundle = {
+            "url": "https://example.invalid/bundle",
+            "size": len(payload) + (corrupt == "size"),
+            "sha256": "0" * 64 if corrupt == "hash" else hashlib.sha256(payload).hexdigest(),
+        }
+        manifest = {
+            "version": manifest_version,
+            "platforms": dict.fromkeys(installer._PARSER_PLATFORMS.values(), bundle),
+        }
+        (directory / asset).write_text(json.dumps(manifest))
+
+    manifest_version = version
+    monkeypatch.setattr(installer, "_download", download)
+    return commands
+
+
+@pytest.mark.parametrize(
+    ("system", "machine", "parser_platform"),
+    [
+        ("Linux", "x86_64", "linux-x86_64"),
+        ("Darwin", "arm64", "macos-arm64"),
+        ("Darwin", "x86_64", "macos-x86_64"),
+    ],
+)
+def test_parser_install_uses_locked_local_assets(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    system: str,
+    machine: str,
+    parser_platform: str,
+) -> None:
+    monkeypatch.setattr(installer.platform, "system", lambda: system)
+    monkeypatch.setattr(installer.platform, "machine", lambda: machine)
+    commands = _parser_downloads(project, monkeypatch)
+    path = installer.install_parsers(project)
+    asset = f"parsers-{parser_platform}.tar.zst"
+    assert commands == [
+        ("1.25.2", "parsers.json", "xberg-io/tree-sitter-language-pack"),
+        ("1.25.2", asset, "xberg-io/tree-sitter-language-pack"),
+    ]
+    manifest = json.loads(path.read_text())
+    bundle = manifest["platforms"][parser_platform]
+    assert bundle["url"] == (path.parent / asset).as_uri()
+    assert bundle["sha256"] == hashlib.sha256(b"verified parser archive").hexdigest()
+
+
+def test_parser_install_rejects_a_mismatched_manifest(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commands = _parser_downloads(project, monkeypatch, version="0.1.0")
+    with pytest.raises(ValueError, match="manifest does not match"):
+        installer.install_parsers(project)
+    assert len(commands) == 1
+
+
+@pytest.mark.parametrize("corrupt", ["size", "hash"])
+def test_parser_install_rejects_an_unverified_bundle(
+    project: Path, monkeypatch: pytest.MonkeyPatch, corrupt: str
+) -> None:
+    _parser_downloads(project, monkeypatch, corrupt=corrupt)
+    with pytest.raises(ValueError, match="manifest size or SHA-256"):
+        installer.install_parsers(project)

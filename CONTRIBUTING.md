@@ -22,6 +22,9 @@ pinned generator through the authenticated GitHub release API. The shared
 `setup-tree-sitter` action retries failed downloads at most three times and
 verifies the executable version before installing it. This avoids stale public
 download redirects while retaining the same generator pin.
+The action also downloads the language-pack version in `uv.lock`, verifies its
+parser bundle's size and SHA-256 against its manifest, and supplies a local
+manifest URL. Parser loading during tests uses these verified local assets.
 
 ## Running Checks
 

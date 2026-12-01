@@ -1,5 +1,5 @@
 name: Set up the pinned grammar generator
-description: Install the locked npm package and fetch its native tool through GitHub's release API
+description: Fetch the locked generator and verified parser bundle through GitHub's release API
 runs:
   using: composite
   steps:

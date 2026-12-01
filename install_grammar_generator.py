@@ -1,19 +1,27 @@
-"""Install CI's pinned grammar generator through authenticated release-asset requests."""
+"""Stage CI's pinned generator and parser assets through authenticated release requests."""
 
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
+import os
 import platform
 import shutil
 import subprocess
 import tempfile
+import tomllib
 from pathlib import Path
 
 _ASSETS = {
     ("Linux", "x86_64"): "tree-sitter-linux-x64.gz",
     ("Darwin", "arm64"): "tree-sitter-macos-arm64.gz",
     ("Darwin", "x86_64"): "tree-sitter-macos-x64.gz",
+}
+_PARSER_PLATFORMS = {
+    ("Linux", "x86_64"): "linux-x86_64",
+    ("Darwin", "arm64"): "macos-arm64",
+    ("Darwin", "x86_64"): "macos-x86_64",
 }
 
 
@@ -26,14 +34,20 @@ def _asset(system: str, machine: str) -> str:
         ) from error
 
 
-def _download(version: str, asset: str, directory: Path) -> None:
+def _download(
+    version: str,
+    asset: str,
+    directory: Path,
+    *,
+    repository: str = "tree-sitter/tree-sitter",
+) -> None:
     command = [
         "gh",
         "release",
         "download",
         f"v{version}",
         "--repo",
-        "tree-sitter/tree-sitter",
+        repository,
         "--pattern",
         asset,
         "--dir",
@@ -80,5 +94,41 @@ def install(root: Path) -> Path:
     return destination
 
 
+def install_parsers(root: Path) -> Path:
+    """Stage the locked parser manifest and verified bundle for offline parser loading."""
+    lock = tomllib.loads((root / "uv.lock").read_text())
+    version = next(
+        package["version"]
+        for package in lock["package"]
+        if package["name"] == "tree-sitter-language-pack"
+    )
+    system, machine = platform.system(), platform.machine()
+    _asset(system, machine)
+    parser_platform = _PARSER_PLATFORMS[system, machine]
+    directory = root / "node_modules/.trailmark-parsers"
+    directory.mkdir(parents=True, exist_ok=True)
+    repository = "xberg-io/tree-sitter-language-pack"
+    _download(version, "parsers.json", directory, repository=repository)
+    manifest_path = directory / "parsers.json"
+    manifest = json.loads(manifest_path.read_text())
+    if manifest["version"] != version:
+        raise ValueError("Parser manifest does not match the locked language-pack version")
+    bundle = manifest["platforms"][parser_platform]
+    asset = f"parsers-{parser_platform}.tar.zst"
+    _download(version, asset, directory, repository=repository)
+    archive = directory / asset
+    with archive.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if archive.stat().st_size != bundle["size"] or digest != bundle["sha256"]:
+        raise ValueError("Parser bundle does not match its manifest size or SHA-256")
+    bundle["url"] = archive.resolve().as_uri()
+    manifest_path.write_text(json.dumps(manifest))
+    return manifest_path.resolve()
+
+
 if __name__ == "__main__":
-    install(Path(__file__).resolve().parent)
+    project_root = Path(__file__).resolve().parent
+    install(project_root)
+    parser_manifest = install_parsers(project_root)
+    with Path(os.environ["GITHUB_ENV"]).open("a") as environment:
+        environment.write(f"TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL={parser_manifest.as_uri()}\n")
