@@ -224,9 +224,7 @@ def _ep_summary(tag: EntrypointTag) -> dict[str, Any]:
 
 
 def _format_summary(summary: dict[str, Any]) -> str:
-    if not summary:
-        return ""
-    lines = ["Summary:"]
+    lines = ["Summary:"] if summary else []
     for key in ("nodes", "edges", "entrypoints"):
         if key in summary:
             result = summary[key]
