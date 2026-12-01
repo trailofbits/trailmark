@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import re
-from dataclasses import asdict
 from pathlib import Path
 
-from tree_sitter import Node, Parser
+from tree_sitter import Node, Parser, Tree
 from tree_sitter_language_pack import get_language
 
 from trailmark.models._replace import replace
@@ -24,6 +22,10 @@ from trailmark.parsers._binding_index import binding_scope, index_tree, units_at
 from trailmark.parsers._bindings import guard_call, scope_syntax
 from trailmark.parsers._c_exports import CALLABLE_NODES, index_c_declarations
 from trailmark.parsers._c_headers import header_facts
+from trailmark.parsers._c_trailing_annotations import (
+    record_declaration_markers,
+    recover_trailing_annotations,
+)
 from trailmark.parsers._common import (
     add_contains_edge,
     add_module_node,
@@ -52,7 +54,11 @@ from trailmark.parsers.c._references import (
     REFERENCE_SYNTAX,
     collect_function_references,
 )
-from trailmark.parsers.cpp._block_macros import mark_recovered_bodies, recover_block_bodies
+from trailmark.parsers.cpp._block_macros import (
+    RecoveredBody,
+    mark_recovered_bodies,
+    recover_block_bodies,
+)
 from trailmark.parsers.cpp._cast_receivers import (
     bind_cast_calls,
     call_attributes,
@@ -108,6 +114,29 @@ _INDEXED_SYNTAX = (
 )
 
 
+def _recover_syntax(
+    parser: Parser, source: bytes, original: Tree
+) -> tuple[
+    Tree, tuple[ExportMarker, ...], tuple[DeclarationMarker, ...], tuple[RecoveredBody, ...]
+]:
+    recovered, markers = recover_export_markers(parser, source, original)
+    recovered, declarations = recover_declaration_markers(parser, source, recovered)
+    recovered, bodies = recover_block_bodies(parser, source, recovered)
+    # A repaired body can expose a previously swallowed class boundary.
+    more_markers: tuple[ExportMarker, ...] = ()
+    more_declarations: tuple[DeclarationMarker, ...] = ()
+    if recovered is not original:
+        recovered, more_markers = recover_export_markers(parser, source, recovered)
+        markers = (*markers, *more_markers)
+        recovered, more_declarations = recover_declaration_markers(parser, source, recovered)
+        declarations = (*declarations, *more_declarations)
+    if more_markers or more_declarations:
+        recovered, more_bodies = recover_block_bodies(parser, source, recovered)
+        bodies = (*bodies, *more_bodies)
+    recovered, trailing = recover_trailing_annotations(parser, source, recovered)
+    return recovered, markers, (*declarations, *trailing), bodies
+
+
 class CppParser:
     """Parses C++ source files into CodeGraph using tree-sitter."""
 
@@ -133,26 +162,9 @@ class CppParser:
             "cpp", source, tree.root_node
         )
         module_id = module_id_from_path(file_path)
-        recovered, markers = recover_export_markers(self._parser, source, tree)
-        recovered, declaration_markers = recover_declaration_markers(
-            self._parser, source, recovered
+        recovered, markers, declaration_markers, bodies = _recover_syntax(
+            self._parser, source, tree
         )
-        recovered, bodies = recover_block_bodies(self._parser, source, recovered)
-        # A repaired body can expose a previously swallowed class boundary.
-        # Recovery is a pure function of (source, tree): when every pass above
-        # returned the original tree, repeating them cannot find anything new.
-        more_markers: tuple[ExportMarker, ...] = ()
-        more_declarations: tuple[DeclarationMarker, ...] = ()
-        if recovered is not tree:
-            recovered, more_markers = recover_export_markers(self._parser, source, recovered)
-            markers = (*markers, *more_markers)
-            recovered, more_declarations = recover_declaration_markers(
-                self._parser, source, recovered
-            )
-            declaration_markers = (*declaration_markers, *more_declarations)
-        if more_markers or more_declarations:
-            recovered, more_bodies = recover_block_bodies(self._parser, source, recovered)
-            bodies = (*bodies, *more_bodies)
         if markers or declaration_markers or bodies:
             # Keep diagnostics from the unmodified parse, including unrelated errors.
             add_module_node(tree.root_node, file_path, module_id, graph)
@@ -161,17 +173,7 @@ class CppParser:
         mark_recovered_classes(graph, markers)
         mark_recovered_bodies(graph, bodies)
         if declaration_markers:
-            unit = graph.nodes[module_id]
-            graph.nodes[module_id] = replace(
-                unit,
-                attributes=(
-                    *unit.attributes,
-                    (
-                        "cpp_declaration_markers",
-                        json.dumps([asdict(m) for m in declaration_markers]),
-                    ),
-                ),
-            )
+            record_declaration_markers(graph, module_id, declaration_markers)
         _bind_out_of_line_methods(graph)
         resolve_local_method_calls(graph)
         bind_lexical_calls(graph)

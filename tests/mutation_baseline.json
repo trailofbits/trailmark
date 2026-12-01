@@ -1,6 +1,15 @@
 {
   "pytest_gremlins": "1.14.3",
   "scope": {
+    "src/trailmark/parsers/_c_trailing_annotations.py": "*",
+    "src/trailmark/parsers/cpp/parser.py": [
+      "_recover_syntax",
+      "CppParser.parse_file"
+    ],
+    "src/trailmark/parsers/objc/parser.py": [
+      "ObjCParser.parse_file",
+      "_add_enum_macros"
+    ],
     "src/trailmark/parsers/rust/parser.py": "*",
     "src/trailmark/tree_sitter_custom/verus/__init__.py": "*",
     "src/trailmark/tree_sitter_custom/rust/__init__.py": "*",
