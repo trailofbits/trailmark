@@ -355,3 +355,27 @@ def test_php_candidate_matching_folds_both_declared_and_invoked_names(tmp_path: 
     )
     graph.call_sites[site.id] = site
     assert engine.caller_inventory("Target")["candidates"][0]["reasons"] == ["name_match"]
+
+
+def test_a_reference_at_a_dynamic_call_location_does_not_attest_an_incoming_call(
+    tmp_path: Path,
+) -> None:
+    engine = _engine(tmp_path)
+    graph = engine._store._graph
+    site = next(site for site in graph.call_sites.values() if site.syntax == "fn(value)")
+    graph.edges.append(
+        CodeEdge(
+            site.caller_id,
+            "app:target",
+            EdgeKind.REFERENCES,
+            confidence=EdgeConfidence.CERTAIN,
+            location=site.location,
+        )
+    )
+    engine._store.rebuild_index()
+    result = engine.caller_inventory("target")
+    assert any(row["call_site_id"] == site.id for row in result["candidates"])
+    assert not any(row["call_site_id"] == site.id for row in result["incoming"])
+    assert any(
+        row["location"]["start_line"] == site.location.start_line for row in result["references"]
+    )

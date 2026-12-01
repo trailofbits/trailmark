@@ -86,20 +86,40 @@ def _context(
 ) -> _Context:
     incoming: dict[str, set[_Occurrence]] = defaultdict(set)
     edges: dict[_Occurrence, list[CodeEdge]] = defaultdict(list)
+    wanted = _forwarding_nodes(graph, node_id)
     for edge in graph.edges:
-        if edge.kind == EdgeKind.CALLS:
+        if edge.kind == EdgeKind.CALLS and edge.target_id in wanted:
             incoming[edge.target_id].add((edge.source_id, edge.location))
+    occurrences = {occurrence for values in incoming.values() for occurrence in values}
+    for edge in graph.edges:
+        if edge.kind == EdgeKind.CALLS and (edge.source_id, edge.location) in occurrences:
             edges[edge.source_id, edge.location].append(edge)
     return _Context(
         graph,
         assumptions,
         (node_id, parameter),
         _Indexes(
-            {node: tuple(sorted(values, key=repr)) for node, values in incoming.items()},
-            {(site.caller_id, site.location): site for site in graph.call_sites.values()},
+            {node: tuple(values) for node, values in incoming.items()},
+            {
+                (site.caller_id, site.location): site
+                for site in graph.call_sites.values()
+                if (site.caller_id, site.location) in occurrences
+            },
             {occurrence: tuple(values) for occurrence, values in edges.items()},
         ),
     )
+
+
+def _forwarding_nodes(graph: CodeGraph, node_id: str) -> set[str]:
+    """Only annotated forwarding owners can become upstream summary requests."""
+    return {node_id} | {
+        owner
+        for owner, annotations in graph.annotations.items()
+        if any(
+            annotation.constraint is not None and any(_references(annotation.constraint.predicate))
+            for annotation in annotations
+        )
+    }
 
 
 def _references(expression: ConstraintExpr) -> Iterator[tuple[ParameterForward, bool]]:
@@ -143,7 +163,7 @@ def _make_frame(context: _Context, task: _Task) -> _Frame:
             occurrence=occurrence,
             edges=context.indexes.edges.get(occurrence, ()),
         )
-        for occurrence in context.indexes.incoming.get(node_id, ())
+        for occurrence in sorted(context.indexes.incoming.get(node_id, ()), key=repr)
     )
     requests = []
     unsupported = set()

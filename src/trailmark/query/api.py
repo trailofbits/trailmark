@@ -431,6 +431,8 @@ class QueryEngine:
 
     def constraints_of(self, name: str) -> list[dict[str, Any]]:
         """Return claims with snapshot-relative freshness, including stale claims."""
+        from trailmark.query.constraint_render import render_constraint
+
         node_id = self._store.find_node_id(name)
         if node_id is None:
             return []
@@ -439,21 +441,29 @@ class QueryEngine:
                 **_annotation_to_dict(annotation),
                 "active": not reasons,
                 "stale_reasons": reasons,
+                "rendered": render_constraint(annotation.constraint.predicate),
             }
             for annotation, reasons in self._store.constraint_states(node_id)
+            if annotation.constraint is not None
         ]
 
     def constraint_summary(
         self, name: str, parameter: int, *, assumptions: tuple[str, ...] = (), max_depth: int = 8
     ) -> dict[str, Any]:
         """Summarize one callee parameter conditionally; no closed-world default is assumed."""
+        from trailmark.query.constraint_render import render_constraint
+
         node_id = self._store.find_node_id(name)
         if node_id is None:
             return {}
         result = self._store.constraint_summary(
             node_id, parameter, assumptions=assumptions, max_depth=max_depth
         )
-        return asdict(result) if result is not None else {}
+        return (
+            {**asdict(result), "rendered": render_constraint(result.predicate)}
+            if result is not None
+            else {}
+        )
 
     def export_claims(self) -> dict[str, Any]:
         """Export portable grammar-versioned claims without a Trailmark version pin."""

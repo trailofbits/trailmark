@@ -62,6 +62,7 @@ class TestTopLevelParser:
             "analyze",
             "augment",
             "binary",
+            "constraints",
             "entrypoints",
             "diff",
             "diagram",

@@ -42,15 +42,15 @@
     "src/trailmark/analysis/_diff_evidence.py": "*",
     "src/trailmark/models/source_paths.py": "*",
     "src/trailmark/analysis/diff.py": [
-      "compute_diff",
-      "_unit_properties",
       "_compare_units",
-      "_type_summary",
-      "_format_summary",
-      "_format_nodes",
-      "_format_node",
       "_format_entrypoints",
       "_format_evidence",
+      "_format_node",
+      "_format_nodes",
+      "_format_summary",
+      "_type_summary",
+      "_unit_properties",
+      "compute_diff",
       "format_diff"
     ],
     "src/trailmark/analysis/constraint_claims.py": "*",
@@ -65,7 +65,8 @@
     "src/trailmark/parsers/php/parser.py": [
       "_function_unit",
       "_visibility_attributes"
-    ]
+    ],
+    "src/trailmark/query/constraint_render.py": "*"
   },
   "exceptions": [
     {

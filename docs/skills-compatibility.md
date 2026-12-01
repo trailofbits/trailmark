@@ -102,6 +102,9 @@ keyword on `constraint_summary`. Review a separate `complete_callers:NODE_ID`
 assumption for every upstream wrapper. Inspect flat `forwarded` receipts and
 retain cycle, depth, semantics and predicate-size gaps beside any result.
 Automatic constraint inference is not supported in this milestone.
+Use `trailmark constraints list`, `summary`, `import`, and `export` for stateless
+sidecar workflows. Preserve the typed predicate beside `rendered` display text.
+Supply each `--assume` explicitly; imported claims never grant assumptions.
 Feature-detect `caller_inventory()` before using caller evidence. Preserve
 incoming confidence, reference edges and heuristic candidates separately.
 Inventories never set `complete_callers`; declared PHP visibility describes a

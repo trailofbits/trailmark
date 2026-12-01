@@ -38,6 +38,8 @@ def _normalize(text: str) -> str:
     text = text.replace(here, "<FIXTURE_DIR>")
     text = text.replace(str(FIXTURE_FILE.resolve()), "<FIXTURE_DIR>/taxonomy.py")
     text = _VERSION_PATTERN.sub("<VERSION>", text)
+    # Python 3.12 wraps argparse's ellipsis after a long positional choice group.
+    text = re.sub(r"(?m)^(\s+\{[^\n]+\})\n\s+(\.\.\.)$", r"\1 \2", text)
     return text
 
 

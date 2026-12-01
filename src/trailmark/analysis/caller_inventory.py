@@ -76,10 +76,9 @@ def _dynamic(graph: CodeGraph, site: CallSite, head: str, leaf: str) -> bool:
     )
 
 
-def _reasons(graph: CodeGraph, node_id: str, site: CallSite) -> tuple[CallerCandidateReason, ...]:
+def _reasons(graph: CodeGraph, target: str, site: CallSite) -> tuple[CallerCandidateReason, ...]:
     head = _head(site)
     leaf = _leaf(head)
-    target = _leaf(graph.nodes[node_id].name)
     normalized = leaf.casefold() if site.language == "php" else leaf
     wanted = target.casefold() if site.language == "php" else target
     reasons: list[CallerCandidateReason] = []
@@ -92,20 +91,36 @@ def _reasons(graph: CodeGraph, node_id: str, site: CallSite) -> tuple[CallerCand
     return tuple(sorted(reasons))
 
 
-def _candidates(
-    graph: CodeGraph, node_id: str, edges: dict[_Occurrence, list[CodeEdge]]
-) -> tuple[CallerCandidate, ...]:
+def _candidate_bindings(
+    graph: CodeGraph, wanted: set[_Occurrence]
+) -> dict[_Occurrence, list[CodeEdge]]:
+    bindings: dict[_Occurrence, list[CodeEdge]] = defaultdict(list)
+    for edge in graph.edges:
+        if edge.kind == EdgeKind.CALLS and (edge.source_id, edge.location) in wanted:
+            bindings[edge.source_id, edge.location].append(edge)
+    return bindings
+
+
+def _candidates(graph: CodeGraph, node_id: str) -> tuple[CallerCandidate, ...]:
     candidates = []
-    for site in sorted(graph.call_sites.values(), key=lambda value: value.id):
+    target = _leaf(graph.nodes[node_id].name)
+    for site in graph.call_sites.values():
+        reasons = _reasons(graph, target, site)
+        if reasons:
+            candidates.append(CallerCandidate(site.id, site, reasons))
+    edges = _candidate_bindings(
+        graph, {(row.call_site.caller_id, row.call_site.location) for row in candidates}
+    )
+    unresolved = []
+    for row in candidates:
+        site = row.call_site
         bindings = edges.get((site.caller_id, site.location), [])
         if any(edge.target_id == node_id for edge in bindings):
             continue
         if bindings and not any(_uncertain_binding(graph, edge) for edge in bindings):
             continue
-        reasons = _reasons(graph, node_id, site)
-        if reasons:
-            candidates.append(CallerCandidate(site.id, site, reasons))
-    return tuple(candidates)
+        unresolved.append(row)
+    return tuple(sorted(unresolved, key=lambda row: row.call_site_id))
 
 
 def _visibility(graph: CodeGraph, node_id: str) -> str | None:
@@ -118,23 +133,29 @@ def caller_inventory(graph: CodeGraph, node_id: str) -> CallerInventory | None:
     """Preserve confidence, reference kinds and incomplete call evidence for review."""
     if node_id not in graph.nodes:
         return None
-    sites = {(site.caller_id, site.location): site for site in graph.call_sites.values()}
-    bindings: dict[_Occurrence, list[CodeEdge]] = defaultdict(list)
     incoming = []
     references = []
     for edge in graph.edges:
         if edge.kind == EdgeKind.CALLS:
-            bindings[edge.source_id, edge.location].append(edge)
             if edge.target_id == node_id:
-                site = sites.get((edge.source_id, edge.location))
-                incoming.append(CallerSite(edge, site.id if site is not None else None, site))
+                incoming.append(edge)
         elif edge.kind == EdgeKind.REFERENCES and edge.target_id == node_id:
             references.append(edge)
+    observed = {(edge.source_id, edge.location) for edge in incoming}
+    sites = {
+        (site.caller_id, site.location): site
+        for site in graph.call_sites.values()
+        if (site.caller_id, site.location) in observed
+    }
     return CallerInventory(
         node_id,
-        tuple(incoming),
+        tuple(
+            CallerSite(edge, site.id if site is not None else None, site)
+            for edge in incoming
+            for site in (sites.get((edge.source_id, edge.location)),)
+        ),
         tuple(references),
-        _candidates(graph, node_id, bindings),
+        _candidates(graph, node_id),
         graph.entrypoints.get(node_id),
         entrypoint_evidence=tuple(
             sorted(
