@@ -6,6 +6,7 @@ import argparse
 import json
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, TextIO
@@ -104,36 +105,94 @@ def build_parser() -> argparse.ArgumentParser:
         prog="trailmark",
         description=f"Parse source code into queryable graphs (v{__version__})",
     )
-    parser.add_argument(
-        "--version",
-        "-V",
-        action="version",
-        version=_VERSION_STRING,
-    )
+    parser.add_argument("--version", "-V", action="version", version=_VERSION_STRING)
     subparsers = parser.add_subparsers(dest="command")
+    subparsers.add_parser("version", help="Print the Trailmark version and exit")
+    commands = (
+        ("analyze", "Analyze a directory and output the code graph", _add_analyze_options),
+        ("diff", "Structural diff between two code graphs", _add_diff_options),
+        (
+            "entrypoints",
+            "List detected entrypoints and their trust classification",
+            _add_entrypoint_options,
+        ),
+        ("augment", "Augment a code graph with SARIF or weAudit findings", _add_augment_options),
+        ("diagram", "Generate a Mermaid diagram from the code graph", add_diagram_arguments),
+        ("binary", "Inspect a linked native image and connect source ranges", _add_native_options),
+    )
+    for name, description, configure in commands:
+        configure(subparsers.add_parser(name, help=description))
+    return parser
 
-    subparsers.add_parser(
-        "version",
-        help="Print the Trailmark version and exit",
+
+def _add_language(parser: argparse.ArgumentParser, *, default: str = "python") -> None:
+    """Add the source frontend selection shared by source-reading commands."""
+    parser.add_argument(
+        "--language", "-l", default=default, help=f"Source language (default: {default})"
     )
 
-    analyze = subparsers.add_parser(
-        "analyze",
-        help="Analyze a directory and output the code graph",
+
+def _add_source_validation(parser: argparse.ArgumentParser) -> None:
+    """Add explicit source completeness controls."""
+    parser.add_argument(
+        "--strict", action="store_true", help="Reject source analysis with parse diagnostics"
     )
-    analyze.add_argument("path", help="Directory to analyze")
-    analyze.add_argument(
-        "--language",
-        "-l",
-        default="python",
-        help="Source language (default: python)",
-    )
-    output = analyze.add_mutually_exclusive_group()
-    output.add_argument(
-        "--summary",
-        "-s",
+    parser.add_argument(
+        "--allow-empty",
         action="store_true",
-        help="Print summary instead of full graph",
+        help="Allow an existing directory with zero matching source files",
+    )
+
+
+def _add_source_selection(parser: argparse.ArgumentParser) -> None:
+    """Add named roots and root-relative selection patterns."""
+    parser.add_argument(
+        "--source-root",
+        action="append",
+        default=[],
+        metavar="NAME=PATH",
+        help="Add an explicitly selected source root (repeatable)",
+    )
+    _add_glob_selection(parser)
+
+
+def _add_glob_selection(parser: argparse.ArgumentParser) -> None:
+    """Add selection patterns relative to each parsed directory."""
+    parser.add_argument(
+        "--include",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="Include files despite exclusions, relative to each root (repeatable)",
+    )
+    parser.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="Exclude files relative to each root (repeatable)",
+    )
+
+
+def _add_preanalysis(parser: argparse.ArgumentParser) -> None:
+    """Expose the preanalysis consumed by graph-evolution snapshot workflows."""
+    parser.add_argument(
+        "--preanalysis",
+        action="store_true",
+        help="Populate preanalysis annotations and named subgraphs",
+    )
+
+
+def _add_analyze_options(parser: argparse.ArgumentParser) -> None:
+    """Configure source analysis and its mutually exclusive result formats."""
+    parser.add_argument("path", help="Directory to analyze")
+    _add_language(parser)
+    _add_source_validation(parser)
+    _add_source_selection(parser)
+    _add_preanalysis(parser)
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument(
+        "--summary", "-s", action="store_true", help="Print summary instead of full graph"
     )
     output.add_argument(
         "--complexity",
@@ -147,66 +206,55 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Report extracted call-resolution counts and unresolved callee groups as JSON",
     )
-    analyze.add_argument(
+    output.add_argument(
+        "--snapshot",
+        action="store_true",
+        help="Export complete reloadable analysis as compact JSON",
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         help="Print the summary as JSON (graph and resolution output already use JSON)",
     )
-    analyze.add_argument(
+    parser.add_argument(
         "--no-progress",
         action="store_true",
         help="Disable the progress indicator on stderr (automatically hidden outside terminals)",
     )
 
-    diff_cmd = subparsers.add_parser(
-        "diff",
-        help="Structural diff between two code graphs",
-    )
-    diff_cmd.add_argument(
-        "before",
-        help="Path or git ref for the 'before' snapshot",
-    )
-    diff_cmd.add_argument(
-        "after",
-        help="Path or git ref for the 'after' snapshot",
-    )
-    diff_cmd.add_argument(
-        "--language",
-        "-l",
-        default="python",
-        help="Source language (default: python)",
-    )
-    diff_cmd.add_argument(
+
+def _add_diff_options(parser: argparse.ArgumentParser) -> None:
+    """Configure the two source revisions and their diff result."""
+    parser.add_argument("before", help="Path or git ref for the 'before' snapshot")
+    parser.add_argument("after", help="Path or git ref for the 'after' snapshot")
+    _add_language(parser)
+    _add_source_validation(parser)
+    _add_preanalysis(parser)
+    _add_glob_selection(parser)
+    parser.add_argument(
         "--repo",
         default=".",
         help=(
-            "Repository root used to resolve git refs (default: cwd). "
-            "Ignored when BEFORE and AFTER are directory paths."
+            "Repository root used to resolve git refs (default: cwd). Ignored for directory inputs."
         ),
     )
-    diff_cmd.add_argument(
-        "--json",
-        action="store_true",
-        help="Emit the structured diff as JSON instead of a report",
+    parser.add_argument(
+        "--json", action="store_true", help="Emit the structured diff as JSON instead of a report"
     )
 
-    entrypoints = subparsers.add_parser(
-        "entrypoints",
-        help="List detected entrypoints and their trust classification",
-    )
-    entrypoints.add_argument("path", help="Directory to analyze")
-    entrypoints.add_argument(
-        "--language",
-        "-l",
-        default="python",
-        help="Source language (default: python)",
-    )
-    entrypoints.add_argument(
+
+def _add_entrypoint_options(parser: argparse.ArgumentParser) -> None:
+    """Configure entrypoint tags and their source observations."""
+    parser.add_argument("path", help="Directory to analyze")
+    _add_language(parser)
+    _add_source_validation(parser)
+    _add_source_selection(parser)
+    parser.add_argument(
         "--json",
         action="store_true",
         help="Emit entrypoints as JSON instead of a human-readable list",
     )
-    evidence = entrypoints.add_mutually_exclusive_group()
+    evidence = parser.add_mutually_exclusive_group()
     evidence.add_argument(
         "--evidence", action="store_true", help="Emit all entrypoint evidence as JSON"
     )
@@ -215,111 +263,56 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Emit candidates outside the attack surface as JSON",
     )
-    for command in (analyze, entrypoints):
-        command.add_argument(
-            "--source-root",
-            action="append",
-            default=[],
-            metavar="NAME=PATH",
-            help="Add an explicitly selected source root (repeatable)",
-        )
-        command.add_argument(
-            "--include",
-            action="append",
-            default=[],
-            metavar="GLOB",
-            help="Include files despite exclusions, relative to each root (repeatable)",
-        )
-        command.add_argument(
-            "--exclude",
-            action="append",
-            default=[],
-            metavar="GLOB",
-            help="Exclude files relative to each root (repeatable)",
-        )
 
-    augment = subparsers.add_parser(
-        "augment",
-        help="Augment a code graph with SARIF or weAudit findings",
+
+def _add_augment_options(parser: argparse.ArgumentParser) -> None:
+    """Configure external findings and native-image augmentation."""
+    parser.add_argument("path", help="Directory to analyze")
+    _add_language(parser)
+    _add_source_validation(parser)
+    parser.add_argument("--sarif", action="append", default=[], help="SARIF file(s) (repeatable)")
+    parser.add_argument(
+        "--weaudit", action="append", default=[], help="weAudit file(s) (repeatable)"
     )
-    augment.add_argument("path", help="Directory to analyze")
-    augment.add_argument(
-        "--language",
-        "-l",
-        default="python",
-        help="Source language (default: python)",
-    )
-    augment.add_argument(
-        "--sarif",
-        action="append",
-        default=[],
-        help="SARIF file(s) to augment with (repeatable)",
-    )
-    augment.add_argument(
-        "--weaudit",
-        action="append",
-        default=[],
-        help="weAudit file(s) to augment with (repeatable)",
-    )
-    augment.add_argument(
+    parser.add_argument(
         "--binary", action="append", default=[], help="Linked native image (repeatable)"
     )
-    augment.add_argument(
+    parser.add_argument(
         "--binary-strict", action="store_true", help="Reject incomplete native evidence"
     )
-    _add_binary_options(augment)
-    augment.add_argument(
+    _add_binary_options(parser)
+    parser.add_argument(
         "--json",
         action="store_true",
         help="Export graph topology and selected node metadata as JSON (omits finding details)",
     )
 
-    diagram = subparsers.add_parser(
-        "diagram",
-        help="Generate a Mermaid diagram from the code graph",
-    )
-    add_diagram_arguments(diagram)
 
-    binary = subparsers.add_parser(
-        "binary", help="Inspect a linked native image and connect source ranges"
-    )
-    binary.add_argument("artifact", help="Linked ELF, Mach-O, or PE image")
-    binary.add_argument("--source-root", help="Optional source directory to connect")
-    binary.add_argument(
-        "--language", "-l", default="auto", help="Source language selection (default: auto)"
-    )
-    binary.add_argument(
+def _add_native_options(parser: argparse.ArgumentParser) -> None:
+    """Configure linked native-image inspection and disassembly."""
+    parser.add_argument("artifact", help="Linked ELF, Mach-O, or PE image")
+    parser.add_argument("--source-root", help="Optional source directory to connect")
+    _add_language(parser, default="auto")
+    parser.add_argument(
         "--strict", action="store_true", help="Reject incomplete source or binary evidence"
     )
-    binary.add_argument("--allow-empty", action="store_true")
-    binary.add_argument(
+    parser.add_argument("--allow-empty", action="store_true")
+    parser.add_argument(
         "--function", help="Source/binary function whose ranges should be disassembled"
     )
-    binary.add_argument(
+    parser.add_argument(
         "--disassemble", action="store_true", help="Include bounded instruction evidence"
     )
-    binary.add_argument(
+    parser.add_argument(
         "--max-instructions",
         type=int,
         default=256,
         help="Maximum returned instructions across ranges",
     )
-    binary.add_argument(
+    parser.add_argument(
         "--json", action="store_true", help="Emit graph, report, and optional disassembly as JSON"
     )
-    _add_binary_options(binary)
-
-    for command in (analyze, diff_cmd, entrypoints, augment):
-        command.add_argument(
-            "--strict", action="store_true", help="Reject source analysis with parse diagnostics"
-        )
-        command.add_argument(
-            "--allow-empty",
-            action="store_true",
-            help="Allow an existing directory with zero matching source files",
-        )
-
-    return parser
+    _add_binary_options(parser)
 
 
 def main() -> None:
@@ -329,27 +322,15 @@ def main() -> None:
     if args.command is None:
         parser.print_help()
         sys.exit(1)
-
-    if args.command == "version":
-        print(_VERSION_STRING)
-        return
     try:
-        if args.command == "analyze":
-            _run_analyze(args)
-        elif args.command == "augment":
-            _run_augment(args)
-        elif args.command == "entrypoints":
-            _run_entrypoints(args)
-        elif args.command == "diff":
-            _run_diff(args)
-        elif args.command == "diagram":
-            _run_diagram(args)
-        elif args.command == "binary":
-            _run_binary(args)
+        _COMMANDS[args.command](args)
     except (ValueError, OSError) as exc:
         parser.exit(2, f"trailmark: error: {exc}\n")
     except subprocess.CalledProcessError as exc:
-        parser.exit(2, f"trailmark: error: {exc.stderr.decode().strip()}\n")
+        detail = exc.stderr or str(exc)
+        if isinstance(detail, bytes):
+            detail = detail.decode(errors="replace")
+        parser.exit(2, f"trailmark: error: {detail.strip()}\n")
 
 
 def _run_analyze(args: argparse.Namespace) -> None:
@@ -362,10 +343,19 @@ def _run_analyze(args: argparse.Namespace) -> None:
             language=args.language,
             allow_empty=args.allow_empty,
             strict=args.strict,
-            source_policy=_source_policy(args),
+            source_policy=_source_policy(
+                args.path,
+                source_roots=tuple(args.source_root),
+                include=tuple(args.include),
+                exclude=tuple(args.exclude),
+            ),
         )
+        if args.preanalysis:
+            engine.preanalysis()
 
-    if args.resolution:
+    if args.snapshot:
+        print(engine.to_snapshot(indent=None))
+    elif args.resolution:
         print(json.dumps(engine.call_resolution(), indent=2))
     elif args.summary:
         if args.json:
@@ -534,7 +524,12 @@ def _run_entrypoints(args: argparse.Namespace) -> None:
         language=args.language,
         allow_empty=args.allow_empty,
         strict=args.strict,
-        source_policy=_source_policy(args),
+        source_policy=_source_policy(
+            args.path,
+            source_roots=tuple(args.source_root),
+            include=tuple(args.include),
+            exclude=tuple(args.exclude),
+        ),
     )
     if args.evidence or args.candidates:
         facts = engine.entrypoint_candidates() if args.candidates else engine.entrypoint_evidence()
@@ -563,16 +558,23 @@ def _run_entrypoints(args: argparse.Namespace) -> None:
             print(f"    {ep['description']}")
 
 
-def _source_policy(args: argparse.Namespace) -> SourcePolicy | None:
-    if not (args.source_root or args.include or args.exclude):
+def _source_policy(
+    root: str,
+    *,
+    source_roots: tuple[str, ...] = (),
+    include: tuple[str, ...] = (),
+    exclude: tuple[str, ...] = (),
+) -> SourcePolicy | None:
+    """Build selection relative to the source root actually being parsed."""
+    if not (source_roots or include or exclude):
         return None
-    roots = [SourceRoot(args.path, "root")]
-    for specification in args.source_root:
+    roots = [SourceRoot(root, "root")]
+    for specification in source_roots:
         name, separator, path = specification.partition("=")
         if not separator or not path:
             raise ValueError("--source-root requires NAME=PATH")
         roots.append(SourceRoot(path, name))
-    return SourcePolicy(tuple(roots), exclude=tuple(args.exclude), include=tuple(args.include))
+    return SourcePolicy(tuple(roots), exclude=exclude, include=include)
 
 
 def _run_diff(args: argparse.Namespace) -> None:
@@ -580,11 +582,26 @@ def _run_diff(args: argparse.Namespace) -> None:
     from trailmark.analysis.diff import format_diff
 
     before_engine = _load_diff_side(
-        args.before, args.language, args.repo, allow_empty=args.allow_empty, strict=args.strict
+        args.before,
+        args.language,
+        args.repo,
+        allow_empty=args.allow_empty,
+        strict=args.strict,
+        include=tuple(args.include),
+        exclude=tuple(args.exclude),
     )
     after_engine = _load_diff_side(
-        args.after, args.language, args.repo, allow_empty=args.allow_empty, strict=args.strict
+        args.after,
+        args.language,
+        args.repo,
+        allow_empty=args.allow_empty,
+        strict=args.strict,
+        include=tuple(args.include),
+        exclude=tuple(args.exclude),
     )
+    if args.preanalysis:
+        for engine in (before_engine, after_engine):
+            engine.preanalysis()
     diff = after_engine.diff_against(before_engine)
 
     if args.json:
@@ -600,18 +617,65 @@ def _load_diff_side(
     *,
     allow_empty: bool = False,
     strict: bool = False,
+    include: tuple[str, ...] = (),
+    exclude: tuple[str, ...] = (),
 ) -> QueryEngine:
-    """Build a QueryEngine for a path or git ref."""
+    """Read a historical snapshot, source directory, or git revision."""
     from trailmark.analysis.diff import git_worktree
 
-    candidate = Path(side)
-    if candidate.exists() or candidate.is_absolute() or side.endswith("/"):
+    def directory(path: Path) -> QueryEngine:
         return QueryEngine.from_directory(
-            str(candidate), language=language, allow_empty=allow_empty, strict=strict
+            str(path),
+            language=language,
+            allow_empty=allow_empty,
+            strict=strict,
+            source_policy=_source_policy(str(path), include=include, exclude=exclude),
         )
 
-    repo_path = Path(repo).resolve()
-    with git_worktree(repo_path, side) as worktree:
-        return QueryEngine.from_directory(
-            str(worktree), language=language, allow_empty=allow_empty, strict=strict
-        )
+    candidate = Path(side)
+    if candidate.is_file():
+        return _read_snapshot(candidate)
+    if candidate.exists() or candidate.is_absolute() or side.endswith("/"):
+        return directory(candidate)
+    with git_worktree(Path(repo).resolve(), side) as worktree:
+        return directory(worktree)
+
+
+def _read_snapshot(path: Path) -> QueryEngine:
+    """Load stored analysis without reading or reparsing historical source files."""
+    try:
+        snapshot = json.loads(path.read_text(encoding="utf-8"))
+    except RecursionError as error:
+        raise ValueError("Analysis snapshot JSON exceeds the decoder nesting limit") from error
+    if isinstance(snapshot, dict):
+        _check_snapshot_version(snapshot)
+    return QueryEngine.from_snapshot(snapshot, verify_sources=False)
+
+
+def _check_snapshot_version(snapshot: dict[str, object]) -> None:
+    """Explain version mismatches before validating the version-specific schema."""
+    version = snapshot.get("trailmark_version")
+    if not isinstance(version, str) or version == __version__:
+        return
+    guidance = "rebuild it with this version"
+    provenance = snapshot.get("provenance")
+    if isinstance(provenance, dict) and isinstance(provenance.get("source_revision"), str):
+        revision = provenance["source_revision"]
+        guidance = f"rebuild it, or diff its source revision {revision} as a git ref"
+    raise ValueError(f"snapshot was produced by Trailmark {version}, not {__version__}; {guidance}")
+
+
+def _run_version(_args: argparse.Namespace) -> None:
+    """Print the installed package version."""
+    print(_VERSION_STRING)
+
+
+_COMMANDS: dict[str, Callable[[argparse.Namespace], None]] = {
+    "version": _run_version,
+    "analyze": _run_analyze,
+    "diff": _run_diff,
+    "entrypoints": _run_entrypoints,
+    "augment": _run_augment,
+    "diagram": _run_diagram,
+    "binary": _run_binary,
+}

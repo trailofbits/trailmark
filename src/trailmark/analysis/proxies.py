@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from array import array
 from hashlib import sha256
 
 from trailmark.models._replace import replace
@@ -102,13 +103,14 @@ def _materialize_unresolved_calls(graph: CodeGraph) -> None:
     """Rewrite dangling call targets to proxy nodes so traversals retain them."""
     staged = CodeGraph(nodes=graph.nodes.copy(), root_path=graph.root_path)
     new_edges: list[CodeEdge] = []
+    escaped = _DescendingProxyEscape()
     for edge in graph.edges:
         if edge.kind != EdgeKind.CALLS or _bound_call_target(graph, edge):
             new_edges.append(edge)
             continue
 
         symbol = _operator_symbol(edge.target_id) if graph.language == "haskell" else edge.target_id
-        proxy_id = _proxy_id("unresolved", symbol)
+        proxy_id = f"{_PROXY_MODULE}.unresolved:{escaped(symbol)}"
         existing = staged.nodes.get(proxy_id)
         if existing is not None and not _same_proxy_identity(
             existing, edge.target_id, "unresolved"
@@ -229,8 +231,64 @@ def _proxy_id(kind: str, raw_symbol: str) -> str:
 
 
 _SYMBOL_BYTES = frozenset(b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_.@$:-")
+_SYMBOL_CHARS = frozenset(map(chr, _SYMBOL_BYTES))
 # Map every byte outside the symbol alphabet to a space, the separator of bytes.split().
 _SYMBOL_SPACES = bytes(byte if byte in _SYMBOL_BYTES else 32 for byte in range(256))
+
+
+class _DescendingProxyEscape:
+    """Reuse escaped prefixes when call targets arrive longest first."""
+
+    def __init__(self) -> None:
+        self.raw = ""
+        self.escaped = ""
+        self.prefix_lengths: array[int] | None = None
+        self.descending = 0
+
+    def __call__(self, raw: str) -> str:
+        if raw and raw == self.raw:
+            return self.escaped
+        if len(raw) >= 1024 and self.raw.startswith(raw):
+            self.descending += 1
+            if self.descending >= 3:
+                if self.prefix_lengths is None:
+                    self.prefix_lengths = _escaped_prefix_lengths(self.raw)
+                length = self.prefix_lengths[len(raw)]
+                if length:
+                    return self.escaped[:length]
+        else:
+            self.descending = 0
+        self.raw = raw
+        self.escaped = _escape_proxy_symbol(raw)
+        self.prefix_lengths = None
+        return self.escaped
+
+
+def _escaped_prefix_lengths(raw: str) -> array[int]:
+    """Map raw prefix lengths to their escaped lengths, excluding trailing whitespace."""
+    lengths = array("I", [0])
+    size = 0
+    seen = False
+    pending_space = False
+    in_bad_run = False
+    for char in raw:
+        if char.isspace():
+            if seen:
+                pending_space = True
+            in_bad_run = False
+        else:
+            if pending_space:
+                size += 1
+                pending_space = False
+            seen = True
+            if char in _SYMBOL_CHARS:
+                size += 1
+                in_bad_run = False
+            elif not in_bad_run:
+                size += 1
+                in_bad_run = True
+        lengths.append(size)
+    return lengths
 
 
 def _escape_proxy_symbol(raw_symbol: str) -> str:
