@@ -291,6 +291,14 @@ retain their own local dependency digests.
 The obsolete `GraphStore.graph_fingerprint()` helper is removed; use claim
 dependencies to assess freshness.
 `constraint_support()` lists the capabilities of all registered frontends.
+`constraint_entails(name, parameter, predicate, *, assumptions=(), max_depth=8)`
+returns `result`, `summary_status`, `gaps`, and independent per-site decisions.
+Its bounded reasoner supports `contains` and `not(contains)` as well as finite
+sets, intervals, affixes and charsets. An unsupported implication stays `unknown`.
+`annotate_precondition(...)` saves a typed parameter policy and signature digest;
+`check_preconditions(name, *, assumptions=(), max_depth=8)` returns its status and
+per-site decisions. Changed signatures yield `stale`. Saved policy assumptions
+are never accepted automatically. Ordinary prose preconditions remain supported.
 See [Constraint annotations](constraints.md) for the grammar, assumptions, agent
 workflow, and the distinction between reviewed claims and proofs.
 

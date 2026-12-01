@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from trailmark.analysis.constraint_entailment import satisfiable
 from trailmark.analysis.constraint_freshness import stale_reasons
 from trailmark.models.constraints import (
     ArgumentRef,
@@ -309,7 +310,7 @@ def _site_summary(
     predicate = _combine(
         "and", [_project(claim.predicate, argument, parameter)[0] for claim in claims]
     )
-    if predicate == ConstraintBoolean("false"):
+    if satisfiable(predicate) == "no":
         gaps.add("unsatisfiable_incoming_constraint")
         predicate = ConstraintBoolean("true")
     elif predicate == ConstraintBoolean("true"):

@@ -341,7 +341,7 @@ def test_named_roots_keep_distinct_portable_call_site_identities(tmp_path: Path)
     assert identities[0] == identities[1]
 
 
-def test_summary_does_not_claim_to_detect_semantic_contradictions(engine: QueryEngine) -> None:
+def test_summary_keeps_contradictory_lengths_as_unknown_evidence(engine: QueryEngine) -> None:
     graph = engine._store._graph
     graph.edges = [edge for edge in graph.edges if edge.source_id != "app:right"]
     engine._store.rebuild_index()
@@ -359,9 +359,9 @@ def test_summary_does_not_claim_to_detect_semantic_contradictions(engine: QueryE
             reviewed=True,
         )
     summary = engine.constraint_summary("target", 0, assumptions=("complete_callers",))
-    assert summary["status"] == "conditional"
-    assert summary["predicate"]["operation"] == "and"
-    assert "unsatisfiable_incoming_constraint" not in summary["gaps"]
+    assert summary["status"] == "unknown"
+    assert summary["predicate"]["operation"] == "true"
+    assert "unsatisfiable_incoming_constraint" in summary["gaps"]
 
 
 def test_call_sites_and_claims_follow_the_three_layers(engine: QueryEngine) -> None:
