@@ -2,12 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
-from copy import deepcopy
-from dataclasses import asdict, replace
-from enum import Enum
-from typing import TYPE_CHECKING, Any, cast
+from dataclasses import replace
+from typing import TYPE_CHECKING
 
 from trailmark.analysis.constraint_freshness import stale_reasons
 from trailmark.models.constraints import (
@@ -23,80 +19,11 @@ from trailmark.models.constraints import (
     ParameterRef,
     SiteContribution,
 )
-from trailmark.models.edges import CodeEdge, EdgeKind
+from trailmark.models.edges import EdgeKind
 from trailmark.models.nodes import NodeKind, SourceLocation
 
 if TYPE_CHECKING:
     from trailmark.models.graph import CodeGraph
-
-
-def graph_context(graph: CodeGraph) -> dict[str, object]:
-    """Capture mutable containers while sharing their immutable model values."""
-    return {
-        "root": graph.root_path,
-        "language": graph.language,
-        "sources": graph.source_digests.copy(),
-        "source_file_counts": graph.source_file_counts.copy(),
-        "policy": deepcopy(graph.source_policy),
-        "dependencies": graph.dependencies.copy(),
-        "entrypoints": graph.entrypoints.copy(),
-        "entrypoint_evidence": graph.entrypoint_evidence.copy(),
-        "binary_artifacts": graph.binary_artifacts.copy(),
-        "binary_ranges": graph.binary_ranges.copy(),
-        "binary_source_mappings": graph.binary_source_mappings.copy(),
-        "diagnostics": graph.parse_diagnostics.copy(),
-        "nodes": graph.nodes.copy(),
-        "edges": graph.edges.copy(),
-        "sites": graph.call_sites.copy(),
-        "parameters": graph.parameter_bindings.copy(),
-    }
-
-
-def _context_payload(context: dict[str, object]) -> dict[str, object]:
-    """Serialize known model fields without widening the source-policy format."""
-    payload = context.copy()
-    for name in (
-        "entrypoints",
-        "entrypoint_evidence",
-        "binary_artifacts",
-        "binary_ranges",
-        "binary_source_mappings",
-        "nodes",
-        "sites",
-    ):
-        records = cast(dict[str, Any], context[name])
-        payload[name] = {key: asdict(record) for key, record in records.items()}
-    for name in ("edges", "diagnostics"):
-        payload[name] = [asdict(item) for item in cast(list[Any], context[name])]
-    payload["parameters"] = {
-        key: [asdict(slot) for slot in profile]
-        for key, profile in cast(dict[str, Any], context["parameters"]).items()
-    }
-    return payload
-
-
-def _encode_context(value: object) -> object:
-    if isinstance(value, Enum):
-        return value.value
-    raise TypeError(f"Unsupported constraint context: {type(value).__name__}")
-
-
-def graph_fingerprint(graph: CodeGraph, *, context: dict[str, object] | None = None) -> str:
-    """Produce an explicit whole-graph receipt independently of local constraint queries."""
-    payload = graph_context(graph) if context is None else context
-    return hashlib.sha256(
-        json.dumps(_context_payload(payload), sort_keys=True, default=_encode_context).encode()
-    ).hexdigest()
-
-
-def site_edges(graph: CodeGraph, site: CallSite) -> list[CodeEdge]:
-    return [
-        edge
-        for edge in graph.edges
-        if edge.kind == EdgeKind.CALLS
-        and edge.source_id == site.caller_id
-        and edge.location == site.location
-    ]
 
 
 def validate_claim(

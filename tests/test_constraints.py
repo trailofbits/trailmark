@@ -7,7 +7,6 @@ import json
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -136,23 +135,16 @@ def test_excluded_false_claim_does_not_add_an_unsatisfiable_gap(
     assert result["status"] == "unknown"
 
 
-def test_constraint_calls_do_not_hash_unrelated_graph_context(engine: QueryEngine) -> None:
-    from trailmark.analysis.constraints import graph_fingerprint
-
-    with patch(
-        "trailmark.analysis.constraints.graph_fingerprint", wraps=graph_fingerprint
-    ) as compute:
-        save(engine, "left", "alpha")
-        save(engine, "right", "beta")
-        assert engine.constraints_of("left")[0]["active"]
-        assert (
-            engine.constraint_summary("target", 0, assumptions=("complete_callers",))["status"]
-            == "conditional"
-        )
-        assert compute.call_count == 0
-        engine._store._graph.dependencies.append("changed")
-        assert engine.constraints_of("left")[0]["active"]
-        assert compute.call_count == 0
+def test_constraint_calls_ignore_unrelated_graph_context(engine: QueryEngine) -> None:
+    save(engine, "left", "alpha")
+    save(engine, "right", "beta")
+    original = engine.constraints_of("left")
+    summary = engine.constraint_summary("target", 0, assumptions=("complete_callers",))
+    assert summary["status"] == "conditional"
+    assert "graph_fingerprint" not in summary
+    engine._store._graph.dependencies.append("changed")
+    assert engine.constraints_of("left") == original
+    assert original[0]["active"]
 
 
 @pytest.mark.parametrize(
@@ -176,7 +168,7 @@ def test_unrelated_public_graph_writes_preserve_local_claims(
         graph.edges.append(CodeEdge("app:left", nested.id, EdgeKind.CONTAINS))
         engine._store.rebuild_index()
     save(engine, "left", "alpha")
-    fingerprint = engine._store.graph_fingerprint()
+    before = engine.to_snapshot()
     assert engine.constraints_of("left")[0]["active"]
     if writer == "entrypoint":
         engine.add_entrypoint_evidence(
@@ -201,7 +193,7 @@ def test_unrelated_public_graph_writes_preserve_local_claims(
     else:
         graph.nodes["app:left"] = replace(graph.nodes["app:left"], docstring="changed")
         engine._store.rebuild_index()
-    assert engine._store.graph_fingerprint() != fingerprint
+    assert engine.to_snapshot() != before
     assert engine.constraints_of("left")[0]["active"]
 
 
@@ -214,30 +206,15 @@ def test_nested_source_policy_edits_preserve_local_claims(engine: QueryEngine) -
     assert engine.constraints_of("left")[0]["active"]
 
 
-def test_annotations_and_subgraphs_preserve_a_cached_constraint_context(
+def test_annotations_and_subgraphs_preserve_local_constraint_evidence(
     engine: QueryEngine,
 ) -> None:
-    from trailmark.analysis.constraints import graph_fingerprint
-
     save(engine, "left", "alpha")
-    with patch(
-        "trailmark.analysis.constraints.graph_fingerprint", wraps=graph_fingerprint
-    ) as compute:
-        engine._store.add_annotation(
-            "app:left", Annotation(AnnotationKind.ASSUMPTION, "note", "manual")
-        )
-        engine._store.add_subgraph("reviewed", {"app:left"})
-        assert engine.constraints_of("left")[0]["active"]
-        assert compute.call_count == 0
-
-
-@pytest.mark.parametrize("value", [object(), CodeUnit, SourceLocation("app.py", 1, 1)])
-def test_fingerprint_rejects_unsupported_source_policy_values(
-    engine: QueryEngine, value: object
-) -> None:
-    engine._store._graph.source_policy["invalid"] = value
-    with pytest.raises(TypeError, match="Unsupported constraint context"):
-        engine._store.graph_fingerprint()
+    engine._store.add_annotation(
+        "app:left", Annotation(AnnotationKind.ASSUMPTION, "note", "manual")
+    )
+    engine._store.add_subgraph("reviewed", {"app:left"})
+    assert engine.constraints_of("left")[0]["active"]
 
 
 def test_stored_claim_cannot_use_a_summary_parameter_reference(engine: QueryEngine) -> None:
