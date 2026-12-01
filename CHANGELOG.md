@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add opt-in parallel C++ parsing through `TRAILMARK_JOBS`, retaining serial graph output.
+
 - Resolve C++ same-class calls despite forward declarations and through anonymous
   namespace owners in the same file. Prefer type definitions to later forward
   declarations through shared insertion, including C and C++ enums.
