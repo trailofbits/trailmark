@@ -36,6 +36,19 @@ from trailmark.source_policy import SourcePolicy, SourceRoot
 pytestmark = pytest.mark.mutation_fast
 
 
+# Keep this bounded-work test first: a broken post-order flag can loop in later tests.
+def test_evidence_encoding_uses_linear_bounded_work() -> None:
+    work = []
+    for count in (100, 400):
+        encoded, visits = count_work(
+            lambda count=count: _value(tuple(range(count))), max_work=100_000
+        )
+        assert encoded == list(range(count))
+        assert visits > 0
+        work.append(visits)
+    assert work[1] <= 5 * work[0]
+
+
 def test_typed_policy_diffs_compare_meaning_and_freshness_not_saved_digests(tmp_path: Path) -> None:
     before, after = _engine(tmp_path / "before"), _engine(tmp_path / "after", prefix="\n")
     predicate = ConstraintPredicate(
@@ -91,18 +104,6 @@ def test_typed_policy_meaning_and_missing_owners_remain_visible(
     assert len(delta["added"]) == len(delta["removed"]) == 1
     if change == "missing_owner":
         assert delta["added"][0]["requirement"]["stale"] is True
-
-
-def test_evidence_encoding_uses_linear_bounded_work() -> None:
-    work = []
-    for count in (100, 400):
-        encoded, visits = count_work(
-            lambda count=count: _value(tuple(range(count))), max_work=100_000
-        )
-        assert encoded == list(range(count))
-        assert visits > 0
-        work.append(visits)
-    assert work[1] <= 5 * work[0]
 
 
 def _engine(root: Path, *, prefix: str = "", calls: int = 2) -> QueryEngine:
