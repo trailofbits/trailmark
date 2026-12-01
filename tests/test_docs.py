@@ -429,6 +429,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/python-api.md", "strict diff validators must accept"),
     ("docs/cli.md", "counts changes to annotations, call sites, parse diagnostics"),
     ("docs/skills-compatibility.md", "source identities and occurrence ordinals"),
+    ("docs/python-api.md", "obsolete `GraphStore.graph_fingerprint()` helper is removed"),
     ("docs/python-api.md", "preserving unchanged claims across unrelated file edits"),
     ("docs/constraints.md", "Sliced subjects remain sequences"),
     ("docs/constraints.md", "Changing the check to `strlen($bar)`"),

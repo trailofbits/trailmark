@@ -177,7 +177,7 @@ bytes as lowercase hexadecimal. The `source_encoding_unverified` gap prevents
 callee summaries from treating this display as verified text.
 
 Summaries return `conditional` or `unknown`, their assumptions and gaps, the
-participating site IDs, semantics profiles, and a graph fingerprint. There is no
+participating site IDs and semantics profiles. There is no
 unconditional proof status. No automatic inference pass runs in this milestone.
 
 ## Identity and persistence

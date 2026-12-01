@@ -47,7 +47,6 @@ class GraphStore:
 
     def __init__(self, graph: CodeGraph) -> None:
         self._graph = graph
-        self._fingerprint_cache: tuple[dict[str, object], str] | None = None
         for key, site in graph.call_sites.items():
             if key != site.id:
                 raise ValueError("Call-site key does not match its source identity")
@@ -112,15 +111,6 @@ class GraphStore:
             if node_id in self._graph.nodes
             else []
         )
-
-    def graph_fingerprint(self) -> str:
-        """Reuse the hash while detecting edits to every fingerprinted container."""
-        from trailmark.analysis.constraints import graph_context, graph_fingerprint
-
-        context = graph_context(self._graph)
-        if self._fingerprint_cache is None or self._fingerprint_cache[0] != context:
-            self._fingerprint_cache = (context, graph_fingerprint(self._graph, context=context))
-        return self._fingerprint_cache[1]
 
     def constraint_states(self, node_id: str) -> list[tuple[Annotation, tuple[str, ...]]]:
         """Return retained claims and their source-local stale reasons."""
@@ -192,7 +182,6 @@ class GraphStore:
             if node_id is not None and node_id not in self._graph.nodes:
                 raise ValueError(f"Unknown entrypoint evidence node: {node_id}")
         self._graph.add_entrypoint_evidence(evidence)
-        self._fingerprint_cache = None
 
     def parse_diagnostics(self) -> list[ParseDiagnostic]:
         """Return source analysis diagnostics as immutable model objects."""
@@ -204,7 +193,6 @@ class GraphStore:
 
     def rebuild_index(self) -> None:
         """Rebuild all rustworkx indexes after graph nodes or edges change."""
-        self._fingerprint_cache = None
         self._index_call_site_edges()
         self._digraph: rx.PyDiGraph[str, CodeEdge] = rx.PyDiGraph()
         self._id_to_idx: dict[str, int] = {}
