@@ -412,6 +412,11 @@ target bindings and target signatures. Cited source-file digests remain separate
 evidence; unrelated graph changes preserve matching local claims.
 `ConstraintSummary.sites` contains immutable `SiteContribution` records with each
 incoming route's predicate, accepted claims, gaps and proposed `unblock` assumptions.
+`Annotation.requirement` optionally holds a frozen `ConstraintRequirement` on a
+`precondition`: a selected parameter predicate, signature digest, semantics and
+explicit assumptions. Snapshots retain policies whose signatures have changed;
+checks report them as `stale`. `ConstraintEntailment`, `SiteEntailment`, and
+`PreconditionCheck` retain model objects in storage; QueryEngine returns dictionaries.
 
 See [Constraint annotations](constraints.md) for the versioned predicate grammar,
 source invalidation, conditional summaries, and frontend capability matrix.

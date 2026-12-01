@@ -18,7 +18,14 @@ from trailmark.models.constraint_support import (
     ConstraintSupport,
     constraint_support_for,
 )
-from trailmark.models.constraints import CallSite, ClaimDependencies, ConstraintSummary
+from trailmark.models.constraints import (
+    CallSite,
+    ClaimDependencies,
+    ConstraintEntailment,
+    ConstraintExpr,
+    ConstraintSummary,
+    PreconditionCheck,
+)
 from trailmark.models.diagnostics import ParseDiagnostic
 from trailmark.models.edges import CodeEdge, EdgeKind
 from trailmark.models.entrypoints import EntrypointEvidence
@@ -139,6 +146,40 @@ class GraphStore:
         if node_id not in self._graph.nodes:
             return None
         return summarize(self._graph, node_id, parameter, assumptions)
+
+    def signature_digest(self, node_id: str) -> str:
+        """Capture the current declaration contract for a typed precondition."""
+        from trailmark.analysis.constraint_freshness import signature_digest
+
+        return signature_digest(self._graph, node_id)
+
+    def constraint_entails(
+        self,
+        node_id: str,
+        parameter: int,
+        predicate: ConstraintExpr,
+        *,
+        assumptions: tuple[str, ...] = (),
+        max_depth: int = 8,
+    ) -> ConstraintEntailment | None:
+        from trailmark.analysis.constraint_requirements import compare_summary, validate_options
+
+        if node_id not in self._graph.nodes:
+            return None
+        validate_options(assumptions, max_depth)
+        summary = self.constraint_summary(node_id, parameter, assumptions=assumptions)
+        return compare_summary(summary, predicate) if summary is not None else None
+
+    def check_preconditions(
+        self, node_id: str, *, assumptions: tuple[str, ...] = (), max_depth: int = 8
+    ) -> list[PreconditionCheck]:
+        from trailmark.analysis.constraint_requirements import check_preconditions
+
+        if node_id not in self._graph.nodes:
+            return []
+        return check_preconditions(
+            self._graph, node_id, assumptions=assumptions, max_depth=max_depth
+        )
 
     def to_snapshot(
         self,
@@ -684,6 +725,9 @@ class GraphStore:
             annotation,
             _dependencies=self.constraint_dependencies(annotation.constraint.call_site_id)
             if annotation.constraint is not None
+            else None,
+            _requirement_signature=self.signature_digest(node_id)
+            if annotation.requirement is not None
             else None,
         )
         return True

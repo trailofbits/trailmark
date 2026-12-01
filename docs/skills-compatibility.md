@@ -84,6 +84,11 @@ External-entry candidates produce `entrypoint_evidence_unreviewed` in summaries
 without invalidating unrelated call-site claims.
 Inspect each summary's `sites` and review its proposed `unblock` assumptions;
 the engine never adopts those assumptions automatically.
+Feature-detect `constraint_entails()`, `annotate_precondition()`, and
+`check_preconditions()` before using typed policies. Preserve `summary_status`,
+`gaps`, assumptions and per-site decisions beside every `yes` or `no` result.
+Check for `stale` policies after signature changes. Policy assumptions are never
+accepted automatically, and unsupported implications remain `unknown`.
 Automatic constraint inference is not supported in this milestone.
 
 ## Finding and state workflows

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
-from trailmark.models.constraints import ConstraintClaim
+from trailmark.models.constraints import ConstraintClaim, ConstraintRequirement
 
 
 class AnnotationKind(Enum):
@@ -31,12 +31,18 @@ class Annotation:
     description: str
     source: str
     constraint: ConstraintClaim | None = None
+    requirement: ConstraintRequirement | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if self.constraint is not None and not isinstance(self.constraint, ConstraintClaim):
             raise ValueError("Constraint payload must be a ConstraintClaim")
         if (self.kind == AnnotationKind.CONSTRAINT) != (self.constraint is not None):
             raise ValueError("Constraint annotations require a typed constraint payload")
+        if self.requirement is not None:
+            if not isinstance(self.requirement, ConstraintRequirement):
+                raise ValueError("Precondition payload must be a ConstraintRequirement")
+            if self.kind != AnnotationKind.PRECONDITION:
+                raise ValueError("Typed requirements are allowed only on preconditions")
 
 
 class AssetValue(Enum):

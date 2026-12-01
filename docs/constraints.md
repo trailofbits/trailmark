@@ -107,6 +107,8 @@ Predicate operations are:
 - `prefix`, `suffix`, and `charset`: one byte or text literal with matching units.
   `charset` constrains every element, so an empty sequence satisfies it; record
   a nonempty length separately when required.
+- `contains`: one nonempty byte or text literal with matching units. Express its
+  absence with `ConstraintBoolean("not", (contains_predicate,))`.
 
 `and` and `or` take nonempty tuples. `not` takes one term. Ranges, slice bounds,
 literal sorts, units, and operand references are validated. Arbitrary source
@@ -114,7 +116,7 @@ expressions, regular-expression engines, solvers, and general heap relationships
 are outside this grammar. Preserve unsupported reasoning in an explanatory note
 and leave the corresponding constraint unknown.
 
-Byte `prefix`, `suffix`, and `charset` predicates use `bytes`; their text forms
+Byte `prefix`, `suffix`, `charset`, and `contains` predicates use `bytes`; their text forms
 use `codepoints`. Length predicates and slices also support `utf16_code_units`
 and `elements`. Stored expressions may nest up to 128 levels.
 
@@ -133,11 +135,10 @@ Summaries conjoin accepted facts at each call site and disjoin alternative
 incoming sites. They preserve argument correlations conservatively when projecting
 onto one parameter. Negating a fact about another argument supplies no fact about
 the selected argument. An unconstrained possible incoming path yields an unknown
-summary. An incoming predicate that simplifies to Boolean `false` produces the gap
-`unsatisfiable_incoming_constraint` and an unknown summary. Summaries do not detect
-semantic contradictions such as `length == 35` together with `length == 36`; those
-claims may remain conditional. Claims cannot establish dead code or justify
-dismissing findings.
+summary. Boolean `false` and known semantic contradictions such as `length == 35`
+together with `length == 36` produce the gap `unsatisfiable_incoming_constraint`
+and an unknown summary. Contradiction detection is deliberately incomplete.
+Claims cannot establish dead code or justify dismissing findings.
 Claims must use the same semantics profile across all incoming sites. Trailmark
 does not translate between profiles; a mixture yields an unknown summary with a
 `conflicting_semantics_profiles` gap, while retaining the original claims.
@@ -207,6 +208,70 @@ inaccurate. Missing or unpacked operands can leave gaps with no valid proposal.
 Stale or absent source evidence requires renewed evidence rather than an
 assumption. Adding a proposed assumption alone does not guarantee a useful
 summary: other routes or gaps can still leave it unknown.
+
+## Entailment and typed preconditions
+
+`constraint_entails(name, parameter, predicate, *, assumptions=(), max_depth=8)`
+compares a `ParameterRef` predicate with the incoming summary. It returns
+`result` (`yes`, `no`, or `unknown`), `summary_status`, `gaps`, and `sites`.
+Each site retains its contribution fields and its own `result`. Preserve the
+assumptions and summary status when reporting a result: `yes` is conditional
+on accepted evidence and the caller's explicit assumptions.
+
+Every feasible incoming alternative must agree before the overall result can
+be `yes` or `no`. A mixture of agreeing and disagreeing alternatives gives
+`unknown`. Inconsistent evidence alone also gives `unknown`.
+The reasoner expands conjunctions and alternatives into at most 64 conjunctions,
+with at most 128 levels of predicate nesting. Exceeding either limit gives
+`unknown`. Unsupported negations, multi-alternative queries, mixed sorts, and
+mixed units also give `unknown`. No encoding conversion or source inference runs.
+
+Supported decisions use these deliberately incomplete rules:
+
+| Query | `yes` when the incoming domain… | `no` when the incoming domain… |
+| --- | --- | --- |
+| `equals v` | contains exactly `v` | excludes `v` |
+| `one_of V` | has a finite set contained in `V` | excludes every member of `V` |
+| `range` or `length` | has an interval contained in the query | has a disjoint interval |
+| `prefix` or `suffix` | extends the requested affix | has an incompatible affix, insufficient length, or incompatible charset |
+| `charset C` | permits only elements in `C` | requires a nonempty value from a disjoint charset, or a known character outside `C` |
+| `contains c` | has a prefix, suffix, or required substring containing `c` | excludes `c`, lacks its characters, or is too short |
+| `type t` | explicitly records `t` | never |
+
+Finite sets are filtered by the other compatible facts before comparison.
+A prefix `p` and a tail charset on `[len(p):]` establish a whole-value charset
+of `set(p)` plus that tail charset. For the PHP example above, after the same
+reviewed assumptions have been supplied:
+
+```python
+from trailmark.models import ParameterRef
+
+no_crlf = ConstraintBoolean("not", (
+    ConstraintPredicate(ParameterRef(0), "contains",
+                        (ConstraintLiteral("bytes", b"\r\n".hex()),), "bytes"),
+))
+decision = engine.constraint_entails("bar", 0, no_crlf,
+    assumptions=summary["assumptions"])
+assert decision["result"] == "yes"
+assert decision["summary_status"] == "conditional"
+```
+
+`annotate_precondition(name, parameter, predicate, *, semantics, assumptions=(),
+source="manual", description="Input precondition")` saves a typed policy.
+`Annotation.requirement` contains its `ConstraintRequirement`: the selected
+parameter, predicate, signature digest, semantics profile, assumptions, and
+grammar version 1. Only `precondition` annotations accept this payload; existing
+prose preconditions keep their interface. Policies can use only the selected
+callee parameter, including its slices.
+
+`check_preconditions(name, *, assumptions=(), max_depth=8)` returns each typed
+policy's description, source, requirement, status, gaps, summary status, and
+per-site results. A changed declaration signature makes the policy `stale`,
+including when its parameter was removed. Snapshots retain stale policies.
+Saved policy assumptions are never accepted automatically: supply them after
+review, or the check remains `unknown` with `precondition_assumptions_unsatisfied`.
+An incompatible evidence semantics profile gives `precondition_semantics_mismatch`.
+The `max_depth` option accepts integers from 0 through 32 for forwarding queries.
 
 ## Identity and persistence
 

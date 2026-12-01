@@ -108,6 +108,7 @@ class CodeGraph:
         annotation: Annotation,
         *,
         _dependencies: ClaimDependencies | None = None,
+        _requirement_signature: str | None = None,
     ) -> None:
         """Append an annotation to the given node."""
         if annotation.constraint is not None:
@@ -119,6 +120,16 @@ class CodeGraph:
                 annotation.constraint,
                 require_current=True,
                 dependencies=_dependencies,
+            )
+        if annotation.requirement is not None:
+            from trailmark.analysis.constraint_requirements import validate_requirement
+
+            validate_requirement(
+                self,
+                node_id,
+                annotation.requirement,
+                require_current=True,
+                signature=_requirement_signature,
             )
         self.annotations.setdefault(node_id, []).append(annotation)
 
