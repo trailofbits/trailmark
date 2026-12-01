@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from trailmark.analysis._diff_evidence import _value, diff_evidence
+from tests.parse_work import count_work
+from trailmark.analysis._diff_evidence import _multiset, _value, diff_evidence
 from trailmark.analysis.diff import _type_summary, compute_diff, format_diff
 from trailmark.models import (
     Annotation,
@@ -31,6 +32,18 @@ from trailmark.query.api import QueryEngine
 from trailmark.source_policy import SourcePolicy, SourceRoot
 
 pytestmark = pytest.mark.mutation_fast
+
+
+def test_evidence_encoding_uses_linear_bounded_work() -> None:
+    work = []
+    for count in (100, 400):
+        encoded, visits = count_work(
+            lambda count=count: _value(tuple(range(count))), max_work=100_000
+        )
+        assert encoded == list(range(count))
+        assert visits > 0
+        work.append(visits)
+    assert work[1] <= 5 * work[0]
 
 
 def _engine(root: Path, *, prefix: str = "", calls: int = 2) -> QueryEngine:
@@ -296,3 +309,160 @@ def test_colocated_entrypoint_facts_do_not_sort_by_checkout_derived_hashes() -> 
             graph.add_entrypoint_evidence(fact)
         graphs.append(graph)
     assert diff_evidence(*graphs)["entrypoint_evidence"] == {"added": [], "removed": []}
+
+
+def test_semantic_record_keys_ignore_nested_dictionary_field_order() -> None:
+    before = {"call": {"caller": "app:run", "syntax": "target(value)"}, "active": True}
+    after = {"active": True, "call": {"syntax": "target(value)", "caller": "app:run"}}
+    assert _multiset([(before, None)], [(after, None)]) == {"added": [], "removed": []}
+
+
+def test_added_claims_keep_scoped_assumptions_and_opaque_names(tmp_path: Path) -> None:
+    engine = _engine(tmp_path / "source")
+    before = deepcopy(engine._store._graph)
+    _claims(engine, ("alpha", "beta"), scoped=True)
+    graph = engine._store._graph
+    annotation = graph.annotations["app:caller"][0]
+    claim = annotation.constraint
+    assert claim is not None
+    graph.annotations["app:caller"][0] = replace(
+        annotation,
+        constraint=replace(
+            claim,
+            assumptions=(
+                *claim.assumptions,
+                "complete_callers",
+                "deployment:staging",
+                "argument_mapping:call:ffffffffffffffffffffffff:0=0",
+            ),
+        ),
+    )
+    records = diff_evidence(before, graph)["annotations"]["added"]
+    added = next(
+        record["constraint"]
+        for record in records
+        if record["constraint"]["call"]["occurrence"] == 1
+    )
+    assumptions = added["assumptions"]
+    assert "complete_callers" in assumptions and "deployment:staging" in assumptions
+    mappings = [
+        item
+        for item in assumptions
+        if isinstance(item, dict) and item.get("assumption") == "argument_mapping"
+    ]
+    assert any(item["call"] == {"missing": True} for item in mappings)
+    current = next(item for item in mappings if "occurrence" in item["call"])
+    assert current["call"]["occurrence"] == 1 and current["argument"] == "0=0"
+    identity = next(
+        item
+        for item in assumptions
+        if isinstance(item, dict) and item.get("assumption") == "identity_parameter_value"
+    )
+    assert identity["call"]["occurrence"] == 1 and identity["argument"] == "0"
+    scoped = [item for item in assumptions if isinstance(item, dict) and "node" in item]
+    assert {item["assumption"] for item in scoped} == {
+        "complete_callers",
+        "exclude_external_entrypoint",
+    }
+    assert all(item["node"]["name"] == "target" for item in scoped)
+
+
+def test_added_calls_and_entrypoint_details_keep_operands_and_references(tmp_path: Path) -> None:
+    engine = _engine(tmp_path / "source", calls=1)
+    graph = engine._store._graph
+    site = engine._store.call_sites("app:caller")[0]
+    fact = EntrypointEvidence("app:caller", "heuristic", "observed", site.location)
+    graph.add_entrypoint_evidence(fact)
+    graph.add_entrypoint_evidence(
+        replace(
+            fact, rule="linked", details=(("site", site.id), ("parent", fact.id), ("weight", 7))
+        )
+    )
+    result = diff_evidence(CodeGraph(), graph)
+    call = result["call_sites"]["added"][0]
+    assert call["arguments"] == [
+        {
+            "index": 0,
+            "expression": "value",
+            "expression_bytes": None,
+            "kind": "positional",
+            "name": None,
+        }
+    ]
+    linked = next(
+        item for item in result["entrypoint_evidence"]["added"] if item["rule"] == "linked"
+    )
+    details = dict(linked["details"])
+    assert details["weight"] == 7
+    assert details["site"]["call"]["syntax"] == "target(value)"
+    assert details["site"]["call"]["occurrence"] == 1
+    assert details["parent"]["entrypoint"]["rule"] == "observed"
+
+
+def test_same_line_calls_follow_source_columns(tmp_path: Path) -> None:
+    root = tmp_path / "source"
+    root.mkdir()
+    (root / "app.py").write_text(
+        "def target(value): return value\n"
+        "def caller(value): target(value); target(value); target(value); target(value)\n"
+    )
+    graph = QueryEngine.from_directory(str(root))._store._graph
+    calls = diff_evidence(CodeGraph(), graph)["call_sites"]["added"]
+    assert [
+        item["occurrence"] for item in sorted(calls, key=lambda item: item["location"]["start_col"])
+    ] == [1, 2, 3, 4]
+
+
+def test_overloaded_nodes_and_repeated_facts_follow_source_columns() -> None:
+    graph = CodeGraph(root_path="/source")
+    for column, label in ((10, "second"), (2, "first")):
+        location = SourceLocation("/source/app.py", 1, 1, column, column + 1)
+        unit = CodeUnit(f"app:target@1_{column}", "target", NodeKind.FUNCTION, location)
+        graph.nodes[unit.id] = unit
+        graph.annotations[unit.id] = [Annotation(AnnotationKind.AUDIT_NOTE, label, "manual")]
+        fact = EntrypointEvidence(None, "heuristic", "registration", location, binding="unresolved")
+        graph.add_entrypoint_evidence(fact)
+    module = CodeUnit("app", "app", NodeKind.MODULE, SourceLocation("/source/app.py", 1, 1))
+    graph.nodes[module.id] = module
+    graph.annotations[module.id] = [Annotation(AnnotationKind.AUDIT_NOTE, "module", "manual")]
+    result = diff_evidence(CodeGraph(), graph)
+    nodes = {item["description"]: item["node"] for item in result["annotations"]["added"]}
+    assert nodes["first"]["name"] == nodes["second"]["name"] == "target"
+    assert nodes["first"]["occurrence"] == 1 and nodes["second"]["occurrence"] == 2
+    assert nodes["module"]["name"] == "app"
+    facts = result["entrypoint_evidence"]["added"]
+    assert {(item["location"]["start_col"], item["occurrence"]) for item in facts} == {
+        (2, 1),
+        (10, 2),
+    }
+
+
+def test_literal_at_digit_names_and_their_owners_are_preserved() -> None:
+    graph = CodeGraph(root_path="/source")
+    names = (
+        ("Owner@123", "Owner@123", 0),
+        ("Owner@123.target", "target", 2),
+        ("literal@7@1_10", "literal@7", 10),
+        ("binding@1_15", "inner@7", 15),
+        ("$lambda@1_20", "$lambda@1_20", 20),
+        ("$money@123", "$money@123", 25),
+    )
+    for local, name, column in names:
+        unit = CodeUnit(
+            f"app:{local}",
+            name,
+            NodeKind.FUNCTION,
+            SourceLocation("/source/app.sql", 1, 1, column, column + 1),
+        )
+        graph.nodes[unit.id] = unit
+        graph.annotations[unit.id] = [Annotation(AnnotationKind.AUDIT_NOTE, name, "manual")]
+    records = diff_evidence(CodeGraph(), graph)["annotations"]["added"]
+    canonical = {item["description"]: item["node"]["name"] for item in records}
+    assert canonical == {
+        "Owner@123": "Owner@123",
+        "target": "Owner@123.target",
+        "literal@7": "literal@7",
+        "inner@7": "binding",
+        "$lambda@1_20": "$lambda",
+        "$money@123": "$money@123",
+    }

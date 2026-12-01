@@ -41,7 +41,7 @@ def _children(value: object) -> tuple[object, ...]:
 def _assemble(value: object, items: list[_Value]) -> _Value:
     if isinstance(value, Enum):
         return items[0]
-    if is_dataclass(value) and not isinstance(value, type):
+    if is_dataclass(value):
         return {field.name: items[index] for index, field in enumerate(fields(value))}
     if isinstance(value, (tuple, list)):
         return items
@@ -81,6 +81,17 @@ def _operand(argument: CallArgument | None) -> dict[str, Any] | None:
     }
 
 
+def _positionless(local: str, source_name: str) -> str:
+    """Strip generated positions while preserving literal source names containing @digits."""
+    pattern = r"@\d+(?:_\d+)?"
+    generated = re.match(r"\$(?:lambda|block|returned|closure|anonymous)@", source_name)
+    if "@" in source_name and not generated:
+        prefix, found, suffix = local.rpartition(source_name)
+        if found:
+            return re.sub(pattern, "", prefix) + source_name + re.sub(pattern, "", suffix)
+    return re.sub(pattern, "", local)
+
+
 class _Context:
     def __init__(self, graph: CodeGraph) -> None:
         self.graph = graph
@@ -116,6 +127,7 @@ class _Context:
     def _node_identities(self) -> dict[str, dict[str, Any]]:
         counts: Counter[str] = Counter()
         identities = {}
+        names: dict[tuple[str, str], str] = {}
         units = sorted(
             self.graph.nodes.values(),
             key=lambda unit: (
@@ -128,8 +140,16 @@ class _Context:
         for unit in units:
             source = self.source(unit.location.file_path)
             local = unit.id.removeprefix(f"{source.get('root', '')}::")
-            name = local.partition(":")[2] or local
-            identity = {"source": source, "name": re.sub(r"@\d+(?:_\d+)?", "", name)}
+            local_name = local.partition(":")[2] or local
+            owner, separator, member = local_name.rpartition(".")
+            parent = names.get((unit.location.file_path, owner))
+            name = (
+                parent + separator + _positionless(member, unit.name)
+                if parent is not None
+                else _positionless(local_name, unit.name)
+            )
+            names[unit.location.file_path, local_name] = name
+            identity = {"source": source, "name": name}
             key = _key(identity)
             counts[key] += 1
             identities[unit.id] = {**identity, "occurrence": counts[key]}
@@ -145,8 +165,6 @@ class _Context:
                 site.source_key,
                 site.location.start_line,
                 site.location.start_col or 0,
-                site.location.end_line,
-                site.location.end_col or 0,
                 site.id,
             ),
         )
