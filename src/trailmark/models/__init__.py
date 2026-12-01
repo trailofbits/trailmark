@@ -35,6 +35,7 @@ from trailmark.models.constraints import (
     ConstraintSummary,
     ParameterBinding,
     ParameterRef,
+    SiteContribution,
 )
 from trailmark.models.diagnostics import ParseDiagnostic
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
@@ -101,6 +102,7 @@ __all__ = [
     "Parameter",
     "ParseDiagnostic",
     "SourceLocation",
+    "SiteContribution",
     "TrustLevel",
     "TypeParameter",
     "TypeRef",

@@ -410,6 +410,8 @@ retain their existing interface. Full snapshots preserve this evidence in format
 `ConstraintClaim.dependencies` stores portable digests of its source occurrence,
 target bindings and target signatures. Cited source-file digests remain separate
 evidence; unrelated graph changes preserve matching local claims.
+`ConstraintSummary.sites` contains immutable `SiteContribution` records with each
+incoming route's predicate, accepted claims, gaps and proposed `unblock` assumptions.
 
 See [Constraint annotations](constraints.md) for the versioned predicate grammar,
 source invalidation, conditional summaries, and frontend capability matrix.

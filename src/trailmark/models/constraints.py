@@ -496,6 +496,21 @@ def _validate_claim_assumptions(assumptions: tuple[str, ...]) -> None:
 
 
 @dataclass(frozen=True)
+class SiteContribution:
+    """One observed incoming route and the assumptions needed to summarize it."""
+
+    call_site_id: str | None
+    caller_id: str
+    location: SourceLocation | None
+    status: Literal["conditional", "unknown"]
+    predicate: ConstraintExpr
+    gaps: tuple[str, ...] = field(default=(), kw_only=True)
+    unblock: tuple[str, ...] = field(default=(), kw_only=True)
+    claims: tuple[ConstraintClaim, ...] = field(default=(), kw_only=True)
+    forwarded: tuple[ConstraintSummary, ...] = field(default=(), kw_only=True)
+
+
+@dataclass(frozen=True)
 class ConstraintSummary:
     node_id: str
     parameter: int
@@ -505,3 +520,5 @@ class ConstraintSummary:
     call_site_ids: tuple[str, ...]
     semantics: tuple[str, ...]
     status: Literal["conditional", "unknown"]
+    sites: tuple[SiteContribution, ...] = field(default=(), kw_only=True)
+    unblock: tuple[str, ...] = field(default=(), kw_only=True)
