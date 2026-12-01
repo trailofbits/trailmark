@@ -81,4 +81,4 @@ def install(root: Path) -> Path:
 
 
 if __name__ == "__main__":
-    install(Path(__file__).resolve().parents[1])
+    install(Path(__file__).resolve().parent)

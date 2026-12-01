@@ -29,8 +29,8 @@ Run these checks before submitting changes:
 
 ```bash
 # Lint and check formatting
-uv run ruff check hatch_build.py src/ tests/
-uv run ruff format --check hatch_build.py src/ tests/
+uv run ruff check hatch_build.py install_grammar_generator.py src/ tests/
+uv run ruff format --check hatch_build.py install_grammar_generator.py src/ tests/
 
 # Type check
 uv run --locked ty check

@@ -5,7 +5,7 @@ runs:
   steps:
     - run: npm ci --ignore-scripts
       shell: bash
-    - run: python tests/install_grammar_generator.py
+    - run: python install_grammar_generator.py
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}

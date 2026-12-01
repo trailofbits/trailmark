@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from tests import install_grammar_generator as installer
+import install_grammar_generator as installer
 
 
 @pytest.fixture
