@@ -271,3 +271,9 @@ explicitly unsupported constructs. The default retains partial graphs and
 reports `parse_diagnostics` in the summary and JSON graph export. Source-file
 counts measure inspection, independently of successful feature extraction.
 An empty diagnostic list does not establish complete language coverage.
+
+## Parallel parsing
+
+All source-analysis commands honor `TRAILMARK_JOBS` (a worker count, or
+`auto`) to parse C++ files in parallel worker processes. The graph is identical
+to a serial parse; see the Python API guide for details.

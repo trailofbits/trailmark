@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Show analysis progress on terminals and provide `--no-progress` to disable it (#233).
+- Add opt-in parallel C++ parsing through `TRAILMARK_JOBS`, retaining serial graph output.
 
 - Resolve C++ same-class calls despite forward declarations and through anonymous
   namespace owners in the same file. Prefer type definitions to later forward
