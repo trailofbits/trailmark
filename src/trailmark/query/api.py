@@ -444,14 +444,28 @@ class QueryEngine:
         ]
 
     def constraint_summary(
-        self, name: str, parameter: int, *, assumptions: tuple[str, ...] = ()
+        self, name: str, parameter: int, *, assumptions: tuple[str, ...] = (), max_depth: int = 8
     ) -> dict[str, Any]:
         """Summarize one callee parameter conditionally; no closed-world default is assumed."""
         node_id = self._store.find_node_id(name)
         if node_id is None:
             return {}
-        result = self._store.constraint_summary(node_id, parameter, assumptions=assumptions)
+        result = self._store.constraint_summary(
+            node_id, parameter, assumptions=assumptions, max_depth=max_depth
+        )
         return asdict(result) if result is not None else {}
+
+    def export_claims(self) -> dict[str, Any]:
+        """Export portable grammar-versioned claims without a Trailmark version pin."""
+        from trailmark.analysis.constraint_claims import claims_to_dict
+
+        return claims_to_dict(self._store.export_claims())
+
+    def import_claims(self, records: object) -> dict[str, Any]:
+        """Import asserted claims; report duplicates, stale records and inactive candidates."""
+        from trailmark.analysis.constraint_claims import claims_to_dict, read_claims
+
+        return claims_to_dict(self._store.import_claims(read_claims(records)))
 
     def constraint_entails(
         self,

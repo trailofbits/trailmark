@@ -6,7 +6,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from trailmark.analysis.constraint_entailment import satisfiable
-from trailmark.analysis.constraint_freshness import stale_reasons
+from trailmark.analysis.constraint_freshness import claim_dependencies, stale_reasons
 from trailmark.models.constraints import (
     ArgumentRef,
     CallSite,
@@ -17,13 +17,17 @@ from trailmark.models.constraints import (
     ConstraintPredicate,
     ConstraintSummary,
     ParameterBinding,
+    ParameterForward,
     ParameterRef,
     SiteContribution,
+    validate_summary_options,
 )
-from trailmark.models.edges import EdgeKind
 from trailmark.models.nodes import NodeKind, SourceLocation
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from trailmark.models.edges import CodeEdge
     from trailmark.models.graph import CodeGraph
 
 
@@ -47,7 +51,11 @@ def validate_claim(
             raise ValueError(
                 f"Constraint claim has stale dependencies or evidence digest: {', '.join(reasons)}"
             )
-    _validate_operands(None if reasons else site, claim.predicate)
+    _validate_operands(
+        None if reasons else site,
+        claim.predicate,
+        caller_parameters=None if reasons else len(graph.nodes[caller_id].parameters),
+    )
 
 
 def _validate_claim_owner(graph: CodeGraph, caller_id: str, site: CallSite | None) -> None:
@@ -68,7 +76,9 @@ def _validate_subject(subject: ArgumentRef | ParameterRef, site: CallSite | None
         raise ValueError("Constraint subject is not an observed operand at this call site")
 
 
-def _validate_operands(site: CallSite | None, predicate: ConstraintExpr) -> None:
+def _validate_operands(
+    site: CallSite | None, predicate: ConstraintExpr, *, caller_parameters: int | None = None
+) -> None:
     pending = [(predicate, 0)]
     while pending:
         expression, depth = pending.pop()
@@ -77,7 +87,12 @@ def _validate_operands(site: CallSite | None, predicate: ConstraintExpr) -> None
         if isinstance(expression, ConstraintBoolean):
             pending.extend((term, depth + 1) for term in expression.terms)
             continue
-        _validate_subject(expression.subject, site)
+        if isinstance(expression, ParameterForward):
+            _validate_subject(expression.argument, site)
+            if caller_parameters is not None and expression.parameter >= caller_parameters:
+                raise ValueError("Unknown forwarding caller parameter index")
+        else:
+            _validate_subject(expression.subject, site)
 
 
 def _combine(operation: str, terms: list[ConstraintExpr]) -> ConstraintExpr:
@@ -89,6 +104,7 @@ def _combine(operation: str, terms: list[ConstraintExpr]) -> ConstraintExpr:
         if any(term == ConstraintBoolean("true") for term in terms):
             return ConstraintBoolean("true")
         terms = [term for term in terms if term != ConstraintBoolean("false")]
+    terms = list(dict.fromkeys(terms))
     if not terms:
         return ConstraintBoolean("true" if operation == "and" else "false")
     if len(terms) == 1:
@@ -96,17 +112,39 @@ def _combine(operation: str, terms: list[ConstraintExpr]) -> ConstraintExpr:
     return ConstraintBoolean("and" if operation == "and" else "or", tuple(terms))
 
 
+def _project_predicate(
+    expression: ConstraintPredicate, argument: int, parameter: int
+) -> tuple[ConstraintExpr, bool]:
+    subject = expression.subject
+    if isinstance(subject, ArgumentRef) and not subject.receiver and subject.index == argument:
+        return replace(expression, subject=ParameterRef(parameter, subject.slices)), True
+    return ConstraintBoolean("true"), False
+
+
+def _project_forward(
+    expression: ParameterForward,
+    argument: int,
+    forwarded: dict[ParameterForward, ConstraintExpr],
+) -> ConstraintExpr:
+    if expression.argument.index == argument and expression in forwarded:
+        return forwarded[expression]
+    return ConstraintBoolean("true")
+
+
 def _project(
-    expression: ConstraintExpr, argument: int, parameter: int
+    expression: ConstraintExpr,
+    argument: int,
+    parameter: int,
+    *,
+    forwarded: dict[ParameterForward, ConstraintExpr] | None = None,
 ) -> tuple[ConstraintExpr, bool]:
     if isinstance(expression, ConstraintPredicate):
-        subject = expression.subject
-        if isinstance(subject, ArgumentRef) and not subject.receiver and subject.index == argument:
-            return replace(expression, subject=ParameterRef(parameter, subject.slices)), True
-        return ConstraintBoolean("true"), False
+        return _project_predicate(expression, argument, parameter)
+    if isinstance(expression, ParameterForward):
+        return _project_forward(expression, argument, forwarded or {}), False
     if expression.operation in {"true", "false"}:
         return expression, True
-    terms = [_project(term, argument, parameter) for term in expression.terms]
+    terms = [_project(term, argument, parameter, forwarded=forwarded) for term in expression.terms]
     precise = all(known for _, known in terms)
     if expression.operation == "not":
         return (_negate(terms[0][0]), True) if precise else (ConstraintBoolean("true"), False)
@@ -202,7 +240,11 @@ _UNBLOCK = {
 
 
 def _unblock(
-    gaps: set[str], node_id: str, *, site: CallSite | None = None, parameter: int = 0
+    gaps: set[str],
+    node_id: str,
+    *,
+    site: CallSite | None = None,
+    parameter: int = 0,
 ) -> tuple[str, ...]:
     values = {_UNBLOCK[gap].format(node_id=node_id) for gap in gaps & _UNBLOCK.keys()}
     if site is not None:
@@ -246,15 +288,22 @@ def _contribution(
 
 
 def _accepted_claims(
-    graph: CodeGraph, site: CallSite, assumptions: tuple[str, ...]
+    graph: CodeGraph,
+    site: CallSite,
+    assumptions: tuple[str, ...],
+    *,
+    edges: Sequence[CodeEdge] | None = None,
 ) -> tuple[list[ConstraintClaim], set[str]]:
     claims = []
     gaps = set()
+    current = None
     for annotation in graph.annotations.get(site.caller_id, []):
         claim = annotation.constraint
         if claim is None or claim.call_site_id != site.id:
             continue
-        if stale_reasons(graph, claim):
+        if current is None:
+            current = claim_dependencies(graph, site, edges=edges)
+        if stale_reasons(graph, claim, current=current):
             gaps.add("stale_constraint")
         elif not set(claim.assumptions) <= set(assumptions):
             gaps.add("constraint_assumptions_unsatisfied")
@@ -272,6 +321,32 @@ def _binding_gaps(graph: CodeGraph, node_id: str, parameter: int) -> tuple[str, 
     return ("parameter_binding_unknown",)
 
 
+def _site_predicate(
+    claims: list[ConstraintClaim],
+    argument: int,
+    parameter: int,
+    *,
+    forwarded: dict[ParameterForward, ConstraintExpr] | None,
+) -> tuple[ConstraintExpr, set[str]]:
+    predicate = _combine(
+        "and",
+        [
+            _project(claim.predicate, argument, parameter, forwarded=forwarded)[0]
+            for claim in claims
+        ],
+    )
+    gaps = set()
+    if (limit := _predicate_limit(predicate)) is not None:
+        gaps.add(limit)
+        predicate = ConstraintBoolean("true")
+    elif satisfiable(predicate) == "no":
+        gaps.add("unsatisfiable_incoming_constraint")
+        predicate = ConstraintBoolean("true")
+    elif predicate == ConstraintBoolean("true"):
+        gaps.add("unconstrained_incoming_argument")
+    return predicate, gaps
+
+
 def _site_summary(
     graph: CodeGraph,
     node_id: str,
@@ -280,6 +355,8 @@ def _site_summary(
     assumptions: tuple[str, ...],
     *,
     occurrence: tuple[str, SourceLocation | None],
+    forwarded: dict[ParameterForward, ConstraintExpr] | None = None,
+    edges: Sequence[CodeEdge] | None = None,
 ) -> SiteContribution:
     if (
         site is None
@@ -295,7 +372,7 @@ def _site_summary(
             gaps={"incoming_call_evidence_incomplete"},
             claims=[],
         )
-    claims, gaps = _accepted_claims(graph, site, assumptions)
+    claims, gaps = _accepted_claims(graph, site, assumptions, edges=edges)
     argument = _bound_argument(graph, node_id, site, parameter, assumptions)
     if argument is None:
         return _contribution(
@@ -307,14 +384,8 @@ def _site_summary(
             gaps=gaps | set(_binding_gaps(graph, node_id, parameter)),
             claims=claims,
         )
-    predicate = _combine(
-        "and", [_project(claim.predicate, argument, parameter)[0] for claim in claims]
-    )
-    if satisfiable(predicate) == "no":
-        gaps.add("unsatisfiable_incoming_constraint")
-        predicate = ConstraintBoolean("true")
-    elif predicate == ConstraintBoolean("true"):
-        gaps.add("unconstrained_incoming_argument")
+    predicate, predicate_gaps = _site_predicate(claims, argument, parameter, forwarded=forwarded)
+    gaps.update(predicate_gaps)
     return _contribution(site, occurrence, node_id, parameter, predicate, gaps=gaps, claims=claims)
 
 
@@ -324,11 +395,15 @@ def _summary_gaps(
     has_incoming: bool,
     profiles: set[str],
     assumptions: tuple[str, ...],
+    *,
+    root: bool,
 ) -> set[str]:
     gaps = set()
     if len(profiles) > 1:
         gaps.add("conflicting_semantics_profiles")
-    if "complete_callers" not in assumptions:
+    if f"complete_callers:{node_id}" not in assumptions and not (
+        root and "complete_callers" in assumptions
+    ):
         gaps.add("caller_completeness_unverified")
     gaps.update(_entrypoint_gaps(graph, node_id, assumptions))
     if not has_incoming:
@@ -346,49 +421,64 @@ def _entrypoint_gaps(graph: CodeGraph, node_id: str, assumptions: tuple[str, ...
 
 
 def _validate_summary_inputs(
-    graph: CodeGraph, node_id: str, parameter: int, assumptions: tuple[str, ...]
-) -> None:
-    if type(parameter) is not int or not 0 <= parameter < len(graph.nodes[node_id].parameters):
-        raise ValueError("Unknown callee parameter index")
-    if (
-        not isinstance(assumptions, tuple)
-        or any(not isinstance(value, str) or not value.strip() for value in assumptions)
-        or len(set(assumptions)) != len(assumptions)
-    ):
-        raise ValueError("Summary assumptions must be distinct nonempty names")
-
-
-def summarize(
     graph: CodeGraph,
     node_id: str,
     parameter: int,
     assumptions: tuple[str, ...],
+    *,
+    max_depth: int = 8,
+) -> None:
+    if type(parameter) is not int or not 0 <= parameter < len(graph.nodes[node_id].parameters):
+        raise ValueError("Unknown callee parameter index")
+    validate_summary_options(assumptions, max_depth)
+
+
+def _predicate_limit(expression: ConstraintExpr) -> str | None:
+    """Bound derived expression trees before projection or JSON can expand shared routes."""
+    pending = [(expression, 0)]
+    size = 0
+    while pending:
+        current, depth = pending.pop()
+        if depth > 128:
+            return "summary_nesting_exceeded"
+        size += 1
+        if size > 16_384:
+            return "summary_size_exceeded"
+        if isinstance(current, ConstraintBoolean):
+            pending.extend((term, depth + 1) for term in current.terms)
+    return None
+
+
+def _summary_from_sites(
+    graph: CodeGraph,
+    node_id: str,
+    parameter: int,
+    assumptions: tuple[str, ...],
+    contributions: list[SiteContribution],
+    *,
+    root: bool,
 ) -> ConstraintSummary:
-    _validate_summary_inputs(graph, node_id, parameter, assumptions)
-    occurrences = {
-        (edge.source_id, edge.location)
-        for edge in graph.edges
-        if edge.kind == EdgeKind.CALLS and edge.target_id == node_id
+    profiles = {claim.semantics for result in contributions for claim in result.claims} | {
+        semantics
+        for result in contributions
+        for forwarded in result.forwarded
+        for semantics in forwarded.semantics
     }
-    indexed = {(site.caller_id, site.location): site for site in graph.call_sites.values()}
-    contributions = [
-        _site_summary(
-            graph,
-            node_id,
-            indexed.get(occurrence),
-            parameter,
-            assumptions,
-            occurrence=occurrence,
-        )
-        for occurrence in sorted(occurrences, key=repr)
-    ]
-    profiles = {claim.semantics for result in contributions for claim in result.claims}
-    global_gaps = _summary_gaps(graph, node_id, bool(occurrences), profiles, assumptions)
+    global_gaps = _summary_gaps(
+        graph, node_id, bool(contributions), profiles, assumptions, root=root
+    )
     gaps = global_gaps | {gap for result in contributions for gap in result.gaps}
     alternatives = [result.predicate for result in contributions]
     if global_gaps:
         alternatives.append(ConstraintBoolean("true"))
     predicate = _combine("or", alternatives)
+    if (limit := _predicate_limit(predicate)) is not None:
+        gaps.add(limit)
+        predicate = ConstraintBoolean("true")
+    proposed = set(_unblock(global_gaps, node_id))
+    if not root and "complete_callers" in proposed:
+        proposed.remove("complete_callers")
+        proposed.add(f"complete_callers:{node_id}")
     return ConstraintSummary(
         node_id,
         parameter,
@@ -400,9 +490,21 @@ def summarize(
         "unknown" if predicate == ConstraintBoolean("true") else "conditional",
         sites=tuple(contributions),
         unblock=tuple(
-            sorted(
-                set(_unblock(global_gaps, node_id))
-                | {name for result in contributions for name in result.unblock}
-            )
+            sorted(proposed | {name for result in contributions for name in result.unblock})
         ),
     )
+
+
+def summarize(
+    graph: CodeGraph,
+    node_id: str,
+    parameter: int,
+    assumptions: tuple[str, ...],
+    *,
+    max_depth: int = 8,
+) -> ConstraintSummary:
+    """Summarize direct claims and explicitly attested forwarding with bounded traversal."""
+    from trailmark.analysis._constraint_forwarding import summarize_forwarded
+
+    _validate_summary_inputs(graph, node_id, parameter, assumptions, max_depth=max_depth)
+    return summarize_forwarded(graph, node_id, parameter, assumptions, max_depth=max_depth)

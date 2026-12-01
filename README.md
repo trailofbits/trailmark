@@ -43,7 +43,8 @@ that are reachable from user input.
   retain blast-radius, privilege-boundary and taint annotations and subgraphs.
 - **Structural diffs.** Compare saved snapshots, directories or git refs and report added or
   removed declarations, signature and type changes, call-edge confidence changes,
-  and entrypoints.
+  and entrypoints. Evidence diffs also track annotations, named subgraphs, call
+  occurrences, parse diagnostics and entrypoint evidence across checkout paths.
 - **Diagrams.** Mermaid call graphs, class hierarchies, module dependencies,
   containment views, complexity maps, and entrypoint-to-target flows.
 - **Findings on the graph.** Import SARIF and weAudit results, attach your own
@@ -60,6 +61,11 @@ that are reachable from user input.
   substring exclusion, and retain typed preconditions with signature freshness.
   Inspect caller inventories with incoming confidence, unresolved candidates and
   declared visibility before choosing completeness assumptions.
+
+  Propagate explicitly recorded caller parameters through wrappers with bounded
+  traversal and separate completeness assumptions for each upstream wrapper.
+  Export portable claim files with named-root evidence and import them with explicit
+  stale and orphan reports.
   See [constraint annotations](https://github.com/trailofbits/trailmark/blob/main/docs/constraints.md).
 - **Exception evidence.** Inspect source-located throws, rethrows, handlers and
   cleanup syntax with `exception_events()`; unknown thrown operands remain

@@ -14,6 +14,7 @@ from trailmark.models.annotations import (
 )
 from trailmark.models.binary import BinaryArtifact, BinaryRange, BinarySourceMapping
 from trailmark.models.caller_inventory import CallerInventory
+from trailmark.models.claim_files import ClaimImportReport, ConstraintClaims
 from trailmark.models.constraint_support import (
     CONSTRAINT_LANGUAGES,
     ConstraintSupport,
@@ -140,13 +141,21 @@ class GraphStore:
         ]
 
     def constraint_summary(
-        self, node_id: str, parameter: int, *, assumptions: tuple[str, ...] = ()
+        self, node_id: str, parameter: int, *, assumptions: tuple[str, ...] = (), max_depth: int = 8
     ) -> ConstraintSummary | None:
         from trailmark.analysis.constraints import summarize
 
         if node_id not in self._graph.nodes:
             return None
-        return summarize(self._graph, node_id, parameter, assumptions)
+        return summarize(self._graph, node_id, parameter, assumptions, max_depth=max_depth)
+
+    def export_claims(self) -> ConstraintClaims:
+        """Export portable claim models independently of snapshot versions."""
+        return self._graph.export_claims()
+
+    def import_claims(self, records: ConstraintClaims) -> ClaimImportReport:
+        """Preserve exact-site claims and return stale or orphaned evidence for review."""
+        return self._graph.import_claims(records)
 
     def signature_digest(self, node_id: str) -> str:
         """Capture the current declaration contract for a typed precondition."""
@@ -168,7 +177,9 @@ class GraphStore:
         if node_id not in self._graph.nodes:
             return None
         validate_options(assumptions, max_depth)
-        summary = self.constraint_summary(node_id, parameter, assumptions=assumptions)
+        summary = self.constraint_summary(
+            node_id, parameter, assumptions=assumptions, max_depth=max_depth
+        )
         return compare_summary(summary, predicate) if summary is not None else None
 
     def check_preconditions(

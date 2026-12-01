@@ -414,6 +414,13 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     # CLI output streams
     ("README.md", "Constraint annotations (unreleased)"),
     ("docs/constraints.md", "ConstraintClaim.grammar_version"),
+    ("docs/constraints.md", "Candidates are never activated automatically"),
+    ("docs/constraints.md", "Imported claims are always `asserted`"),
+    ("docs/constraints.md", "independent of the Trailmark version and snapshot format"),
+    ("docs/python-api.md", "own `claims_version=1`"),
+    ("docs/graph-model.md", "immutable `ClaimProvenance` records"),
+    ("docs/skills-compatibility.md", "import never activates a candidate"),
+    ("README.md", "Export portable claim files with named-root evidence"),
     ("docs/constraints.md", "Schema and provenance validation"),
     ("docs/constraints.md", "unsatisfiable_incoming_constraint"),
     ("docs/constraints.md", "semantic contradictions such as `length == 35`"),
@@ -427,6 +434,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/python-api.md", "Inventories never attest caller completeness"),
     ("docs/skills-compatibility.md", "Inventories never set `complete_callers`"),
     ("docs/python-api.md", "independent per-site decisions"),
+    ("docs/python-api.md", "compare typed policy meaning and signature freshness"),
+    ("docs/python-api.md", "Claim diffs also retain imported producer attribution"),
     ("docs/graph-model.md", "`Annotation.requirement` optionally holds"),
     ("docs/skills-compatibility.md", "Check for `stale` policies after signature changes"),
     ("docs/constraints.md", "portable `source_key`"),
@@ -442,6 +451,11 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/skills-compatibility.md", "review its proposed `unblock` assumptions"),
     ("docs/constraints.md", "without hashing the entire graph"),
     ("docs/python-api.md", "omits the former `graph_fingerprint` field"),
+    ("docs/python-api.md", "one-based occurrence ordinal"),
+    ("README.md", "Evidence diffs also track annotations, named subgraphs"),
+    ("docs/python-api.md", "strict diff validators must accept"),
+    ("docs/cli.md", "counts changes to annotations, call sites, parse diagnostics"),
+    ("docs/skills-compatibility.md", "source identities and occurrence ordinals"),
     ("docs/python-api.md", "obsolete `GraphStore.graph_fingerprint()` helper is removed"),
     ("docs/python-api.md", "preserving unchanged claims across unrelated file edits"),
     ("docs/constraints.md", "Sliced subjects remain sequences"),
@@ -457,7 +471,14 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
         "docs/skills-compatibility.md",
         "Feature-detect all five methods before enabling this workflow",
     ),
-    ("docs/python-api.md", "constraint_summary(name, parameter, assumptions=())"),
+    ("docs/python-api.md", "constraint_summary(name, parameter, *, assumptions=(), max_depth=8)"),
+    ("docs/constraints.md", "Every upstream wrapper needs its own scoped"),
+    ("docs/constraints.md", "128 levels and 16,384 nodes"),
+    ("docs/constraints.md", "Cached summaries respect both remaining depth"),
+    ("docs/constraints.md", "summary_size_exceeded"),
+    ("docs/graph-model.md", "flat `ForwardedSummary` receipts"),
+    ("docs/skills-compatibility.md", "retain cycle, depth, semantics and predicate-size gaps"),
+    ("README.md", "separate completeness assumptions for each upstream wrapper"),
     ("docs/cli.md", "`trailmark augment --json`"),
     ("docs/cli.md", "JSON to stdout"),
     ("docs/cli.md", "import summaries to stderr"),
@@ -487,7 +508,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/python-api.md", "parameter_defaults"),
     ("docs/python-api.md", "source_coverage"),
     ("docs/python-api.md", "removal of the old edge and addition of the new"),
-    ("docs/python-api.md", "not semantic equivalence"),
+    ("docs/python-api.md", "do not establish semantic equivalence"),
     ("README.md", "trailmark analyze --summary --json"),
     ("docs/cli.md", "same object as `QueryEngine.summary()`"),
     ("docs/cli.md", "cannot be combined with `--complexity`"),
@@ -1397,11 +1418,32 @@ def test_constraint_guide_example_saves_only_conditional_evidence(
     assert namespace["summary"]["status"] == "conditional"
     assert len(namespace["summary"]["predicate"]["terms"]) == 3
     assert namespace["optional_summary"]["status"] == "unknown"
+    portable = _code_block_after("docs/constraints.md", "## Portable claim files", "python")
+    exec(compile(portable, "portable-claim-guide", "exec"), namespace)  # noqa: S102
+    assert namespace["report"]["imported"] == 1
     entailment = _code_block_after(
         "docs/constraints.md", "reviewed assumptions have been supplied", "python"
     )
     exec(compile(entailment, "constraint-entailment-guide", "exec"), namespace)  # noqa: S102
     assert namespace["decision"]["result"] == "yes"
+
+
+@pytest.mark.mutation_fast
+def test_wrapper_guide_requires_scoped_completeness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "wrappers"
+    folder.mkdir()
+    (folder / "app.py").write_text(
+        _code_block_after("docs/constraints.md", "For a wrapper example", "python")
+    )
+    monkeypatch.chdir(tmp_path)
+    namespace: dict = {}
+    snippet = _code_block_after("docs/constraints.md", "After reviewing this path", "python")
+    exec(compile(snippet, "wrapper-constraint-guide", "exec"), namespace)  # noqa: S102
+    assert namespace["summary"]["status"] == "conditional"
+    assert namespace["summary"]["gaps"] == ()
+    assert namespace["summary"]["sites"][0]["forwarded"][0]["node_id"] == "app:wrapper"
 
 
 @pytest.mark.mutation_fast

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from trailmark.cli import main
+from trailmark.models.annotations import AnnotationKind
 from trailmark.query.api import QueryEngine
 
 pytestmark = pytest.mark.mutation_fast
@@ -104,6 +105,49 @@ def test_diff_combines_snapshot_and_source_inputs(
     result = json.loads(output.out)
     assert [node["id"] for node in result["nodes"]["added"]] == ["app:added"]
     assert result["source_coverage"] == {"before": {"python": 1}, "after": {"python": 1}}
+
+
+@pytest.mark.parametrize("saved_after", [False, True])
+def test_snapshot_diff_exposes_evidence_changes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    saved_after: bool,
+) -> None:
+    before, after = tmp_path / "before", tmp_path / "after"
+    before.mkdir()
+    after.mkdir()
+    (before / "app.py").write_text(
+        "def target(value): return value\ndef caller(value):\n"
+        "    target(value)\n    target(value)\n"
+    )
+    engine = QueryEngine.from_directory(str(before))
+    engine.annotate("caller", AnnotationKind.AUDIT_NOTE, "reviewed", source="manual")
+    engine._store.add_subgraph("reviewed", {"app:caller"})
+    snapshot = tmp_path / "before.json"
+    snapshot.write_text(engine.to_snapshot())
+    shutil.rmtree(before)
+    (after / "app.py").write_text(
+        "def target(value): return value\ndef caller(value):\n    target(value)\n(\n"
+    )
+    after_input = after
+    if saved_after:
+        after_input = tmp_path / "after.json"
+        after_input.write_text(QueryEngine.from_directory(str(after)).to_snapshot())
+        shutil.rmtree(after)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["trailmark", "diff", "--json", str(snapshot), str(after_input)],
+    )
+    main()
+    output = capsys.readouterr()
+    assert output.err == ""
+    result = json.loads(output.out)
+    assert result["call_sites"]["removed"]
+    assert result["parse_diagnostics"]["added"]
+    assert result["annotations"]["removed"][0]["description"] == "reviewed"
+    assert result["subgraphs"]["reviewed"]["deleted"]
 
 
 def test_snapshot_version_mismatch_precedes_schema_validation(

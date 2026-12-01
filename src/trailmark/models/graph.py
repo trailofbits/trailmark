@@ -9,6 +9,7 @@ from trailmark.models._parsing import ParseState
 from trailmark.models.annotations import Annotation, AnnotationKind, EntrypointTag
 from trailmark.models.binary import BinaryArtifact, BinaryRange, BinarySourceMapping
 from trailmark.models.caller_inventory import CallerInventory
+from trailmark.models.claim_files import ClaimImportReport, ConstraintClaims
 from trailmark.models.constraints import CallSite, ClaimDependencies, ParameterBinding
 from trailmark.models.diagnostics import ParseDiagnostic
 from trailmark.models.edges import CodeEdge, EdgeKind
@@ -52,6 +53,18 @@ class CodeGraph:
         from trailmark.analysis.caller_inventory import caller_inventory
 
         return caller_inventory(self, node_id)
+
+    def export_claims(self) -> ConstraintClaims:
+        """Export typed constraint records with portable named-root evidence."""
+        from trailmark.analysis.constraint_claims import export_claims
+
+        return export_claims(self)
+
+    def import_claims(self, records: ConstraintClaims) -> ClaimImportReport:
+        """Import exact sites without promoting provenance or activating candidates."""
+        from trailmark.analysis.constraint_claims import import_claims
+
+        return import_claims(self, records)
 
     def to_snapshot(
         self,
