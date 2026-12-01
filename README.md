@@ -39,7 +39,9 @@ that are reachable from user input.
   call paths from entrypoints to a target.
 - **Reusable analysis.** Save and reload complete, versioned analysis snapshots
   with annotations, call locations, entrypoint evidence, and source fingerprints.
-- **Structural diffs.** Compare two directories or git refs and report added or
+  Export them from the CLI with `analyze --snapshot`; add `--preanalysis` to
+  retain blast-radius, privilege-boundary and taint annotations and subgraphs.
+- **Structural diffs.** Compare saved snapshots, directories or git refs and report added or
   removed declarations, signature and type changes, call-edge confidence changes,
   and entrypoints.
 - **Diagrams.** Mermaid call graphs, class hierarchies, module dependencies,
@@ -51,7 +53,12 @@ that are reachable from user input.
   disappearing, and `trailmark analyze --resolution` counts them.
 - **Constraint annotations (unreleased).** Retain source-located call arguments,
   save typed input claims, and query conditional callee summaries with explicit
-  assumptions and gaps. See [constraint annotations](https://github.com/trailofbits/trailmark/blob/main/docs/constraints.md).
+  assumptions. Preserve claims across unrelated file edits and inspect specific
+  stale reasons for changed source, bindings or signatures. Summaries retain
+  each incoming route's predicate, assumptions and gaps, with proposed assumptions
+  for review. Compare explicit policies with bounded entailment, including
+  substring exclusion, and retain typed preconditions with signature freshness.
+  See [constraint annotations](https://github.com/trailofbits/trailmark/blob/main/docs/constraints.md).
 - **Exception evidence.** Inspect source-located throws, rethrows, handlers and
   cleanup syntax with `exception_events()`; unknown thrown operands remain
   visible. See the [graph model](https://github.com/trailofbits/trailmark/blob/main/docs/graph-model.md#exception-evidence) for

@@ -21,8 +21,11 @@ from trailmark.models.annotations import Annotation, AnnotationKind
 from trailmark.models.binary import BinaryImportOptions
 from trailmark.models.constraints import (
     ConstraintClaim,
+    ConstraintEntailment,
     ConstraintEvidence,
     ConstraintExpr,
+    ConstraintRequirement,
+    PreconditionCheck,
 )
 from trailmark.models.edges import CodeEdge, EdgeKind
 from trailmark.models.entrypoints import EntrypointEvidence
@@ -406,7 +409,7 @@ class QueryEngine:
         claim = ConstraintClaim(
             call_site_id,
             predicate,
-            self._store.graph_fingerprint(),
+            self._store.constraint_dependencies(call_site_id),
             semantics,
             evidence,
             assumptions,
@@ -424,9 +427,10 @@ class QueryEngine:
         return [
             {
                 **_annotation_to_dict(annotation),
-                "active": active,
+                "active": not reasons,
+                "stale_reasons": reasons,
             }
-            for annotation, active in self._store.constraint_states(node_id)
+            for annotation, reasons in self._store.constraint_states(node_id)
         ]
 
     def constraint_summary(
@@ -438,6 +442,65 @@ class QueryEngine:
             return {}
         result = self._store.constraint_summary(node_id, parameter, assumptions=assumptions)
         return asdict(result) if result is not None else {}
+
+    def constraint_entails(
+        self,
+        name: str,
+        parameter: int,
+        predicate: ConstraintExpr,
+        *,
+        assumptions: tuple[str, ...] = (),
+        max_depth: int = 8,
+    ) -> dict[str, Any]:
+        """Compare a parameter policy with conditional incoming evidence and each route."""
+        node_id = self._store.find_node_id(name)
+        if node_id is None:
+            return {}
+        result = self._store.constraint_entails(
+            node_id, parameter, predicate, assumptions=assumptions, max_depth=max_depth
+        )
+        return _entailment_to_dict(result) if result is not None else {}
+
+    def annotate_precondition(
+        self,
+        name: str,
+        parameter: int,
+        predicate: ConstraintExpr,
+        *,
+        semantics: str,
+        assumptions: tuple[str, ...] = (),
+        source: str = "manual",
+        description: str = "Input precondition",
+    ) -> bool:
+        """Attach a typed parameter policy to the declaration's current signature."""
+        node_id = self._store.find_node_id(name)
+        if node_id is None:
+            return False
+        requirement = ConstraintRequirement(
+            parameter,
+            predicate,
+            self._store.signature_digest(node_id),
+            semantics,
+            assumptions=assumptions,
+        )
+        return self._store.add_annotation(
+            node_id,
+            Annotation(AnnotationKind.PRECONDITION, description, source, requirement=requirement),
+        )
+
+    def check_preconditions(
+        self, name: str, *, assumptions: tuple[str, ...] = (), max_depth: int = 8
+    ) -> list[dict[str, Any]]:
+        """Check typed policies without accepting their saved assumptions automatically."""
+        node_id = self._store.find_node_id(name)
+        if node_id is None:
+            return []
+        return [
+            _precondition_to_dict(result)
+            for result in self._store.check_preconditions(
+                node_id, assumptions=assumptions, max_depth=max_depth
+            )
+        ]
 
     def annotations_of(
         self,
@@ -801,7 +864,30 @@ def _annotation_to_dict(ann: Annotation) -> dict[str, Any]:
     }
     if ann.constraint is not None:
         result["constraint"] = asdict(ann.constraint)
+    if ann.requirement is not None:
+        result["requirement"] = asdict(ann.requirement)
     return result
+
+
+def _entailment_to_dict(result: ConstraintEntailment) -> dict[str, Any]:
+    return {
+        "result": result.result,
+        "summary_status": result.summary.status,
+        "gaps": result.summary.gaps,
+        "sites": [{**asdict(site.contribution), "result": site.result} for site in result.sites],
+    }
+
+
+def _precondition_to_dict(result: PreconditionCheck) -> dict[str, Any]:
+    return {
+        "description": result.description,
+        "source": result.source,
+        "requirement": asdict(result.requirement),
+        "status": result.status,
+        "gaps": result.gaps,
+        "summary_status": result.entailment.summary.status if result.entailment else "unknown",
+        "sites": _entailment_to_dict(result.entailment)["sites"] if result.entailment else [],
+    }
 
 
 def _unit_to_dict(unit: CodeUnit) -> dict[str, Any]:

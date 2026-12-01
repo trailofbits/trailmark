@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from trailmark.models._parsing import ParseState
 from trailmark.models.annotations import Annotation, AnnotationKind, EntrypointTag
 from trailmark.models.binary import BinaryArtifact, BinaryRange, BinarySourceMapping
-from trailmark.models.constraints import CallSite, ParameterBinding
+from trailmark.models.constraints import CallSite, ClaimDependencies, ParameterBinding
 from trailmark.models.diagnostics import ParseDiagnostic
 from trailmark.models.edges import CodeEdge, EdgeKind
 from trailmark.models.entrypoints import EntrypointEvidence
@@ -107,7 +107,8 @@ class CodeGraph:
         node_id: str,
         annotation: Annotation,
         *,
-        _fingerprint: str | None = None,
+        _dependencies: ClaimDependencies | None = None,
+        _requirement_signature: str | None = None,
     ) -> None:
         """Append an annotation to the given node."""
         if annotation.constraint is not None:
@@ -118,7 +119,17 @@ class CodeGraph:
                 node_id,
                 annotation.constraint,
                 require_current=True,
-                fingerprint=_fingerprint,
+                dependencies=_dependencies,
+            )
+        if annotation.requirement is not None:
+            from trailmark.analysis.constraint_requirements import validate_requirement
+
+            validate_requirement(
+                self,
+                node_id,
+                annotation.requirement,
+                require_current=True,
+                signature=_requirement_signature,
             )
         self.annotations.setdefault(node_id, []).append(annotation)
 

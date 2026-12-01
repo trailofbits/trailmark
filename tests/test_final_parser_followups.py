@@ -81,6 +81,27 @@ def test_parenthesized_parameter_stays_shadowed(tmp_path: Path, extension: str) 
 
 
 @pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    ("extension", "expression"),
+    [
+        ("py", "(fn)(x)"),
+        ("js", "(fn)(x)"),
+        ("ts", "(fn)(x)"),
+        ("ts", "(fn as typeof fn)(x)"),
+        ("ts", "fn!(x)"),
+    ],
+)
+def test_parenthesized_function_resolves(tmp_path: Path, extension: str, expression: str) -> None:
+    source = (
+        f"def fn(x): return x\ndef run(x): return {expression}\n"
+        if extension == "py"
+        else f"function fn(x){{return x;}} function run(x){{return {expression};}}\n"
+    )
+    graph = _graph(tmp_path, source, extension)
+    assert any(e.source_id == "app:run" and e.target_id == "app:fn" for e in _calls(graph))
+
+
+@pytest.mark.mutation_fast
 @pytest.mark.parametrize("extension", ["js", "ts"])
 def test_named_iife_calls_expression(tmp_path: Path, extension: str) -> None:
     graph = _graph(

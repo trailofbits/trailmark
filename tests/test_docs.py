@@ -293,6 +293,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/python-api.md", "ignore stale members left in the mutable `CodeGraph`"),
     ("docs/cli.md", "Distinct graph nodes receive distinct Mermaid identifiers"),
     ("docs/roadmap.md", "These corrections do not close the wider language audit backlog"),
+    ("docs/roadmap.md", "Version 0.8.0 shipped fixes"),
+    ("docs/roadmap.md", "current mutation gate runs across 32 shards"),
     ("docs/graph-model.md", "Specification references do not become calls"),
     (
         "docs/graph-model.md",
@@ -419,9 +421,28 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/constraints.md", "Schema and provenance validation"),
     ("docs/constraints.md", "unsatisfiable_incoming_constraint"),
     ("docs/constraints.md", "semantic contradictions such as `length == 35`"),
+    ("docs/constraints.md", "Every feasible incoming alternative must agree"),
+    ("docs/constraints.md", "at most 64 conjunctions"),
+    ("docs/constraints.md", "Saved policy assumptions are never accepted automatically"),
+    ("README.md", "retain typed preconditions with signature freshness"),
+    ("docs/python-api.md", "independent per-site decisions"),
+    ("docs/graph-model.md", "`Annotation.requirement` optionally holds"),
+    ("docs/skills-compatibility.md", "Check for `stale` policies after signature changes"),
     ("docs/constraints.md", "portable `source_key`"),
     ("docs/constraints.md", "Portable IDs do not transfer"),
-    ("docs/constraints.md", "direct graph edits also invalidate the cache"),
+    ("docs/constraints.md", "refresh topology and call-site binding indexes"),
+    ("docs/constraints.md", "canonical JSON without absolute paths"),
+    ("docs/constraints.md", "entrypoint_evidence_unreviewed"),
+    ("docs/constraints.md", "Each `SiteContribution` records"),
+    ("README.md", "each incoming route's predicate, assumptions and gaps"),
+    ("docs/constraints.md", "Mapping proposals require particular care with receivers"),
+    ("docs/python-api.md", "`unblock` proposes explicit assumptions for review and reuse"),
+    ("docs/graph-model.md", "immutable `SiteContribution` records"),
+    ("docs/skills-compatibility.md", "review its proposed `unblock` assumptions"),
+    ("docs/constraints.md", "without hashing the entire graph"),
+    ("docs/python-api.md", "omits the former `graph_fingerprint` field"),
+    ("docs/python-api.md", "obsolete `GraphStore.graph_fingerprint()` helper is removed"),
+    ("docs/python-api.md", "preserving unchanged claims across unrelated file edits"),
     ("docs/constraints.md", "Sliced subjects remain sequences"),
     ("docs/constraints.md", "Changing the check to `strlen($bar)`"),
     ("docs/constraints.md", "An unconstrained possible incoming path yields an unknown"),
@@ -709,6 +730,29 @@ def test_analyze_defaults_match_docs() -> None:
     assert "completed/total file counts for that language in the current source root" in cli_doc
     assert "Progress never appears in stdout" in cli_doc
     assert "`analyze` shows progress on terminal stderr" in _flat("README.md")
+
+
+def test_snapshot_cli_options_and_exit_status_are_documented() -> None:
+    commands = _subparsers(build_parser())
+    assert _find_option(commands["analyze"], "--snapshot").default is False
+    for command in ("analyze", "diff"):
+        assert _find_option(commands[command], "--preanalysis").default is False
+    guide = _flat("docs/cli.md")
+    assert "## Output and exit status" in guide
+    assert "3 for incomplete binary evidence" in guide
+    assert "Graph-evolution and review-gate workflows use `--preanalysis --snapshot`" in guide
+    assert "Export them from the CLI with `analyze --snapshot`" in _flat("README.md")
+
+
+def test_snapshot_diff_inputs_and_source_selection_are_documented() -> None:
+    diff = _subparsers(build_parser())["diff"]
+    assert _find_option(diff, "--include").default == []
+    assert _find_option(diff, "--exclude").default == []
+    guide = _flat("docs/cli.md")
+    assert "Snapshot inputs preserve historical evidence" in guide
+    assert "The command never reparses a snapshot automatically" in guide
+    assert "including temporary git worktrees" in guide
+    assert "Compare saved snapshots, directories or git refs" in _flat("README.md")
 
 
 # ── Python API ─────────────────────────────────────────────────────────
@@ -1352,6 +1396,11 @@ def test_constraint_guide_example_saves_only_conditional_evidence(
     assert namespace["summary"]["status"] == "conditional"
     assert len(namespace["summary"]["predicate"]["terms"]) == 3
     assert namespace["optional_summary"]["status"] == "unknown"
+    entailment = _code_block_after(
+        "docs/constraints.md", "reviewed assumptions have been supplied", "python"
+    )
+    exec(compile(entailment, "constraint-entailment-guide", "exec"), namespace)  # noqa: S102
+    assert namespace["decision"]["result"] == "yes"
 
 
 @pytest.mark.mutation_fast

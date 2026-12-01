@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import PurePosixPath
@@ -14,6 +15,10 @@ from trailmark.models.nodes import SourceLocation
 
 type ConstraintUnit = Literal["bytes", "codepoints", "utf16_code_units", "elements"]
 type ConstraintSort = Literal["bytes", "text", "integer", "real", "boolean", "null"]
+type ConstraintOperation = Literal[
+    "type", "equals", "one_of", "range", "length", "prefix", "suffix", "charset", "contains"
+]
+type ConstraintDecision = Literal["yes", "no", "unknown"]
 
 
 def _named(value: object) -> bool:
@@ -145,7 +150,7 @@ class ConstraintPredicate:
     """
 
     subject: ArgumentRef | ParameterRef
-    operation: Literal["type", "equals", "one_of", "range", "length", "prefix", "suffix", "charset"]
+    operation: ConstraintOperation
     values: tuple[ConstraintLiteral, ...]
     unit: ConstraintUnit | None = None
 
@@ -204,8 +209,13 @@ def _validate_sequence_predicate(predicate: ConstraintPredicate) -> None:
         raise ValueError("Sequence literal and predicate units differ")
 
 
+def _validate_contains(predicate: ConstraintPredicate) -> None:
+    if not predicate.values[0].value:
+        raise ValueError("Contains requires a nonempty literal")
+
+
 def _validate_predicate_units(predicate: ConstraintPredicate) -> None:
-    needs_unit = predicate.operation in {"length", "prefix", "suffix", "charset"}
+    needs_unit = predicate.operation in {"length", "prefix", "suffix", "charset", "contains"}
     slice_units = {item.unit for item in predicate.subject.slices}
     if len(slice_units) > 1 or (slice_units and needs_unit and slice_units != {predicate.unit}):
         raise ValueError("Constraint slice and predicate units differ")
@@ -237,6 +247,7 @@ _PREDICATE_ARITIES = {
     "prefix": (1,),
     "suffix": (1,),
     "charset": (1,),
+    "contains": (1,),
 }
 _PREDICATE_VALIDATORS = {
     "type": (_validate_type_predicate,),
@@ -247,6 +258,7 @@ _PREDICATE_VALIDATORS = {
     "prefix": (_validate_sequence_predicate,),
     "suffix": (_validate_sequence_predicate,),
     "charset": (_validate_sequence_predicate,),
+    "contains": (_validate_sequence_predicate, _validate_contains),
 }
 
 
@@ -433,12 +445,25 @@ class ConstraintEvidence:
 
 
 @dataclass(frozen=True)
+class ClaimDependencies:
+    """Portable digests of the source occurrence, its targets and their signatures."""
+
+    call_site: str
+    bindings: str
+    signatures: str
+
+    def __post_init__(self) -> None:
+        for value in (self.call_site, self.bindings, self.signatures):
+            validate_digest(value)
+
+
+@dataclass(frozen=True)
 class ConstraintClaim:
     """A source-bound assertion. Reviewed is an attestation, never a machine proof."""
 
     call_site_id: str
     predicate: ConstraintExpr
-    graph_fingerprint: str
+    dependencies: ClaimDependencies
     semantics: str
     evidence: tuple[ConstraintEvidence, ...]
     assumptions: tuple[str, ...] = ()
@@ -446,27 +471,54 @@ class ConstraintClaim:
     grammar_version: int = 1
 
     def __post_init__(self) -> None:
-        validate_digest(self.graph_fingerprint)
-        if (
-            not _named(self.call_site_id)
-            or not _named(self.semantics)
-            or not self.evidence
-            or type(self.grammar_version) is not int
-            or self.grammar_version != 1
-            or self.justification not in {"asserted", "reviewed"}
-            or not isinstance(self.predicate, (ConstraintPredicate, ConstraintBoolean))
-        ):
+        if not isinstance(self.dependencies, ClaimDependencies):
             raise ValueError("Invalid constraint claim")
-        if (
-            not isinstance(self.evidence, tuple)
-            or any(not isinstance(item, ConstraintEvidence) for item in self.evidence)
-            or not isinstance(self.assumptions, tuple)
-            or any(not isinstance(item, str) or not item.strip() for item in self.assumptions)
-            or len(set(self.assumptions)) != len(self.assumptions)
-        ):
-            raise ValueError(
-                "Constraint evidence and named assumptions must be immutable and distinct"
-            )
+        _validate_claim_metadata(self)
+        _validate_claim_evidence(self.evidence)
+        _validate_claim_assumptions(self.assumptions)
+
+
+def _validate_claim_metadata(claim: ConstraintClaim) -> None:
+    if (
+        not _named(claim.call_site_id)
+        or re.fullmatch(r"call:[0-9a-f]{24}", claim.call_site_id) is None
+    ):
+        raise ValueError("Constraint claims require a source occurrence ID")
+    if not _named(claim.semantics) or claim.justification not in {"asserted", "reviewed"}:
+        raise ValueError("Invalid constraint claim semantics or justification")
+    if type(claim.grammar_version) is not int or claim.grammar_version != 1:
+        raise ValueError("Invalid constraint claim grammar version")
+    if not isinstance(claim.predicate, (ConstraintPredicate, ConstraintBoolean)):
+        raise ValueError("Invalid constraint claim predicate")
+
+
+def _validate_claim_evidence(evidence: tuple[ConstraintEvidence, ...]) -> None:
+    if not isinstance(evidence, tuple) or not evidence:
+        raise ValueError("Constraint evidence must be immutable and nonempty")
+    if any(not isinstance(item, ConstraintEvidence) for item in evidence):
+        raise ValueError("Constraint evidence requires typed source spans")
+
+
+def _validate_claim_assumptions(assumptions: tuple[str, ...]) -> None:
+    if not isinstance(assumptions, tuple):
+        raise ValueError("Constraint assumptions must be immutable")
+    if any(not _named(item) for item in assumptions) or len(set(assumptions)) != len(assumptions):
+        raise ValueError("Constraint assumptions must be nonempty and distinct")
+
+
+@dataclass(frozen=True)
+class SiteContribution:
+    """One observed incoming route and the assumptions needed to summarize it."""
+
+    call_site_id: str | None
+    caller_id: str
+    location: SourceLocation | None
+    status: Literal["conditional", "unknown"]
+    predicate: ConstraintExpr
+    gaps: tuple[str, ...] = field(default=(), kw_only=True)
+    unblock: tuple[str, ...] = field(default=(), kw_only=True)
+    claims: tuple[ConstraintClaim, ...] = field(default=(), kw_only=True)
+    forwarded: tuple[ConstraintSummary, ...] = field(default=(), kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -479,4 +531,69 @@ class ConstraintSummary:
     call_site_ids: tuple[str, ...]
     semantics: tuple[str, ...]
     status: Literal["conditional", "unknown"]
-    graph_fingerprint: str
+    sites: tuple[SiteContribution, ...] = field(default=(), kw_only=True)
+    unblock: tuple[str, ...] = field(default=(), kw_only=True)
+
+
+def validate_parameter_predicate(predicate: ConstraintExpr, parameter: int) -> None:
+    """Reject foreign operands and bound all supplied predicate nesting."""
+    pending = [(predicate, 0)]
+    while pending:
+        expression, depth = pending.pop()
+        if depth > 128:
+            raise ValueError("Precondition predicate nesting exceeds 128")
+        if isinstance(expression, ConstraintBoolean):
+            pending.extend((term, depth + 1) for term in expression.terms)
+            continue
+        if (
+            not isinstance(expression, ConstraintPredicate)
+            or not isinstance(expression.subject, ParameterRef)
+            or expression.subject.parameter != parameter
+        ):
+            raise ValueError("Predicate must use the selected callee parameter")
+
+
+@dataclass(frozen=True)
+class ConstraintRequirement:
+    """A typed input policy tied to one saved declaration signature."""
+
+    parameter: int
+    predicate: ConstraintExpr
+    signature_sha256: str
+    semantics: str
+    assumptions: tuple[str, ...] = field(default=(), kw_only=True)
+    grammar_version: int = field(default=1, kw_only=True)
+
+    def __post_init__(self) -> None:
+        if type(self.parameter) is not int or self.parameter < 0:
+            raise ValueError("Unknown precondition parameter index")
+        if not _named(self.semantics):
+            raise ValueError("Precondition semantics must be nonempty")
+        if type(self.grammar_version) is not int or self.grammar_version != 1:
+            raise ValueError("Invalid precondition grammar version")
+        validate_digest(self.signature_sha256)
+        _validate_claim_assumptions(self.assumptions)
+        validate_parameter_predicate(self.predicate, self.parameter)
+
+
+@dataclass(frozen=True)
+class SiteEntailment:
+    contribution: SiteContribution
+    result: ConstraintDecision
+
+
+@dataclass(frozen=True)
+class ConstraintEntailment:
+    result: ConstraintDecision
+    summary: ConstraintSummary
+    sites: tuple[SiteEntailment, ...]
+
+
+@dataclass(frozen=True)
+class PreconditionCheck:
+    description: str
+    source: str
+    requirement: ConstraintRequirement
+    status: Literal["yes", "no", "unknown", "stale"]
+    entailment: ConstraintEntailment | None
+    gaps: tuple[str, ...] = field(default=(), kw_only=True)

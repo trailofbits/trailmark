@@ -7,7 +7,6 @@ import json
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -125,7 +124,7 @@ def test_excluded_false_claim_does_not_add_an_unsatisfiable_gap(
         evidence=(ConstraintEvidence(site.location, site.source_sha256),),
     )
     if excluded == "stale":
-        engine._store._graph.dependencies.append("changed")
+        engine._store._graph.call_sites[site.id] = replace(site, syntax="target(changed)")
     assumptions = (
         ("complete_callers", "accept_asserted_constraints")
         if excluded == "stale"
@@ -136,29 +135,22 @@ def test_excluded_false_claim_does_not_add_an_unsatisfiable_gap(
     assert result["status"] == "unknown"
 
 
-def test_constraint_calls_reuse_one_fingerprint_until_context_changes(engine: QueryEngine) -> None:
-    from trailmark.analysis.constraints import graph_fingerprint
-
-    with patch(
-        "trailmark.analysis.constraints.graph_fingerprint", wraps=graph_fingerprint
-    ) as compute:
-        save(engine, "left", "alpha")
-        save(engine, "right", "beta")
-        assert engine.constraints_of("left")[0]["active"]
-        assert (
-            engine.constraint_summary("target", 0, assumptions=("complete_callers",))["status"]
-            == "conditional"
-        )
-        assert compute.call_count == 1
-        engine._store._graph.dependencies.append("changed")
-        assert not engine.constraints_of("left")[0]["active"]
-        assert compute.call_count == 2
+def test_constraint_calls_ignore_unrelated_graph_context(engine: QueryEngine) -> None:
+    save(engine, "left", "alpha")
+    save(engine, "right", "beta")
+    original = engine.constraints_of("left")
+    summary = engine.constraint_summary("target", 0, assumptions=("complete_callers",))
+    assert summary["status"] == "conditional"
+    assert "graph_fingerprint" not in summary
+    engine._store._graph.dependencies.append("changed")
+    assert engine.constraints_of("left") == original
+    assert original[0]["active"]
 
 
 @pytest.mark.parametrize(
     "writer", ["entrypoint", "binary", "call_site", "merge", "proxy", "rebuild"]
 )
-def test_public_graph_writes_invalidate_cached_constraint_context(
+def test_unrelated_public_graph_writes_preserve_local_claims(
     engine: QueryEngine, writer: str
 ) -> None:
     from trailmark.analysis.proxies import ensure_proxy_nodes
@@ -176,7 +168,7 @@ def test_public_graph_writes_invalidate_cached_constraint_context(
         graph.edges.append(CodeEdge("app:left", nested.id, EdgeKind.CONTAINS))
         engine._store.rebuild_index()
     save(engine, "left", "alpha")
-    fingerprint = engine._store.graph_fingerprint()
+    before = engine.to_snapshot()
     assert engine.constraints_of("left")[0]["active"]
     if writer == "entrypoint":
         engine.add_entrypoint_evidence(
@@ -201,43 +193,28 @@ def test_public_graph_writes_invalidate_cached_constraint_context(
     else:
         graph.nodes["app:left"] = replace(graph.nodes["app:left"], docstring="changed")
         engine._store.rebuild_index()
-    assert engine._store.graph_fingerprint() != fingerprint
-    assert not engine.constraints_of("left")[0]["active"]
+    assert engine.to_snapshot() != before
+    assert engine.constraints_of("left")[0]["active"]
 
 
-def test_nested_source_policy_edits_invalidate_the_fingerprint_cache(engine: QueryEngine) -> None:
+def test_nested_source_policy_edits_preserve_local_claims(engine: QueryEngine) -> None:
     graph = engine._store._graph
     graph.source_policy["review"] = {"dependencies": ["original"]}
     save(engine, "left", "alpha")
     assert engine.constraints_of("left")[0]["active"]
     graph.source_policy["review"]["dependencies"].append("changed")
-    assert not engine.constraints_of("left")[0]["active"]
+    assert engine.constraints_of("left")[0]["active"]
 
 
-def test_annotations_and_subgraphs_preserve_a_cached_constraint_context(
+def test_annotations_and_subgraphs_preserve_local_constraint_evidence(
     engine: QueryEngine,
 ) -> None:
-    from trailmark.analysis.constraints import graph_fingerprint
-
     save(engine, "left", "alpha")
-    with patch(
-        "trailmark.analysis.constraints.graph_fingerprint", wraps=graph_fingerprint
-    ) as compute:
-        engine._store.add_annotation(
-            "app:left", Annotation(AnnotationKind.ASSUMPTION, "note", "manual")
-        )
-        engine._store.add_subgraph("reviewed", {"app:left"})
-        assert engine.constraints_of("left")[0]["active"]
-        assert compute.call_count == 0
-
-
-@pytest.mark.parametrize("value", [object(), CodeUnit, SourceLocation("app.py", 1, 1)])
-def test_fingerprint_rejects_unsupported_source_policy_values(
-    engine: QueryEngine, value: object
-) -> None:
-    engine._store._graph.source_policy["invalid"] = value
-    with pytest.raises(TypeError, match="Unsupported constraint context"):
-        engine._store.graph_fingerprint()
+    engine._store.add_annotation(
+        "app:left", Annotation(AnnotationKind.ASSUMPTION, "note", "manual")
+    )
+    engine._store.add_subgraph("reviewed", {"app:left"})
+    assert engine.constraints_of("left")[0]["active"]
 
 
 def test_stored_claim_cannot_use_a_summary_parameter_reference(engine: QueryEngine) -> None:
@@ -364,7 +341,7 @@ def test_named_roots_keep_distinct_portable_call_site_identities(tmp_path: Path)
     assert identities[0] == identities[1]
 
 
-def test_summary_does_not_claim_to_detect_semantic_contradictions(engine: QueryEngine) -> None:
+def test_summary_keeps_contradictory_lengths_as_unknown_evidence(engine: QueryEngine) -> None:
     graph = engine._store._graph
     graph.edges = [edge for edge in graph.edges if edge.source_id != "app:right"]
     engine._store.rebuild_index()
@@ -382,9 +359,9 @@ def test_summary_does_not_claim_to_detect_semantic_contradictions(engine: QueryE
             reviewed=True,
         )
     summary = engine.constraint_summary("target", 0, assumptions=("complete_callers",))
-    assert summary["status"] == "conditional"
-    assert summary["predicate"]["operation"] == "and"
-    assert "unsatisfiable_incoming_constraint" not in summary["gaps"]
+    assert summary["status"] == "unknown"
+    assert summary["predicate"]["operation"] == "true"
+    assert "unsatisfiable_incoming_constraint" in summary["gaps"]
 
 
 def test_call_sites_and_claims_follow_the_three_layers(engine: QueryEngine) -> None:
@@ -468,17 +445,18 @@ def test_summary_does_not_combine_different_semantics_profiles(
     assert all(claim["active"] for claim in engine.constraints_of("right"))
 
 
-def test_added_callers_invalidate_prior_claims_without_erasing_them(engine: QueryEngine) -> None:
+def test_added_callers_preserve_prior_claims_and_widen_summary(engine: QueryEngine) -> None:
     save(engine, "left", "alpha")
     graph = engine._store._graph
     graph.edges.append(CodeEdge("app:right", "app:target", EdgeKind.CALLS))
-    assert engine.constraints_of("left")[0]["active"] is False
+    engine._store.rebuild_index()
+    assert engine.constraints_of("left")[0]["active"] is True
     summary = engine.constraint_summary("target", 0, assumptions=("complete_callers",))
     assert summary["status"] == "unknown"
-    assert "stale_constraint" in summary["gaps"]
+    assert "stale_constraint" not in summary["gaps"]
     assert "incoming_call_evidence_incomplete" in summary["gaps"]
     restored = QueryEngine.from_snapshot(engine.to_snapshot())
-    assert restored.constraints_of("left")[0]["active"] is False
+    assert restored.constraints_of("left")[0]["active"] is True
 
 
 def test_changing_only_dispatch_confidence_invalidates_a_claim(engine: QueryEngine) -> None:
@@ -490,6 +468,7 @@ def test_changing_only_dispatch_confidence_invalidates_a_claim(engine: QueryEngi
         if edge.source_id == "app:left" and edge.kind == EdgeKind.CALLS
     )
     graph.edges[index] = replace(graph.edges[index], confidence=EdgeConfidence.UNCERTAIN)
+    engine._store.rebuild_index()
     assert engine.constraints_of("left")[0]["active"] is False
 
 
@@ -573,7 +552,7 @@ def test_source_bound_snapshot_round_trip_needs_no_source_read(engine: QueryEngi
 def test_historical_supporting_evidence_remains_inactive_after_reload(
     tmp_path: Path, change: str, restamp_context: bool
 ) -> None:
-    from trailmark.analysis.constraints import graph_fingerprint
+    from trailmark.analysis.constraint_freshness import claim_dependencies
 
     (tmp_path / "app.py").write_text(
         "def target(value): return value\ndef caller(value): return target(value)\n"
@@ -611,7 +590,7 @@ def test_historical_supporting_evidence_remains_inactive_after_reload(
         assert annotation.constraint is not None
         graph.annotations["app:caller"][0] = replace(
             annotation,
-            constraint=replace(annotation.constraint, graph_fingerprint=graph_fingerprint(graph)),
+            constraint=replace(annotation.constraint, dependencies=claim_dependencies(graph, site)),
         )
     assert engine.constraints_of("caller")[0]["active"] is False
     restored = QueryEngine.from_snapshot(engine.to_snapshot(), verify_sources=True)
@@ -625,7 +604,7 @@ def test_historical_supporting_evidence_remains_inactive_after_reload(
         )
 
 
-def test_new_external_entry_evidence_invalidates_an_earlier_review(engine: QueryEngine) -> None:
+def test_new_external_entry_evidence_adds_a_summary_gap(engine: QueryEngine) -> None:
     save(engine, "left", "alpha")
     save(engine, "right", "beta")
     graph = engine._store._graph
@@ -639,14 +618,18 @@ def test_new_external_entry_evidence_invalidates_an_earlier_review(engine: Query
         unresolved=("runtime-registration",),
     )
     graph.entrypoint_evidence[fact.id] = fact
-    assert engine.constraints_of("left")[0]["active"] is False
+    assert engine.constraints_of("left")[0]["active"] is True
     restored = QueryEngine.from_snapshot(engine.to_snapshot())
     result = restored.constraint_summary("target", 0, assumptions=("complete_callers",))
     assert result["status"] == "unknown"
-    assert "stale_constraint" in result["gaps"]
+    assert "entrypoint_evidence_unreviewed" in result["gaps"]
+    narrowed = restored.constraint_summary(
+        "target", 0, assumptions=("complete_callers", "exclude_external_entrypoint:app:target")
+    )
+    assert narrowed["status"] == "conditional"
 
 
-def test_binary_context_is_preserved_and_invalidates_changed_assumptions(
+def test_binary_context_is_preserved_without_invalidating_source_claims(
     engine: QueryEngine,
 ) -> None:
     graph = engine._store._graph
@@ -657,17 +640,19 @@ def test_binary_context_is_preserved_and_invalidates_changed_assumptions(
     restored = QueryEngine.from_snapshot(engine.to_snapshot())
     assert restored.constraints_of("left")[0]["active"] is True
     graph.binary_artifacts["image"] = replace(graph.binary_artifacts["image"], complete=False)
-    assert engine.constraints_of("left")[0]["active"] is False
+    assert engine.constraints_of("left")[0]["active"] is True
     restored = QueryEngine.from_snapshot(engine.to_snapshot())
-    assert restored.constraints_of("left")[0]["active"] is False
+    assert restored.constraints_of("left")[0]["active"] is True
 
 
 def test_stale_claim_cannot_be_submitted_as_a_new_annotation(engine: QueryEngine) -> None:
     save(engine, "left", "alpha")
     graph = engine._store._graph
     annotation = graph.annotations["app:left"][0]
-    graph.source_policy["review_scope"] = "changed"
-    with pytest.raises(ValueError, match="context"):
+    graph.parameter_bindings["app:target"] = tuple(
+        replace(slot, value_preserving=False) for slot in graph.parameter_bindings["app:target"]
+    )
+    with pytest.raises(ValueError, match="dependencies"):
         graph.add_annotation("app:left", annotation)
     assert len(graph.annotations["app:left"]) == 1
 
