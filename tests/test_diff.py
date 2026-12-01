@@ -35,6 +35,17 @@ def _graph(engine: QueryEngine) -> CodeGraph:
 
 class TestNodeDiff:
     @pytest.mark.mutation_fast
+    def test_exact_inclusive_line_spans_survive_position_changes(self) -> None:
+        before = CodeUnit("app:f", "f", NodeKind.FUNCTION, SourceLocation("app.py", 5, 5))
+        after = replace(before, location=SourceLocation("app.py", 10, 11))
+        diff = compute_diff(
+            CodeGraph(nodes={before.id: before}), CodeGraph(nodes={after.id: after})
+        )
+        assert diff["nodes"]["modified"] == [
+            {"id": "app:f", "changes": {"line_span": {"before": 1, "after": 2}}}
+        ]
+
+    @pytest.mark.mutation_fast
     def test_added_node_shows_up(self, tmp_path: Path) -> None:
         before = tmp_path / "before"
         after = tmp_path / "after"
@@ -342,6 +353,7 @@ def test_attribute_order_and_absolute_source_locations_do_not_change_structure()
     assert diff["nodes"]["modified"] == []
 
 
+@pytest.mark.mutation_fast
 class TestFormatDiff:
     """Precise assertions on format_diff's human-readable output.
 
@@ -353,6 +365,17 @@ class TestFormatDiff:
     @pytest.mark.mutation_fast
     def test_empty_diff_returns_no_changes(self) -> None:
         assert format_diff({}) == "No structural changes."
+
+    @pytest.mark.parametrize("count", [19, 20, 21])
+    def test_node_output_limit_at_twenty(self, count: int) -> None:
+        records = [{"id": f"app:f{i}", "kind": "function", "file": "app.py"} for i in range(count)]
+        expected = [
+            f"Added nodes ({count}):",
+            *[f"  + app:f{i}  (function, app.py)" for i in range(min(count, 20))],
+        ]
+        if count > 20:
+            expected.append("  ... and 1 more")
+        assert format_diff({"nodes": {"added": records}}) == "\n".join(expected)
 
     def test_empty_dict_with_no_changes_returns_no_changes(self) -> None:
         diff = {

@@ -445,6 +445,18 @@ class QueryEngine:
         )
         return asdict(result) if result is not None else {}
 
+    def export_claims(self) -> dict[str, Any]:
+        """Export portable grammar-versioned claims without a Trailmark version pin."""
+        from trailmark.analysis.constraint_claims import claims_to_dict
+
+        return claims_to_dict(self._store.export_claims())
+
+    def import_claims(self, records: object) -> dict[str, Any]:
+        """Import asserted claims; report duplicates, stale records and inactive candidates."""
+        from trailmark.analysis.constraint_claims import claims_to_dict, read_claims
+
+        return claims_to_dict(self._store.import_claims(read_claims(records)))
+
     def constraint_entails(
         self,
         name: str,

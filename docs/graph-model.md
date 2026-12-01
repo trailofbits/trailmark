@@ -410,6 +410,12 @@ retain their existing interface. Full snapshots preserve this evidence in format
 `ConstraintClaim.dependencies` stores portable digests of its source occurrence,
 target bindings, and caller plus target signatures. Cited source-file digests remain separate
 evidence; unrelated graph changes preserve matching local claims.
+`ConstraintClaim.provenance` contains immutable `ClaimProvenance` records for
+imported producer attestations. Import preserves the producer and saves the claim
+as `asserted`. Portable `ConstraintClaims` artifacts use `ClaimRecord`,
+`PortableClaim`, `ClaimSiteHint`, and root-relative `ClaimEvidence` records;
+`ClaimImportReport` separates attached records, duplicates, stale evidence and
+inactive orphan candidates. Their `claims_version=1` is independent of snapshots.
 `ConstraintSummary.sites` contains immutable `SiteContribution` records with each
 incoming route's predicate, accepted claims, gaps and proposed `unblock` assumptions.
 `ParameterForward` is an explicit whole-argument relation to a caller parameter.

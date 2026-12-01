@@ -27,7 +27,10 @@ Selected dependency roots and effective exclusions are exposed by
   `QueryEngine.parse_diagnostics()` or strict parsing for grammar/coverage checks.
   No diagnostics does not establish feature completeness.
 - Native structural diffs include `source_coverage.before` and `.after` and
-  signature/type/attribute changes. Confidence changes appear as an edge removal
+  signature/type/attribute changes, plus annotation, named-subgraph, call-site,
+  parse-diagnostic and entrypoint-evidence sections. Evidence uses portable
+  source identities and occurrence ordinals; repeated identical calls remain
+  distinct. Confidence changes appear as an edge removal
   and addition. Strict validators must accept the complete current output;
   dropping unfamiliar fields would hide security-relevant differences.
 - Rebuild both snapshots with the same Trailmark version and language selection.
@@ -82,6 +85,11 @@ dependencies and cited source evidence; it does not establish semantic truth or
 current filesystem contents. Inspect `stale_reasons` before reusing a claim.
 External-entry candidates produce `entrypoint_evidence_unreviewed` in summaries
 without invalidating unrelated call-site claims.
+Feature-detect `export_claims()` and `import_claims()` before saving portable
+sidecars. Keep the artifact's root names and relative layout when relocating it.
+Review stale records and orphan candidates; import never activates a candidate
+or adopts saved assumptions. Imported review attestations become `asserted`
+claims with preserved producer provenance.
 Inspect each summary's `sites` and review its proposed `unblock` assumptions;
 the engine never adopts those assumptions automatically.
 Feature-detect `constraint_entails()`, `annotate_precondition()`, and
