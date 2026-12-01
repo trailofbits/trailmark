@@ -338,6 +338,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/installation.md", "run `npm ci` with npm install scripts enabled"),
     ("CONTRIBUTING.md", "retries failed downloads at most three times"),
     ("CONTRIBUTING.md", "Parser loading during tests uses these verified local assets"),
+    ("CONTRIBUTING.md", "installed language-pack version before loading parsers"),
     ("docs/installation.md", "generated parser and headers are gitignored"),
     ("docs/installation.md", "The build hook pins each generated grammar's ABI"),
     ("docs/installation.md", "installing published packages needs neither"),

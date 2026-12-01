@@ -25,6 +25,8 @@ download redirects while retaining the same generator pin.
 The action also downloads the language-pack version in `uv.lock`, verifies its
 parser bundle's size and SHA-256 against its manifest, and supplies a local
 manifest URL. Parser loading during tests uses these verified local assets.
+Package smokes resolve dependencies independently and stage assets for their
+installed language-pack version before loading parsers.
 
 ## Running Checks
 

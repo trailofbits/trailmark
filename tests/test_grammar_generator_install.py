@@ -214,6 +214,21 @@ def test_parser_install_rejects_a_mismatched_manifest(
     assert len(commands) == 1
 
 
+def test_package_smokes_stage_their_installed_parser_version(
+    project: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    commands = _parser_downloads(project, monkeypatch, version="1.28.0")
+    environment = tmp_path / "ci-environment"
+    environment.write_text("EXISTING=value\n")
+    monkeypatch.setenv("GITHUB_ENV", str(environment))
+    installer.configure_parsers(project, version="1.28.0")
+    assert [version for version, _, _ in commands] == ["1.28.0", "1.28.0"]
+    manifest = project / "node_modules/.trailmark-parsers/parsers.json"
+    assert environment.read_text() == (
+        f"EXISTING=value\nTREE_SITTER_LANGUAGE_PACK_MANIFEST_URL={manifest.as_uri()}\n"
+    )
+
+
 @pytest.mark.parametrize("corrupt", ["size", "hash"])
 def test_parser_install_rejects_an_unverified_bundle(
     project: Path, monkeypatch: pytest.MonkeyPatch, corrupt: str

@@ -94,14 +94,18 @@ def install(root: Path) -> Path:
     return destination
 
 
-def install_parsers(root: Path) -> Path:
-    """Stage the locked parser manifest and verified bundle for offline parser loading."""
+def _locked_parser_version(root: Path) -> str:
     lock = tomllib.loads((root / "uv.lock").read_text())
-    version = next(
+    return next(
         package["version"]
         for package in lock["package"]
         if package["name"] == "tree-sitter-language-pack"
     )
+
+
+def install_parsers(root: Path, *, version: str | None = None) -> Path:
+    """Stage matching parser assets; package smokes supply their installed dependency version."""
+    version = _locked_parser_version(root) if version is None else version
     system, machine = platform.system(), platform.machine()
     _asset(system, machine)
     parser_platform = _PARSER_PLATFORMS[system, machine]
@@ -126,9 +130,14 @@ def install_parsers(root: Path) -> Path:
     return manifest_path.resolve()
 
 
+def configure_parsers(root: Path, *, version: str | None = None) -> None:
+    """Expose matching local assets to subsequent steps of this CI job."""
+    manifest = install_parsers(root, version=version)
+    with Path(os.environ["GITHUB_ENV"]).open("a") as environment:
+        environment.write(f"TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL={manifest.as_uri()}\n")
+
+
 if __name__ == "__main__":
     project_root = Path(__file__).resolve().parent
     install(project_root)
-    parser_manifest = install_parsers(project_root)
-    with Path(os.environ["GITHUB_ENV"]).open("a") as environment:
-        environment.write(f"TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL={parser_manifest.as_uri()}\n")
+    configure_parsers(project_root)
