@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.parse_work import parse_work
 from trailmark.analysis.proxies import ensure_proxy_nodes
 from trailmark.models.edges import EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
@@ -22,11 +23,20 @@ def _targets(graph: CodeGraph, owner: str, kind: EdgeKind = EdgeKind.REFERENCES)
     return [e.target_id for e in graph.edges if e.source_id == owner and e.kind == kind]
 
 
-@pytest.mark.parametrize("body", [" + ".join(["x"] * 3000), "[" + ", ".join(["x"] * 8000) + "]"])
-def test_deep_and_wide_terms_keep_every_occurrence(tmp_path: Path, body: str) -> None:
-    graph = _parse(tmp_path, f"def x := 1\ndef big := {body}\n")
-    assert not graph.parse_diagnostics
-    assert _targets(graph, "Sample:big") == ["Sample:x"] * body.count("x")
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(("shape", "small"), [("sum", 750), ("list", 2000)])
+def test_deep_and_wide_terms_keep_every_occurrence(tmp_path: Path, shape: str, small: int) -> None:
+    path = tmp_path / "Sample.lean"
+    work = []
+    for count in (small, 4 * small):
+        body = " + ".join(["x"] * count) if shape == "sum" else "[" + ", ".join(["x"] * count) + "]"
+        path.write_text(f"def x := 1\ndef big := {body}\n")
+        graph, visits = parse_work(path, max_work=5 * work[0] if work else None)
+        assert visits > 0
+        assert not graph.parse_diagnostics
+        assert _targets(graph, "Sample:big") == ["Sample:x"] * count
+        work.append(visits)
+    assert work[1] <= 5 * work[0], work
 
 
 def test_closer_field_does_not_resolve_calls_to_outer_function(tmp_path: Path) -> None:

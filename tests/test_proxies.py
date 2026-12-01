@@ -7,8 +7,15 @@ from pathlib import Path
 from unittest.mock import Mock, call
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-from trailmark.analysis.proxies import _callable_owner, _escape_proxy_symbol, ensure_proxy_nodes
+from trailmark.analysis.proxies import (
+    _callable_owner,
+    _DescendingProxyEscape,
+    _escape_proxy_symbol,
+    ensure_proxy_nodes,
+)
 from trailmark.models.edges import CodeEdge, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import CodeUnit, NodeKind, NodeOrigin, SourceLocation, TypeRef
@@ -34,6 +41,23 @@ def test_proxy_symbol_escaping_preserves_existing_ids(symbol: str) -> None:
     original = symbol.strip() or "unknown"
     expected = re.sub(r"[^0-9A-Za-z_.@$:-]+", "_", re.sub(r"\s+", "_", original))
     assert _escape_proxy_symbol(symbol) == expected
+
+
+@settings(max_examples=150)
+@given(st.text(alphabet="aB_:+!() \t\n\u00a0\u2003\x00", max_size=80))
+def test_descending_proxy_escape_matches_full_escape(symbol: str) -> None:
+    escape = _DescendingProxyEscape()
+    for end in range(len(symbol), -1, -1):
+        assert escape(symbol[:end]) == _escape_proxy_symbol(symbol[:end])
+    assert escape("unrelated!") == _escape_proxy_symbol("unrelated!")
+
+
+def test_descending_proxy_escape_reuses_long_prefixes() -> None:
+    symbol = "call(" + ("a! \u00a0()" * 250)
+    escape = _DescendingProxyEscape()
+    for end in range(len(symbol), 1024, -11):
+        assert escape(symbol[:end]) == _escape_proxy_symbol(symbol[:end])
+    assert escape.prefix_lengths is not None
 
 
 def _unit(node_id: str, name: str, kind: NodeKind = NodeKind.FUNCTION) -> CodeUnit:
