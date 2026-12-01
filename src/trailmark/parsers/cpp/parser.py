@@ -22,6 +22,13 @@ from trailmark.parsers._binding_index import binding_scope, index_tree, units_at
 from trailmark.parsers._bindings import guard_call, scope_syntax
 from trailmark.parsers._c_exports import CALLABLE_NODES, index_c_declarations
 from trailmark.parsers._c_headers import header_facts
+from trailmark.parsers._c_signature_macros import (
+    _expander,
+    recover_signature_macros,
+    signature_attributes,
+    signature_for,
+    signature_scope,
+)
 from trailmark.parsers._c_trailing_annotations import (
     record_declaration_markers,
     recover_trailing_annotations,
@@ -152,8 +159,8 @@ class CppParser:
         """Parse a single C++ file into a CodeGraph."""
         source = Path(file_path).read_bytes()
         tree = self._parser.parse(source)
+        expand = _expander(self._parser, tree, file_path)
         graph = CodeGraph(language="cpp", root_path=file_path)
-        # One query traversal serves the whole-file and per-body syntax queries below.
         index_tree(tree.root_node, _INDEXED_SYNTAX, (REFERENCE_CANDIDATES,))
         graph._parse_state.c_declarations[file_path] = index_c_declarations(  # noqa: SLF001
             tree.root_node, self._parser.language, "cpp", source
@@ -165,21 +172,24 @@ class CppParser:
         recovered, markers, declaration_markers, bodies = _recover_syntax(
             self._parser, source, tree
         )
-        if markers or declaration_markers or bodies:
-            # Keep diagnostics from the unmodified parse, including unrelated errors.
+        recovered, signatures = recover_signature_macros(
+            self._parser, source, recovered, path=file_path, language="cpp", expand=expand
+        )
+        if markers or declaration_markers or bodies or signatures:
             add_module_node(tree.root_node, file_path, module_id, graph)
-        with callable_scope(graph):
-            _visit_module(recovered.root_node, file_path, module_id, graph)
-        mark_recovered_classes(graph, markers)
-        mark_recovered_bodies(graph, bodies)
-        if declaration_markers:
-            record_declaration_markers(graph, module_id, declaration_markers)
-        _bind_out_of_line_methods(graph)
-        resolve_local_method_calls(graph)
-        bind_lexical_calls(graph)
-        bind_cast_calls(graph)
-        collect_function_references(recovered.root_node, module_id, graph)
-        collect_source_evidence(recovered.root_node, file_path, graph, source=source)
+        with signature_scope(signatures):
+            with callable_scope(graph):
+                _visit_module(recovered.root_node, file_path, module_id, graph)
+            mark_recovered_classes(graph, markers)
+            mark_recovered_bodies(graph, bodies)
+            if declaration_markers:
+                record_declaration_markers(graph, module_id, declaration_markers)
+            _bind_out_of_line_methods(graph)
+            resolve_local_method_calls(graph)
+            bind_lexical_calls(graph)
+            bind_cast_calls(graph)
+            collect_function_references(recovered.root_node, module_id, graph)
+            collect_source_evidence(recovered.root_node, file_path, graph, source=source)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
@@ -643,7 +653,10 @@ def _extract_function(
     name_override: str | None = None,
 ) -> None:
     """Extract a C++ function or method definition."""
-    func_name = name_override or _get_function_name(node)
+    signature = signature_for(node)
+    func_name = name_override or (
+        signature.name if signature is not None else _get_function_name(node)
+    )
     if not func_name:
         return
 
@@ -659,9 +672,6 @@ def _extract_function(
     unit, calls = _function_unit(
         node, file_path, func_id=func_id, func_name=func_name, kind=kind, generic_node=generic_node
     )
-    declarator = node.child_by_field_name("declarator")
-    if declarator is not None and _missing_qualifier(declarator):
-        unit = replace(unit, attributes=(*unit.attributes, ("cpp_declarator_recovered", True)))
     body = node.child_by_field_name("body")
     branches, exception_types = list(unit.branches), list(unit.exception_types)
     func_id = add_callable(graph, unit)
@@ -928,6 +938,31 @@ def _extract_deferred_callables(
                 _visit_top_level_node(deferred, file_path, module_id, None, graph)
 
 
+def _function_body(
+    node: Node, file_path: str
+) -> tuple[list[BranchInfo], list[TypeRef], list[tuple[str, Node]]]:
+    body = node.child_by_field_name("body")
+    branches: list[BranchInfo] = []
+    exceptions: list[TypeRef] = []
+    calls: list[tuple[str, Node]] = []
+    if body is not None:
+        collect_body_info(
+            body,
+            file_path,
+            _BRANCH_NODE_TYPES,
+            "call_expression",
+            _THROW_TYPES,
+            branches,
+            exceptions,
+            calls,
+            skip_types=frozenset(
+                {"lambda_expression", "class_specifier", "struct_specifier", "function_definition"}
+            ),
+            named_types=True,
+        )
+    return branches, exceptions, calls
+
+
 def _function_unit(
     node: Node,
     file_path: str,
@@ -937,27 +972,8 @@ def _function_unit(
     kind: NodeKind,
     generic_node: Node | None,
 ) -> tuple[CodeUnit, list[tuple[str, Node]]]:
-    body = node.child_by_field_name("body")
-
-    branches: list[BranchInfo] = []
-    exception_types: list[TypeRef] = []
-    calls: list[tuple[str, Node]] = []
-
-    if body is not None:
-        collect_body_info(
-            body,
-            file_path,
-            _BRANCH_NODE_TYPES,
-            "call_expression",
-            _THROW_TYPES,
-            branches,
-            exception_types,
-            calls,
-            skip_types=frozenset(
-                {"lambda_expression", "class_specifier", "struct_specifier", "function_definition"}
-            ),
-            named_types=True,
-        )
+    signature = signature_for(node)
+    branches, exception_types, calls = _function_body(node, file_path)
 
     complexity = compute_complexity(branches)
     location = make_location(node, file_path)
@@ -968,15 +984,31 @@ def _function_unit(
         name=func_name,
         kind=kind,
         location=location,
-        parameters=tuple(_extract_parameters(node)),
-        return_type=_extract_return_type(node),
+        parameters=signature.parameters
+        if signature is not None
+        else tuple(_extract_parameters(node)),
+        return_type=signature.return_type if signature is not None else _extract_return_type(node),
         exception_types=tuple(exception_types),
         type_parameters=extract_type_parameters(generic_node or node),
         cyclomatic_complexity=complexity,
         branches=tuple(branches),
         docstring=docstring,
-        attributes=(("internal_linkage", _internal_linkage(node, func_id)),),
+        attributes=(
+            (
+                "internal_linkage",
+                _internal_linkage(node, func_id)
+                or (
+                    signature is not None
+                    and signature.internal_linkage
+                    and kind == NodeKind.FUNCTION
+                ),
+            ),
+            *signature_attributes(node),
+        ),
     )
+    declarator = node.child_by_field_name("declarator")
+    if declarator is not None and _missing_qualifier(declarator):
+        unit = replace(unit, attributes=(*unit.attributes, ("cpp_declarator_recovered", True)))
     return unit, calls
 
 

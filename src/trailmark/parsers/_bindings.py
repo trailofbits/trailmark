@@ -20,6 +20,7 @@ from trailmark.parsers._binding_index import (
     scope_index,
 )
 from trailmark.parsers._c_headers import function_prototype_name
+from trailmark.parsers._c_signature_macros import shadows_parameter
 from trailmark.parsers._callable_syntax import unwrap_callable
 from trailmark.parsers._common import module_id_from_path
 
@@ -156,12 +157,14 @@ def guard_call(edge: CodeEdge, occurrence: Node, *, graph: CodeGraph) -> CodeEdg
 
 
 def _guard_named_call(edge: CodeEdge, occurrence: Node, graph: CodeGraph, name: str) -> CodeEdge:
+    if shadows_parameter(occurrence, name):
+        return _blocked(edge, name)
     policy = _DECLARATIONS[graph.language]
     scopes = _SCOPE_POLICIES.get(graph.language, _SCOPES)
     index = scope_index(occurrence, scopes, policy)
     if index.callback_parameter(occurrence, name):
         return _blocked(edge, name)
-    directive = index.directive(occurrence, name) if graph.language == "python" else None
+    directive = index.directive(occurrence, name)
     if directive in {"global_statement", "nonlocal_statement"}:
         return edge if directive == "global_statement" else _blocked(edge, name)
     source = graph.nodes.get(edge.source_id)

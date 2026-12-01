@@ -644,7 +644,7 @@ give it the wrong name:
 | --- | --- | --- |
 | C++ inline `bool Read(int n) REQUIRES(!mu) { ... }` | C++ and Objective-C recover bounded uppercase trailing annotations, including bare markers; arbitrary declaration macros remain unexpanded. | Check recovery provenance and original diagnostics; preprocess unsupported forms with the project's compiler configuration. |
 | `#ifdef` and `#else` arms each open `{`, with a shared closing `}` | C++ and Objective-C can lose the enclosing function and all of its calls. | Preprocess and analyze each relevant build configuration separately. |
-| `#define APP_MAIN int main(...)`, followed by `APP_MAIN { ... }` | An unexpanded signature can hide both `main` and its entrypoint status. | Expand a proven local definition in a separate view, or preprocess with the project's compiler configuration. |
+| `#define APP_MAIN int main(...)`, followed by `APP_MAIN { ... }` | C, C++, and Objective-C recover bounded object-like signatures; unavailable or unsupported expansions remain unresolved. | Review `signature_macro`, `expansion_alias` and original diagnostics; preprocess unsupported definitions with the project's compiler configuration. |
 
 These correspond to [#222](https://github.com/trailofbits/trailmark/issues/222),
 [#224](https://github.com/trailofbits/trailmark/issues/224), and
@@ -669,6 +669,29 @@ still rejects recovered C++ and Objective-C source. C's native support for the
 simple trailing-annotation free-function forms is unchanged. Rebuild affected
 graphs: bogus macro-argument function IDs now use the source declaration's name
 and owner.
+
+C, C++, and Objective-C also recover object-like signature macros defined once
+before their use. C consults literal quoted headers within the analysis root;
+C++ and Objective-C use same-file definitions. Conditional definitions, duplicate
+definitions, `#undef`, and function-like definitions do not establish a signature.
+Definitions following syntax errors do not prove an unconditional source context,
+including in C headers; aliases to those definitions remain unresolved.
+Expansions exclude token pasting, strings, character literals, ellipses, braces and
+semicolons. Expansion bodies and results are limited to 16 KiB, aliases to sixteen
+rounds, and expanded syntax to 128 levels.
+
+A use must start a physical source line, contain at least five identifier bytes,
+and precede a body. Recovery uses a same-length placeholder and preserves prior
+excluded ranges, source locations and body-call evidence. Functions retain the
+expanded name, parameters and return type, with `signature_macro` and
+`expansion_alias` attributes. A recovered `main` can therefore become a CLI
+entrypoint. Expanded callback parameters shadow globals, including in nested
+callables. C++ method declarations retain their known class owner; unknown
+enclosing declarations are not guessed. Unsupported combinations still require
+preprocessing. Calls introduced inside the macro's expansion are not reconstructed.
+Recovered functions retain `syntax_recovered` and `parse_incomplete`, and original
+diagnostics still cause strict-mode failure. Rebuild affected graphs to recover
+functions omitted by older versions.
 
 C already recovers some split-brace functions through at most 64 syntactic
 profiles, retaining `conditional_source`, uncertain calls, profile provenance,
