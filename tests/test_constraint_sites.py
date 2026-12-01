@@ -10,9 +10,11 @@ import pytest
 
 from trailmark.models import (
     ArgumentRef,
+    ConstraintBoolean,
     ConstraintEvidence,
     ConstraintLiteral,
     ConstraintPredicate,
+    ConstraintSummary,
     EntrypointKind,
     EntrypointTag,
     SiteContribution,
@@ -21,6 +23,14 @@ from trailmark.models.entrypoints import EntrypointEvidence
 from trailmark.query.api import QueryEngine
 
 pytestmark = pytest.mark.mutation_fast
+
+
+def test_new_summary_fields_require_named_arguments() -> None:
+    predicate = ConstraintBoolean("true")
+    with pytest.raises(TypeError):
+        SiteContribution(None, "app:caller", None, "unknown", predicate, ())  # ty: ignore[too-many-positional-arguments]
+    with pytest.raises(TypeError):
+        ConstraintSummary("app:target", 0, predicate, (), (), (), (), "unknown", ())  # ty: ignore[too-many-positional-arguments]
 
 
 def _save(engine: QueryEngine, caller: str, value: str, *, reviewed: bool = True) -> None:
