@@ -297,6 +297,16 @@ retain their own local dependency digests.
 The obsolete `GraphStore.graph_fingerprint()` helper is removed; use claim
 dependencies to assess freshness.
 `constraint_support()` lists the capabilities of all registered frontends.
+`caller_inventory(name)` returns observed `incoming` calls, separate `references`,
+heuristic unresolved `candidates`, `entrypoint`, `entrypoint_evidence`, and
+declared `visibility`. Each incoming record retains the full edge, including
+confidence and deferred attributes, plus its call-site ID and source evidence
+when available. Missing call-site records remain visible as `null` fields.
+Candidate reasons are `name_match`, `dynamic_callee`, or `dispatch_primitive`.
+Inventories never attest caller completeness. The graph and store return frozen
+`CallerInventory` records; the query facade returns JSON-serializable dictionaries.
+Missing nodes return `None` at the lower layers and `{}` through the query facade.
+
 `export_claims()` returns a portable, JSON-serializable claim artifact with its
 own `claims_version=1`; it has no Trailmark version pin. `import_claims(records)`
 returns imported and duplicate counts, stale records with reasons, and orphaned

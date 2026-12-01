@@ -277,6 +277,9 @@
       "return_type": null
     },
     "taxonomy:Taxonomy.Animal.__construct": {
+      "attributes": {
+        "php_visibility": "public"
+      },
       "branches": [],
       "cyclomatic_complexity": 1,
       "docstring": null,
@@ -305,6 +308,9 @@
       "return_type": null
     },
     "taxonomy:Taxonomy.Animal.describe": {
+      "attributes": {
+        "php_visibility": "public"
+      },
       "branches": [],
       "cyclomatic_complexity": 1,
       "docstring": null,
@@ -345,6 +351,9 @@
       "return_type": null
     },
     "taxonomy:Taxonomy.Dog.__construct": {
+      "attributes": {
+        "php_visibility": "public"
+      },
       "branches": [],
       "cyclomatic_complexity": 1,
       "docstring": null,
@@ -382,6 +391,9 @@
       "return_type": null
     },
     "taxonomy:Taxonomy.Dog.bark": {
+      "attributes": {
+        "php_visibility": "public"
+      },
       "branches": [
         {
           "complexity_contribution": 1,
@@ -455,6 +467,9 @@
       }
     },
     "taxonomy:Taxonomy.Dog.greet": {
+      "attributes": {
+        "php_visibility": "public"
+      },
       "branches": [],
       "cyclomatic_complexity": 1,
       "docstring": null,
@@ -505,6 +520,9 @@
       "return_type": null
     },
     "taxonomy:Taxonomy.Greeter.greet": {
+      "attributes": {
+        "php_visibility": "public"
+      },
       "branches": [],
       "cyclomatic_complexity": 1,
       "docstring": null,

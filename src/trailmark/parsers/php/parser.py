@@ -469,8 +469,19 @@ def _function_unit(
         cyclomatic_complexity=complexity,
         branches=tuple(branches),
         docstring=_extract_docstring(node),
+        attributes=_visibility_attributes(node, kind),
     )
     return unit, calls, body
+
+
+def _visibility_attributes(node: Node, kind: NodeKind) -> tuple[tuple[str, str], ...]:
+    """Record declared method visibility without inferring dispatch or external reachability."""
+    if kind != NodeKind.METHOD:
+        return ()
+    modifier = next(
+        (child for child in node.named_children if child.type == "visibility_modifier"), None
+    )
+    return (("php_visibility", node_text(modifier) if modifier is not None else "public"),)
 
 
 def _nested_functions(

@@ -102,6 +102,10 @@ keyword on `constraint_summary`. Review a separate `complete_callers:NODE_ID`
 assumption for every upstream wrapper. Inspect flat `forwarded` receipts and
 retain cycle, depth, semantics and predicate-size gaps beside any result.
 Automatic constraint inference is not supported in this milestone.
+Feature-detect `caller_inventory()` before using caller evidence. Preserve
+incoming confidence, reference edges and heuristic candidates separately.
+Inventories never set `complete_callers`; declared PHP visibility describes a
+method modifier and does not establish external reachability or dispatch safety.
 
 ## Finding and state workflows
 

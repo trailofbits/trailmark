@@ -13,6 +13,7 @@ from trailmark.models.annotations import (
     EntrypointTag,
 )
 from trailmark.models.binary import BinaryArtifact, BinaryRange, BinarySourceMapping
+from trailmark.models.caller_inventory import CallerInventory
 from trailmark.models.claim_files import ClaimImportReport, ConstraintClaims
 from trailmark.models.constraint_support import (
     CONSTRAINT_LANGUAGES,
@@ -191,6 +192,10 @@ class GraphStore:
         return check_preconditions(
             self._graph, node_id, assumptions=assumptions, max_depth=max_depth
         )
+
+    def caller_inventory(self, node_id: str) -> CallerInventory | None:
+        """Return caller evidence as model objects, including heuristic candidates."""
+        return self._graph.caller_inventory(node_id)
 
     def to_snapshot(
         self,
