@@ -153,6 +153,11 @@ def _add_source_selection(parser: argparse.ArgumentParser) -> None:
         metavar="NAME=PATH",
         help="Add an explicitly selected source root (repeatable)",
     )
+    _add_glob_selection(parser)
+
+
+def _add_glob_selection(parser: argparse.ArgumentParser) -> None:
+    """Add selection patterns relative to each parsed directory."""
     parser.add_argument(
         "--include",
         action="append",
@@ -225,6 +230,7 @@ def _add_diff_options(parser: argparse.ArgumentParser) -> None:
     _add_language(parser)
     _add_source_validation(parser)
     _add_preanalysis(parser)
+    _add_glob_selection(parser)
     parser.add_argument(
         "--repo",
         default=".",
@@ -337,7 +343,12 @@ def _run_analyze(args: argparse.Namespace) -> None:
             language=args.language,
             allow_empty=args.allow_empty,
             strict=args.strict,
-            source_policy=_source_policy(args),
+            source_policy=_source_policy(
+                args.path,
+                source_roots=tuple(args.source_root),
+                include=tuple(args.include),
+                exclude=tuple(args.exclude),
+            ),
         )
         if args.preanalysis:
             engine.preanalysis()
@@ -513,7 +524,12 @@ def _run_entrypoints(args: argparse.Namespace) -> None:
         language=args.language,
         allow_empty=args.allow_empty,
         strict=args.strict,
-        source_policy=_source_policy(args),
+        source_policy=_source_policy(
+            args.path,
+            source_roots=tuple(args.source_root),
+            include=tuple(args.include),
+            exclude=tuple(args.exclude),
+        ),
     )
     if args.evidence or args.candidates:
         facts = engine.entrypoint_candidates() if args.candidates else engine.entrypoint_evidence()
@@ -542,16 +558,23 @@ def _run_entrypoints(args: argparse.Namespace) -> None:
             print(f"    {ep['description']}")
 
 
-def _source_policy(args: argparse.Namespace) -> SourcePolicy | None:
-    if not (args.source_root or args.include or args.exclude):
+def _source_policy(
+    root: str,
+    *,
+    source_roots: tuple[str, ...] = (),
+    include: tuple[str, ...] = (),
+    exclude: tuple[str, ...] = (),
+) -> SourcePolicy | None:
+    """Build selection relative to the source root actually being parsed."""
+    if not (source_roots or include or exclude):
         return None
-    roots = [SourceRoot(args.path, "root")]
-    for specification in args.source_root:
+    roots = [SourceRoot(root, "root")]
+    for specification in source_roots:
         name, separator, path = specification.partition("=")
         if not separator or not path:
             raise ValueError("--source-root requires NAME=PATH")
         roots.append(SourceRoot(path, name))
-    return SourcePolicy(tuple(roots), exclude=tuple(args.exclude), include=tuple(args.include))
+    return SourcePolicy(tuple(roots), exclude=exclude, include=include)
 
 
 def _run_diff(args: argparse.Namespace) -> None:
@@ -559,10 +582,22 @@ def _run_diff(args: argparse.Namespace) -> None:
     from trailmark.analysis.diff import format_diff
 
     before_engine = _load_diff_side(
-        args.before, args.language, args.repo, allow_empty=args.allow_empty, strict=args.strict
+        args.before,
+        args.language,
+        args.repo,
+        allow_empty=args.allow_empty,
+        strict=args.strict,
+        include=tuple(args.include),
+        exclude=tuple(args.exclude),
     )
     after_engine = _load_diff_side(
-        args.after, args.language, args.repo, allow_empty=args.allow_empty, strict=args.strict
+        args.after,
+        args.language,
+        args.repo,
+        allow_empty=args.allow_empty,
+        strict=args.strict,
+        include=tuple(args.include),
+        exclude=tuple(args.exclude),
     )
     if args.preanalysis:
         for engine in (before_engine, after_engine):
@@ -582,21 +617,52 @@ def _load_diff_side(
     *,
     allow_empty: bool = False,
     strict: bool = False,
+    include: tuple[str, ...] = (),
+    exclude: tuple[str, ...] = (),
 ) -> QueryEngine:
-    """Build a QueryEngine for a path or git ref."""
+    """Read a historical snapshot, source directory, or git revision."""
     from trailmark.analysis.diff import git_worktree
 
-    candidate = Path(side)
-    if candidate.exists() or candidate.is_absolute() or side.endswith("/"):
+    def directory(path: Path) -> QueryEngine:
         return QueryEngine.from_directory(
-            str(candidate), language=language, allow_empty=allow_empty, strict=strict
+            str(path),
+            language=language,
+            allow_empty=allow_empty,
+            strict=strict,
+            source_policy=_source_policy(str(path), include=include, exclude=exclude),
         )
 
-    repo_path = Path(repo).resolve()
-    with git_worktree(repo_path, side) as worktree:
-        return QueryEngine.from_directory(
-            str(worktree), language=language, allow_empty=allow_empty, strict=strict
-        )
+    candidate = Path(side)
+    if candidate.is_file():
+        return _read_snapshot(candidate)
+    if candidate.exists() or candidate.is_absolute() or side.endswith("/"):
+        return directory(candidate)
+    with git_worktree(Path(repo).resolve(), side) as worktree:
+        return directory(worktree)
+
+
+def _read_snapshot(path: Path) -> QueryEngine:
+    """Load stored analysis without reading or reparsing historical source files."""
+    try:
+        snapshot = json.loads(path.read_text(encoding="utf-8"))
+    except RecursionError as error:
+        raise ValueError("Analysis snapshot JSON exceeds the decoder nesting limit") from error
+    if isinstance(snapshot, dict):
+        _check_snapshot_version(snapshot)
+    return QueryEngine.from_snapshot(snapshot, verify_sources=False)
+
+
+def _check_snapshot_version(snapshot: dict[str, object]) -> None:
+    """Explain version mismatches before validating the version-specific schema."""
+    version = snapshot.get("trailmark_version")
+    if not isinstance(version, str) or version == __version__:
+        return
+    guidance = "rebuild it with this version"
+    provenance = snapshot.get("provenance")
+    if isinstance(provenance, dict) and isinstance(provenance.get("source_revision"), str):
+        revision = provenance["source_revision"]
+        guidance = f"rebuild it, or diff its source revision {revision} as a git ref"
+    raise ValueError(f"snapshot was produced by Trailmark {version}, not {__version__}; {guidance}")
 
 
 def _run_version(_args: argparse.Namespace) -> None:

@@ -41,7 +41,7 @@ that are reachable from user input.
   with annotations, call locations, entrypoint evidence, and source fingerprints.
   Export them from the CLI with `analyze --snapshot`; add `--preanalysis` to
   retain blast-radius, privilege-boundary and taint annotations and subgraphs.
-- **Structural diffs.** Compare two directories or git refs and report added or
+- **Structural diffs.** Compare saved snapshots, directories or git refs and report added or
   removed declarations, signature and type changes, call-edge confidence changes,
   and entrypoints.
 - **Diagrams.** Mermaid call graphs, class hierarchies, module dependencies,

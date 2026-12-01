@@ -712,6 +712,17 @@ def test_snapshot_cli_options_and_exit_status_are_documented() -> None:
     assert "Export them from the CLI with `analyze --snapshot`" in _flat("README.md")
 
 
+def test_snapshot_diff_inputs_and_source_selection_are_documented() -> None:
+    diff = _subparsers(build_parser())["diff"]
+    assert _find_option(diff, "--include").default == []
+    assert _find_option(diff, "--exclude").default == []
+    guide = _flat("docs/cli.md")
+    assert "Snapshot inputs preserve historical evidence" in guide
+    assert "The command never reparses a snapshot automatically" in guide
+    assert "including temporary git worktrees" in guide
+    assert "Compare saved snapshots, directories or git refs" in _flat("README.md")
+
+
 # ── Python API ─────────────────────────────────────────────────────────
 
 

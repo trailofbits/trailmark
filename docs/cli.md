@@ -127,14 +127,27 @@ trailmark entrypoints --language auto --candidates \
 ## `trailmark diff`
 
 ```bash
-trailmark diff [--language LANG] [--repo REPO] [--allow-empty] [--preanalysis] [--json] BEFORE AFTER
+trailmark diff [--language LANG] [--repo REPO] [--allow-empty] [--include GLOB] [--exclude GLOB] [--preanalysis] [--json] BEFORE AFTER
 ```
 
-Compares two snapshots of a codebase. Each side is a directory if one exists at
-that path; otherwise it is treated as a git ref (branch, tag, or commit) in
+Compares two snapshots of a codebase. Each side is read as a full analysis
+snapshot when it is a file, as source when it is a directory, or as a git ref
+(branch, tag, or commit) in
 `--repo` (default: the current directory). Refs are checked out into temporary
 `git worktree` directories, which are removed afterwards; your working tree is
 not touched.
+
+Snapshot inputs preserve historical evidence without checking current source
+files. They must have the same Trailmark version as the running command. A
+version mismatch exits with code 2 and explains how to rebuild the snapshot or
+compare its recorded source revision as a git ref. The command never reparses
+a snapshot automatically.
+
+Repeatable `--include GLOB` and `--exclude GLOB` apply only to sides parsed from
+source, including temporary git worktrees. Patterns are relative to each side's
+root, and includes override exclusions. Snapshot inputs retain their stored
+source selection. `--language`, `--strict` and `--allow-empty` also apply only to
+sides parsed from source.
 
 `--preanalysis` populates preanalysis annotations and named subgraphs on both
 sides before comparison. It is intended for graph-evolution and review-gate
@@ -154,6 +167,8 @@ and limits. Both sides must inspect source files unless `--allow-empty` is set.
 trailmark diff before/ after/
 trailmark diff --repo . main HEAD
 trailmark diff --language auto --json v0.6.0 HEAD
+trailmark diff --json before.json after.json
+trailmark diff --exclude 'generated/**' before.json path/to/current/source
 ```
 
 Some node IDs include a source position (for example, overloads and repeated
