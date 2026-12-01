@@ -56,6 +56,8 @@ that are reachable from user input.
   each incoming route's predicate, assumptions and gaps, with proposed assumptions
   for review. Compare explicit policies with bounded entailment, including
   substring exclusion, and retain typed preconditions with signature freshness.
+  Propagate explicitly recorded caller parameters through wrappers with bounded
+  traversal and separate completeness assumptions for each upstream wrapper.
   See [constraint annotations](https://github.com/trailofbits/trailmark/blob/main/docs/constraints.md).
 - **Exception evidence.** Inspect source-located throws, rethrows, handlers and
   cleanup syntax with `exception_events()`; unknown thrown operands remain

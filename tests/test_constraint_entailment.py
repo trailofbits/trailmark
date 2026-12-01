@@ -363,6 +363,7 @@ def _concrete(expression: ConstraintExpr, value: str | int) -> bool:
         if expression.operation == "not":
             return not _concrete(expression.terms[0], value)
         return all(_concrete(term, value) for term in expression.terms)
+    assert isinstance(expression, ConstraintPredicate)
     if expression.operation in {"equals", "one_of", "length", "range"}:
         return _concrete_value_guard(expression, value)
     return _concrete_text_guard(expression, cast(str, value))

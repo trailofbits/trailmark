@@ -89,6 +89,10 @@ Feature-detect `constraint_entails()`, `annotate_precondition()`, and
 `gaps`, assumptions and per-site decisions beside every `yes` or `no` result.
 Check for `stale` policies after signature changes. Policy assumptions are never
 accepted automatically, and unsupported implications remain `unknown`.
+For wrapper propagation, feature-detect `ParameterForward` and the `max_depth`
+keyword on `constraint_summary`. Review a separate `complete_callers:NODE_ID`
+assumption for every upstream wrapper. Inspect flat `forwarded` receipts and
+retain cycle, depth, semantics and predicate-size gaps beside any result.
 Automatic constraint inference is not supported in this milestone.
 
 ## Finding and state workflows

@@ -129,10 +129,6 @@ def test_preconditions_keep_prose_compatible_and_do_not_accept_saved_assumptions
     assert isinstance(model, PreconditionCheck)
     with pytest.raises(FrozenInstanceError):
         model.status = "yes"  # ty: ignore[invalid-assignment]
-    with pytest.raises(TypeError):
-        PreconditionCheck(
-            model.description, model.source, model.requirement, model.status, model.entailment, ()  # ty: ignore[too-many-positional-arguments]
-        )
     restored = QueryEngine.from_snapshot(engine.to_snapshot())
     assert restored.check_preconditions("target", assumptions=("complete_callers",)) == [accepted]
 
@@ -233,6 +229,15 @@ def test_requirement_nesting_is_bounded_and_models_are_immutable() -> None:
         ConstraintRequirement(0, _equals("alpha"), "a" * 64, "text", ())  # ty: ignore[too-many-positional-arguments]
     with pytest.raises(TypeError):
         ConstraintRequirement(0, _equals("alpha"), "a" * 64, "text", 1)  # ty: ignore[too-many-positional-arguments]
+    with pytest.raises(TypeError):
+        PreconditionCheck(
+            "Policy",
+            "manual",
+            requirement,
+            "unknown",
+            None,
+            (),  # ty: ignore[too-many-positional-arguments]
+        )
 
 
 def test_annotation_requires_a_typed_precondition_payload() -> None:

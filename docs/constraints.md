@@ -88,7 +88,8 @@ snapshots serialize those fields without executable expressions.
 | `ConstraintLiteral(sort, value)` | A typed `bytes`, `text`, `integer`, `real`, `boolean`, or `null` constant |
 | `ConstraintPredicate(subject, operation, values, unit=None)` | A predicate over one subject |
 | `ConstraintBoolean(operation, terms=())` | `true`, `false`, `and`, `or`, or unary `not` |
-| `ClaimDependencies(call_site, bindings, signatures)` | SHA-256 digests of the source occurrence, target bindings and target signatures |
+| `ClaimDependencies(call_site, bindings, signatures)` | SHA-256 digests of the source occurrence, target bindings, and caller plus target signatures |
+| `ParameterForward(argument, parameter)` | An explicit claim that a whole source argument carries the indexed caller parameter unchanged |
 
 Byte literals use lowercase hexadecimal. Text literals use Unicode code points.
 Real constants must be finite. Booleans do not count as integer literals.
@@ -184,7 +185,11 @@ inference pass runs in this milestone.
 
 Each `SiteContribution` records the call-site ID, caller, location, status,
 projected parameter predicate, gaps, proposed assumptions, and accepted claims.
-Each record also exposes an empty `forwarded` tuple.
+Its `forwarded` tuple contains flat `ForwardedSummary` receipts for upstream
+parameters: node and parameter IDs, predicate, status, gaps, assumptions, semantics,
+call-site IDs and proposed assumptions. Receipts omit nested site trees so shared
+wrapper graphs do not expand into repeated evidence trees. Query the named upstream
+parameter separately when reviewing its individual incoming sites.
 A missing occurrence keeps its incoming caller and edge location
 with `call_site_id=None` and an explicit evidence gap. One unconstrained route
 remains visible beside constrained routes and keeps the overall result unknown.
@@ -199,7 +204,7 @@ accepts them automatically. Review each attestation before passing it back to
 | `parameter_binding_unknown` | `argument_mapping:SITE:p=i`, proposing `i=p` when that explicit operand exists |
 | `parameter_value_conversion_unknown` | `identity_parameter_value:SITE:p` |
 | `asserted_constraint_not_accepted` | `accept_asserted_constraints` |
-| `caller_completeness_unverified` | `complete_callers` |
+| `caller_completeness_unverified` | `complete_callers` for the requested callee; `complete_callers:NODE_ID` for an upstream wrapper |
 | `known_external_entrypoint` or `entrypoint_evidence_unreviewed` | `exclude_external_entrypoint:NODE` |
 
 Mapping proposals require particular care with receivers, named arguments and
@@ -208,6 +213,84 @@ inaccurate. Missing or unpacked operands can leave gaps with no valid proposal.
 Stale or absent source evidence requires renewed evidence rather than an
 assumption. Adding a proposed assumption alone does not guarantee a useful
 summary: other routes or gaps can still leave it unknown.
+
+## Forwarding through wrappers
+
+After reviewing value transfer, record `ParameterForward(ArgumentRef(i), p)` at a
+source call to say that argument `i` carries caller parameter `p` unchanged. Both
+indices are zero-based. This claim supports whole arguments; receivers and sliced
+argument relations are rejected. Return-value facts and general relations between
+operands remain unsupported. The engine never infers forwarding from source text.
+
+For a wrapper example, save this as `wrappers/app.py`:
+
+```python
+def sink(value):
+    return value
+
+def wrapper(value):
+    sink(value)
+
+def entry(value):
+    if isinstance(value, str) and value.startswith("safe:"):
+        wrapper(value)
+```
+
+After reviewing this path and the builtin bindings, save the two distinct claims:
+
+```python
+from trailmark.models import (
+    ArgumentRef, ConstraintEvidence, ConstraintLiteral, ConstraintPredicate,
+    ParameterForward, ParameterRef, SourceLocation,
+)
+from trailmark.query.api import QueryEngine
+
+engine = QueryEngine.from_directory("wrappers", language="python")
+prefix = ConstraintPredicate(ArgumentRef(0), "prefix",
+                             (ConstraintLiteral("text", "safe:"),), "codepoints")
+for caller, callee, predicate in (
+    ("entry", "wrapper", prefix),
+    ("wrapper", "sink", ParameterForward(ArgumentRef(0), 0)),
+):
+    site = next(site for site in engine.call_sites(caller)
+                if any(binding["target_id"].endswith(f":{callee}")
+                       for binding in site["bindings"]))
+    engine.annotate_constraint(caller, site["id"], predicate,
+        semantics="python:text", reviewed=True, assumptions=("python_string_builtins",),
+        evidence=(ConstraintEvidence(SourceLocation(**site["location"]),
+                                     site["source_sha256"]),))
+assumptions = ("complete_callers", "complete_callers:app:wrapper", "python_string_builtins")
+summary = engine.constraint_summary("sink", 0, assumptions=assumptions, max_depth=8)
+query = ConstraintPredicate(ParameterRef(0), "prefix",
+                            (ConstraintLiteral("text", "safe:"),), "codepoints")
+assert engine.constraint_entails("sink", 0, query,
+    assumptions=assumptions)["result"] == "yes"
+assert summary["status"] == "conditional" and not summary["gaps"]
+```
+
+Every upstream wrapper needs its own scoped `complete_callers:NODE_ID` assumption.
+The root's `complete_callers` applies only to the requested callee; its scoped form
+also works. Review all incoming paths and external entries at each wrapper.
+Summaries return proposed scoped assumptions in `unblock`; they never adopt them.
+Forwarding remains subject to argument binding, value-conversion checks, accepted
+claim assumptions and consistent semantics profiles. Negating a forwarding relation
+does not justify negating upstream facts and remains unknown.
+
+`constraint_summary`, `constraint_entails`, and `check_preconditions` all accept
+`max_depth=8`, with an integer range of 0 through 32. Depth zero retains direct
+claims and stops forwarding. A stopped route has `forwarding_depth_exceeded`;
+a repeated parameter on the current path has `forwarding_cycle`. The depth limit
+takes precedence when no traversal budget remains. Unknown upstream summaries add
+`forwarded_summary_unknown`. Independent local claims can still constrain a route;
+all upstream gaps and proposed assumptions remain visible.
+
+Traversal uses an explicit stack. Cached summaries respect both remaining depth
+and the current cycle ancestry, so shared routes cannot borrow a larger budget or
+reuse an outcome blocked by a different ancestor. Derived predicates allow at most
+128 levels and 16,384 nodes. Larger expressions become unknown with
+`summary_nesting_exceeded` or `summary_size_exceeded`; accepted source evidence
+remains visible. Identical Boolean terms are combined without merging their
+source-site records or claim provenance.
 
 ## Entailment and typed preconditions
 
@@ -271,7 +354,7 @@ including when its parameter was removed. Snapshots retain stale policies.
 Saved policy assumptions are never accepted automatically: supply them after
 review, or the check remains `unknown` with `precondition_assumptions_unsatisfied`.
 An incompatible evidence semantics profile gives `precondition_semantics_mismatch`.
-The `max_depth` option accepts integers from 0 through 32 for forwarding queries.
+The `max_depth` option bounds the same wrapper traversal used by summaries.
 
 ## Identity and persistence
 
@@ -288,9 +371,11 @@ does not rename a source occurrence, but invalidates dependent claims.
 `active` means the claim's local dependencies and cited source evidence match
 this graph snapshot. `ConstraintClaim.dependencies` records separate SHA-256
 digests for call syntax, receiver, operands, execution and gaps; target bindings,
-confidence and deferred status; and target kinds, parameters and binding profiles.
+confidence and deferred status; and caller plus target kinds, parameters and binding profiles.
 The digests use canonical JSON without absolute paths. Unrelated file edits and
 other graph metadata changes preserve claims whose local evidence is unchanged.
+The unreleased signature receipt now includes the caller; regenerate receipts
+produced by earlier development versions before reusing them.
 Freshness compares saved source receipts. Use
 `QueryEngine.from_snapshot(snapshot, verify_sources=True)` when claims must match
 current source files. Historical snapshots remain usable without those files.

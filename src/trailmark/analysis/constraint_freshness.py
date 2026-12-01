@@ -95,7 +95,11 @@ def claim_dependencies(
         (edge.target_id, edge.confidence.value, bool(dict(edge.attributes).get("deferred")))
         for edge in bindings
     )
-    return ClaimDependencies(_digest(call), _digest(targets), _digest(_signatures(graph, bindings)))
+    signatures = {
+        "caller": _signature(graph, site.caller_id),
+        "targets": _signatures(graph, bindings),
+    }
+    return ClaimDependencies(_digest(call), _digest(targets), _digest(signatures))
 
 
 def stale_reasons(

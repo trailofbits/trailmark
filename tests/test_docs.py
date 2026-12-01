@@ -450,7 +450,14 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
         "docs/skills-compatibility.md",
         "Feature-detect all five methods before enabling this workflow",
     ),
-    ("docs/python-api.md", "constraint_summary(name, parameter, assumptions=())"),
+    ("docs/python-api.md", "constraint_summary(name, parameter, *, assumptions=(), max_depth=8)"),
+    ("docs/constraints.md", "Every upstream wrapper needs its own scoped"),
+    ("docs/constraints.md", "128 levels and 16,384 nodes"),
+    ("docs/constraints.md", "Cached summaries respect both remaining depth"),
+    ("docs/constraints.md", "summary_size_exceeded"),
+    ("docs/graph-model.md", "flat `ForwardedSummary` receipts"),
+    ("docs/skills-compatibility.md", "retain cycle, depth, semantics and predicate-size gaps"),
+    ("README.md", "separate completeness assumptions for each upstream wrapper"),
     ("docs/cli.md", "`trailmark augment --json`"),
     ("docs/cli.md", "JSON to stdout"),
     ("docs/cli.md", "import summaries to stderr"),
@@ -1372,6 +1379,24 @@ def test_constraint_guide_example_saves_only_conditional_evidence(
     )
     exec(compile(entailment, "constraint-entailment-guide", "exec"), namespace)  # noqa: S102
     assert namespace["decision"]["result"] == "yes"
+
+
+@pytest.mark.mutation_fast
+def test_wrapper_guide_requires_scoped_completeness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "wrappers"
+    folder.mkdir()
+    (folder / "app.py").write_text(
+        _code_block_after("docs/constraints.md", "For a wrapper example", "python")
+    )
+    monkeypatch.chdir(tmp_path)
+    namespace: dict = {}
+    snippet = _code_block_after("docs/constraints.md", "After reviewing this path", "python")
+    exec(compile(snippet, "wrapper-constraint-guide", "exec"), namespace)  # noqa: S102
+    assert namespace["summary"]["status"] == "conditional"
+    assert namespace["summary"]["gaps"] == ()
+    assert namespace["summary"]["sites"][0]["forwarded"][0]["node_id"] == "app:wrapper"
 
 
 @pytest.mark.mutation_fast

@@ -164,15 +164,18 @@ def test_canonical_dependency_digests_have_a_persistence_vector(tmp_path: Path) 
     assert engine.constraints_of("caller")[0]["constraint"]["dependencies"] == {
         "call_site": "14c8c8ecfe943c980a4c6fc0f35b1170837ad463675ce3bcc0654538f6e174e1",
         "bindings": "745ec0f51b5496c8309f794fb40843cc78797eaec2830e0f79bb40d211e314e6",
-        "signatures": "565f3d5682b0eac0fbaf6bd5ff29faf2405e60849758980d900187133307a809",
+        "signatures": "ae03559c6ab947f19f13a0746ff804e9f96af10efa21d5115fafdbaa6a8e773c",
     }
 
 
 @pytest.mark.parametrize("depth", [128, 129])
-def test_signature_hashing_bounds_untrusted_type_nesting(tmp_path: Path, depth: int) -> None:
+@pytest.mark.parametrize("declaration", ["app:target", "app:caller"])
+def test_signature_hashing_bounds_untrusted_type_nesting(
+    tmp_path: Path, depth: int, declaration: str
+) -> None:
     engine = _engine(tmp_path)
     graph = engine._store._graph
-    target = graph.nodes["app:target"]
+    target = graph.nodes[declaration]
     reference = TypeRef("str")
     for _ in range(depth):
         reference = TypeRef("list", generic_args=(reference,))

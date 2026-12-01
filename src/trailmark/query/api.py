@@ -434,13 +434,15 @@ class QueryEngine:
         ]
 
     def constraint_summary(
-        self, name: str, parameter: int, *, assumptions: tuple[str, ...] = ()
+        self, name: str, parameter: int, *, assumptions: tuple[str, ...] = (), max_depth: int = 8
     ) -> dict[str, Any]:
         """Summarize one callee parameter conditionally; no closed-world default is assumed."""
         node_id = self._store.find_node_id(name)
         if node_id is None:
             return {}
-        result = self._store.constraint_summary(node_id, parameter, assumptions=assumptions)
+        result = self._store.constraint_summary(
+            node_id, parameter, assumptions=assumptions, max_depth=max_depth
+        )
         return asdict(result) if result is not None else {}
 
     def constraint_entails(

@@ -33,7 +33,8 @@
     "src/trailmark/analysis/_constraint_domains.py": "*",
     "src/trailmark/analysis/constraint_entailment.py": "*",
     "src/trailmark/analysis/constraint_requirements.py": "*",
-    "src/trailmark/models/annotations.py": "*"
+    "src/trailmark/models/annotations.py": "*",
+    "src/trailmark/analysis/_constraint_forwarding.py": "*"
   },
   "exceptions": [
     {

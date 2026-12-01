@@ -139,13 +139,13 @@ class GraphStore:
         ]
 
     def constraint_summary(
-        self, node_id: str, parameter: int, *, assumptions: tuple[str, ...] = ()
+        self, node_id: str, parameter: int, *, assumptions: tuple[str, ...] = (), max_depth: int = 8
     ) -> ConstraintSummary | None:
         from trailmark.analysis.constraints import summarize
 
         if node_id not in self._graph.nodes:
             return None
-        return summarize(self._graph, node_id, parameter, assumptions)
+        return summarize(self._graph, node_id, parameter, assumptions, max_depth=max_depth)
 
     def signature_digest(self, node_id: str) -> str:
         """Capture the current declaration contract for a typed precondition."""
@@ -167,7 +167,9 @@ class GraphStore:
         if node_id not in self._graph.nodes:
             return None
         validate_options(assumptions, max_depth)
-        summary = self.constraint_summary(node_id, parameter, assumptions=assumptions)
+        summary = self.constraint_summary(
+            node_id, parameter, assumptions=assumptions, max_depth=max_depth
+        )
         return compare_summary(summary, predicate) if summary is not None else None
 
     def check_preconditions(

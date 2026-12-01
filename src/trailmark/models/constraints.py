@@ -263,6 +263,24 @@ _PREDICATE_VALIDATORS = {
 
 
 @dataclass(frozen=True)
+class ParameterForward:
+    """An attestation that a whole source argument carries a caller parameter unchanged."""
+
+    argument: ArgumentRef
+    parameter: int
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.argument, ArgumentRef)
+            or self.argument.receiver
+            or self.argument.slices
+        ):
+            raise ValueError("Pass-through claims require a whole source argument")
+        if type(self.parameter) is not int or self.parameter < 0:
+            raise ValueError("Unknown forwarding caller parameter index")
+
+
+@dataclass(frozen=True)
 class ConstraintBoolean:
     """Boolean composition; alternatives remain separate rather than intersecting callers."""
 
@@ -274,7 +292,7 @@ class ConstraintBoolean:
             self.operation not in {"true", "false", "and", "or", "not"}
             or not isinstance(self.terms, tuple)
             or any(
-                not isinstance(term, (ConstraintPredicate, ConstraintBoolean))
+                not isinstance(term, (ConstraintPredicate, ConstraintBoolean, ParameterForward))
                 for term in self.terms
             )
         ):
@@ -290,7 +308,7 @@ class ConstraintBoolean:
             raise ValueError("Invalid Boolean constraint arity")
 
 
-type ConstraintExpr = ConstraintPredicate | ConstraintBoolean
+type ConstraintExpr = ConstraintPredicate | ConstraintBoolean | ParameterForward
 
 
 def _source_text(text: str, raw: str | None) -> None:
@@ -446,7 +464,7 @@ class ConstraintEvidence:
 
 @dataclass(frozen=True)
 class ClaimDependencies:
-    """Portable digests of the source occurrence, its targets and their signatures."""
+    """Portable digests of a source occurrence, its bindings and involved signatures."""
 
     call_site: str
     bindings: str
@@ -488,7 +506,7 @@ def _validate_claim_metadata(claim: ConstraintClaim) -> None:
         raise ValueError("Invalid constraint claim semantics or justification")
     if type(claim.grammar_version) is not int or claim.grammar_version != 1:
         raise ValueError("Invalid constraint claim grammar version")
-    if not isinstance(claim.predicate, (ConstraintPredicate, ConstraintBoolean)):
+    if not isinstance(claim.predicate, (ConstraintPredicate, ConstraintBoolean, ParameterForward)):
         raise ValueError("Invalid constraint claim predicate")
 
 
@@ -507,6 +525,21 @@ def _validate_claim_assumptions(assumptions: tuple[str, ...]) -> None:
 
 
 @dataclass(frozen=True)
+class ForwardedSummary:
+    """A flat upstream receipt that avoids expanding shared wrapper graphs into trees."""
+
+    node_id: str
+    parameter: int
+    predicate: ConstraintExpr
+    status: Literal["conditional", "unknown"]
+    gaps: tuple[str, ...]
+    assumptions: tuple[str, ...] = field(default=(), kw_only=True)
+    semantics: tuple[str, ...] = field(default=(), kw_only=True)
+    call_site_ids: tuple[str, ...] = field(default=(), kw_only=True)
+    unblock: tuple[str, ...] = field(default=(), kw_only=True)
+
+
+@dataclass(frozen=True)
 class SiteContribution:
     """One observed incoming route and the assumptions needed to summarize it."""
 
@@ -518,7 +551,7 @@ class SiteContribution:
     gaps: tuple[str, ...] = field(default=(), kw_only=True)
     unblock: tuple[str, ...] = field(default=(), kw_only=True)
     claims: tuple[ConstraintClaim, ...] = field(default=(), kw_only=True)
-    forwarded: tuple[ConstraintSummary, ...] = field(default=(), kw_only=True)
+    forwarded: tuple[ForwardedSummary, ...] = field(default=(), kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -551,6 +584,18 @@ def validate_parameter_predicate(predicate: ConstraintExpr, parameter: int) -> N
             or expression.subject.parameter != parameter
         ):
             raise ValueError("Predicate must use the selected callee parameter")
+
+
+def validate_summary_options(assumptions: tuple[str, ...], max_depth: int) -> None:
+    """Validate bounded traversal and explicit assumptions for every summary surface."""
+    if type(max_depth) is not int or not 0 <= max_depth <= 32:
+        raise ValueError("Constraint max_depth must be an integer from 0 through 32")
+    if (
+        not isinstance(assumptions, tuple)
+        or any(not isinstance(value, str) or not value.strip() for value in assumptions)
+        or len(set(assumptions)) != len(assumptions)
+    ):
+        raise ValueError("Summary assumptions must be distinct nonempty names")
 
 
 @dataclass(frozen=True)

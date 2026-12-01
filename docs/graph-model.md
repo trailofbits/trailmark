@@ -408,10 +408,14 @@ retains reviewed signature binding modes where available. The `constraint`
 annotation kind adds a typed payload to `Annotation`; legacy prose annotations
 retain their existing interface. Full snapshots preserve this evidence in format 2.
 `ConstraintClaim.dependencies` stores portable digests of its source occurrence,
-target bindings and target signatures. Cited source-file digests remain separate
+target bindings, and caller plus target signatures. Cited source-file digests remain separate
 evidence; unrelated graph changes preserve matching local claims.
 `ConstraintSummary.sites` contains immutable `SiteContribution` records with each
 incoming route's predicate, accepted claims, gaps and proposed `unblock` assumptions.
+`ParameterForward` is an explicit whole-argument relation to a caller parameter.
+Its summaries retain flat `ForwardedSummary` receipts in each site's `forwarded`
+tuple. These receipts preserve upstream conditions and source IDs without nesting
+an entire shared graph into each incoming route.
 `Annotation.requirement` optionally holds a frozen `ConstraintRequirement` on a
 `precondition`: a selected parameter predicate, signature digest, semantics and
 explicit assumptions. Snapshots retain policies whose signatures have changed;
