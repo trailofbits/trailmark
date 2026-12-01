@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import dataclasses
 import re
 from hashlib import sha256
 
+from trailmark.models._replace import replace
 from trailmark.models.constraints import CallSite
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
@@ -123,7 +123,7 @@ def _materialize_unresolved_calls(graph: CodeGraph) -> None:
             edge.location,
         )
         new_edges.append(
-            dataclasses.replace(
+            replace(
                 edge,
                 target_id=proxy_id,
                 attributes=edge.attributes + (("raw_target", edge.target_id),),

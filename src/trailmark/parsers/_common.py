@@ -18,6 +18,7 @@ from tree_sitter_language_pack import get_language
 from trailmark._progress import report_progress
 from trailmark.analysis.proxies import ensure_proxy_nodes
 from trailmark.models._parsing import CHeaderFacts
+from trailmark.models._replace import replace
 from trailmark.models.diagnostics import ParseDiagnostic
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
@@ -736,7 +737,7 @@ def link_cross_file_calls(
             continue
         candidates = _cross_file_candidates(edge, targets, name_to_ids)
         if len(candidates) == 1:
-            edge = dataclasses.replace(
+            edge = replace(
                 edge,
                 target_id=candidates[0],
                 confidence=EdgeConfidence.UNCERTAIN
@@ -747,7 +748,7 @@ def link_cross_file_calls(
                 else edge.attributes,
             )
         elif candidates:
-            edge = dataclasses.replace(edge, confidence=EdgeConfidence.UNCERTAIN)
+            edge = replace(edge, confidence=EdgeConfidence.UNCERTAIN)
         elif dict(edge.attributes).get("literal_callable") and not dict(edge.attributes).get(
             "literal_callable_declared"
         ):
@@ -976,7 +977,7 @@ def link_type_relationships(graph: CodeGraph) -> None:
                 edges.append(edge)
                 continue
             if len(candidates) == 1:
-                edge = dataclasses.replace(
+                edge = replace(
                     edge, target_id=next(iter(candidates)), confidence=EdgeConfidence.INFERRED
                 )
         edges.append(edge)

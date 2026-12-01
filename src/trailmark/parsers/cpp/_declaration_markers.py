@@ -54,6 +54,25 @@ def _annotation_body(value: bytes) -> bool:
     )
 
 
+def _candidate_macros(root: Node, language: Language | None) -> set[bytes]:
+    """Names ``_annotation_macros`` can return: its directive scan only removes names."""
+    definitions: dict[bytes, list[bytes | None]] = {}
+    for node in _nodes(root, language, _DEFINITIONS):
+        name = node.child_by_field_name("name")
+        if name is None:
+            continue
+        value = node.child_by_field_name("value")
+        definitions.setdefault(name.text or b"", []).append(
+            None if node.type == "preproc_function_def" else (value.text if value else b"")
+        )
+    return {
+        name
+        for name, values in definitions.items()
+        if _UPPER.fullmatch(name)
+        and all(value is not None and _annotation_body(value) for value in values)
+    }
+
+
 def _annotation_macros(root: Node, source: bytes, language: Language | None) -> set[bytes]:
     definitions: dict[bytes, list[bytes | None]] = {}
     view = bytearray(source)
@@ -149,7 +168,9 @@ def _template(node: Node, source: bytes) -> bool:
     return re.match(rb"template\s*<", source[offset:]) is not None
 
 
-def _constructor(node: Node, source: bytes, annotations: Callable[[], set[bytes]]) -> bool:
+def _constructor(
+    node: Node, source: bytes, annotations: Callable[[bytes | None], set[bytes] | None]
+) -> bool:
     # Every check is pure; the structural ones run first so that the
     # whole-file annotation scan is needed only for a plausible position.
     declaration = node.parent
@@ -168,8 +189,8 @@ def _constructor(node: Node, source: bytes, annotations: Callable[[], set[bytes]
     name = ancestor.child_by_field_name("name") if ancestor is not None else None
     if name is None or name.type != "type_identifier":
         return False
-    known = annotations()
-    if node.text not in known:
+    known = annotations(node.text)
+    if known is None or node.text not in known:
         return False
     following = b"|".join(re.escape(marker) for marker in sorted(known))
     return (
@@ -214,10 +235,16 @@ def recover_declaration_markers(
     Constructor annotations additionally require every inspected object-macro
     definition to be a bounded constructor annotation, and an exact class name.
     """
+    candidates: list[set[bytes]] = []
     known: list[set[bytes]] = []
 
-    def annotations() -> set[bytes]:
-        # Scanning every literal and directive is needed only for a candidate.
+    def annotations(name: bytes | None) -> set[bytes] | None:
+        # Scanning every literal and directive is needed only for a name some
+        # bounded macro definition could make an annotation; None means it cannot.
+        if not candidates:
+            candidates.append(_candidate_macros(original.root_node, parser.language))
+        if name not in candidates[0]:
+            return None
         if not known:
             known.append(_annotation_macros(original.root_node, source, parser.language))
         return known[0]
