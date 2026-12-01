@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict
-from typing import Any
+from typing import Any, cast
 
 import trailmark.parse as _parse_api
 from trailmark import __version__
@@ -382,6 +382,16 @@ class QueryEngine:
             }
             for site in self._store.call_sites(node_id)
         ]
+
+    def caller_inventory(self, name: str) -> dict[str, Any]:
+        """Inspect caller evidence and unresolved candidates without claiming completeness."""
+        from trailmark.models.snapshot import _encode
+
+        node_id = self._store.find_node_id(name)
+        if node_id is None:
+            return {}
+        inventory = self._store.caller_inventory(node_id)
+        return cast(dict[str, Any], _encode(inventory)) if inventory is not None else {}
 
     def constraint_support(self) -> list[dict[str, Any]]:
         """Return every registered frontend profile and any unverified imported languages."""

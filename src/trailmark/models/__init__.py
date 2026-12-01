@@ -19,6 +19,7 @@ from trailmark.models.binary import (
     BinarySelection,
     BinarySourceMapping,
 )
+from trailmark.models.caller_inventory import CallerCandidate, CallerInventory, CallerSite
 from trailmark.models.constraint_support import ConstraintSupport
 from trailmark.models.constraints import (
     ArgumentRef,
@@ -60,6 +61,9 @@ from trailmark.models.nodes import (
 )
 
 __all__ = [
+    "CallerCandidate",
+    "CallerInventory",
+    "CallerSite",
     "ClaimDependencies",
     "Annotation",
     "AnnotationKind",

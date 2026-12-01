@@ -90,6 +90,10 @@ Feature-detect `constraint_entails()`, `annotate_precondition()`, and
 Check for `stale` policies after signature changes. Policy assumptions are never
 accepted automatically, and unsupported implications remain `unknown`.
 Automatic constraint inference is not supported in this milestone.
+Feature-detect `caller_inventory()` before using caller evidence. Preserve
+incoming confidence, reference edges and heuristic candidates separately.
+Inventories never set `complete_callers`; declared PHP visibility describes a
+method modifier and does not establish external reachability or dispatch safety.
 
 ## Finding and state workflows
 
