@@ -444,6 +444,12 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/python-api.md", "CodeGraph.source_file_counts"),
     ("docs/python-api.md", "CodeGraph.parse_diagnostics"),
     ("docs/cli.md", "--strict"),
+    # Parallel parsing
+    ("docs/python-api.md", "Set `TRAILMARK_JOBS` to a number of worker processes"),
+    ("docs/python-api.md", "so the resulting graph is identical\nto a serial parse"),
+    ("docs/python-api.md", "On macOS, Windows and in threaded callers, they use `spawn`"),
+    ("docs/python-api.md", 'if __name__ == "__main__":'),
+    ("docs/cli.md", "honor `TRAILMARK_JOBS`"),
     ("docs/augmenting.md", "originalUriBaseIds"),
     ("docs/languages.md", "Thrift IDs use source-file identity"),
     (
