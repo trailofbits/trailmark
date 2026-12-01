@@ -280,8 +280,12 @@ Annotation kinds are `assumption`, `precondition`, `postcondition`,
 `call_sites(name)` returns source occurrences, operand expressions and labels,
 current target bindings, and explicit gaps. `annotate_constraint(...)` saves a
 source-bound predicate claim; `constraints_of(name)` includes snapshot-relative
-freshness. `constraint_summary(name, parameter, assumptions=())` returns a
+freshness and `stale_reasons`. Claims use portable `ClaimDependencies` digests for
+their occurrence, target bindings and target signatures, preserving unchanged
+claims across unrelated file edits. `constraint_summary(name, parameter, assumptions=())` returns a
 conditional or unknown summary for a zero-based parameter index.
+The unreleased summary shape omits the former `graph_fingerprint` field; claims
+retain their own local dependency digests.
 `constraint_support()` lists the capabilities of all registered frontends.
 See [Constraint annotations](constraints.md) for the grammar, assumptions, agent
 workflow, and the distinction between reviewed claims and proofs.

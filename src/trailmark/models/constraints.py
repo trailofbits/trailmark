@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import PurePosixPath
@@ -433,12 +434,25 @@ class ConstraintEvidence:
 
 
 @dataclass(frozen=True)
+class ClaimDependencies:
+    """Portable digests of the source occurrence, its targets and their signatures."""
+
+    call_site: str
+    bindings: str
+    signatures: str
+
+    def __post_init__(self) -> None:
+        for value in (self.call_site, self.bindings, self.signatures):
+            validate_digest(value)
+
+
+@dataclass(frozen=True)
 class ConstraintClaim:
     """A source-bound assertion. Reviewed is an attestation, never a machine proof."""
 
     call_site_id: str
     predicate: ConstraintExpr
-    graph_fingerprint: str
+    dependencies: ClaimDependencies
     semantics: str
     evidence: tuple[ConstraintEvidence, ...]
     assumptions: tuple[str, ...] = ()
@@ -446,27 +460,39 @@ class ConstraintClaim:
     grammar_version: int = 1
 
     def __post_init__(self) -> None:
-        validate_digest(self.graph_fingerprint)
-        if (
-            not _named(self.call_site_id)
-            or not _named(self.semantics)
-            or not self.evidence
-            or type(self.grammar_version) is not int
-            or self.grammar_version != 1
-            or self.justification not in {"asserted", "reviewed"}
-            or not isinstance(self.predicate, (ConstraintPredicate, ConstraintBoolean))
-        ):
+        if not isinstance(self.dependencies, ClaimDependencies):
             raise ValueError("Invalid constraint claim")
-        if (
-            not isinstance(self.evidence, tuple)
-            or any(not isinstance(item, ConstraintEvidence) for item in self.evidence)
-            or not isinstance(self.assumptions, tuple)
-            or any(not isinstance(item, str) or not item.strip() for item in self.assumptions)
-            or len(set(self.assumptions)) != len(self.assumptions)
-        ):
-            raise ValueError(
-                "Constraint evidence and named assumptions must be immutable and distinct"
-            )
+        _validate_claim_metadata(self)
+        _validate_claim_evidence(self.evidence)
+        _validate_claim_assumptions(self.assumptions)
+
+
+def _validate_claim_metadata(claim: ConstraintClaim) -> None:
+    if (
+        not _named(claim.call_site_id)
+        or re.fullmatch(r"call:[0-9a-f]{24}", claim.call_site_id) is None
+    ):
+        raise ValueError("Constraint claims require a source occurrence ID")
+    if not _named(claim.semantics) or claim.justification not in {"asserted", "reviewed"}:
+        raise ValueError("Invalid constraint claim semantics or justification")
+    if type(claim.grammar_version) is not int or claim.grammar_version != 1:
+        raise ValueError("Invalid constraint claim grammar version")
+    if not isinstance(claim.predicate, (ConstraintPredicate, ConstraintBoolean)):
+        raise ValueError("Invalid constraint claim predicate")
+
+
+def _validate_claim_evidence(evidence: tuple[ConstraintEvidence, ...]) -> None:
+    if not isinstance(evidence, tuple) or not evidence:
+        raise ValueError("Constraint evidence must be immutable and nonempty")
+    if any(not isinstance(item, ConstraintEvidence) for item in evidence):
+        raise ValueError("Constraint evidence requires typed source spans")
+
+
+def _validate_claim_assumptions(assumptions: tuple[str, ...]) -> None:
+    if not isinstance(assumptions, tuple):
+        raise ValueError("Constraint assumptions must be immutable")
+    if any(not _named(item) for item in assumptions) or len(set(assumptions)) != len(assumptions):
+        raise ValueError("Constraint assumptions must be nonempty and distinct")
 
 
 @dataclass(frozen=True)
@@ -479,4 +505,3 @@ class ConstraintSummary:
     call_site_ids: tuple[str, ...]
     semantics: tuple[str, ...]
     status: Literal["conditional", "unknown"]
-    graph_fingerprint: str

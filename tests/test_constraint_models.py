@@ -11,6 +11,7 @@ from trailmark.models import (
     ArgumentRef,
     CallArgument,
     CallSite,
+    ClaimDependencies,
     ConstraintBoolean,
     ConstraintClaim,
     ConstraintEvidence,
@@ -41,7 +42,8 @@ _SITE = CallSite(
 _VALUE = ConstraintLiteral("integer", 0)
 _PREDICATE = ConstraintPredicate(ArgumentRef(0), "equals", (_VALUE,))
 _EVIDENCE = ConstraintEvidence(_LOCATION, _DIGEST)
-_CLAIM = ConstraintClaim(_SITE.id, _PREDICATE, _DIGEST, "python:text", (_EVIDENCE,))
+_DEPENDENCIES = ClaimDependencies(_DIGEST, _DIGEST, _DIGEST)
+_CLAIM = ConstraintClaim(_SITE.id, _PREDICATE, _DEPENDENCIES, "python:text", (_EVIDENCE,))
 
 
 @pytest.mark.parametrize(
@@ -263,7 +265,9 @@ def test_source_and_context_digests_require_canonical_sha256(digest: str) -> Non
     for model, name in (
         (_EVIDENCE, "source_sha256"),
         (_SITE, "source_sha256"),
-        (_CLAIM, "graph_fingerprint"),
+        (_DEPENDENCIES, "call_site"),
+        (_DEPENDENCIES, "bindings"),
+        (_DEPENDENCIES, "signatures"),
     ):
         with pytest.raises(ValueError):
             replace(model, **{name: digest})
@@ -415,6 +419,8 @@ def test_call_evidence_requires_stable_and_immutable_structure(
 @pytest.mark.parametrize(
     "changes",
     [
+        {"dependencies": None},
+        {"call_site_id": "call:invalid"},
         {"call_site_id": " "},
         {"semantics": " "},
         {"predicate": True},
@@ -452,8 +458,9 @@ def test_claims_cannot_omit_context_or_promote_assertions_to_proofs(
         _SITE,
         ParameterBinding("value", "positional_only"),
         _EVIDENCE,
+        _DEPENDENCIES,
         _CLAIM,
-        ConstraintSummary("app:target", 0, _PREDICATE, (), (), (), (), "unknown", _DIGEST),
+        ConstraintSummary("app:target", 0, _PREDICATE, (), (), (), (), "unknown"),
     ],
 )
 def test_constraint_values_are_frozen_and_hashable(model: Any) -> None:
