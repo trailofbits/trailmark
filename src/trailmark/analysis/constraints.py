@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
-from copy import deepcopy
-from dataclasses import asdict, replace
-from enum import Enum
-from typing import TYPE_CHECKING, Any, NamedTuple, cast
+from dataclasses import replace
+from typing import TYPE_CHECKING, NamedTuple
 
+from trailmark.analysis.constraint_freshness import stale_reasons
 from trailmark.models.constraints import (
     ArgumentRef,
     CallSite,
+    ClaimDependencies,
     ConstraintBoolean,
     ConstraintClaim,
     ConstraintExpr,
@@ -20,80 +18,11 @@ from trailmark.models.constraints import (
     ParameterBinding,
     ParameterRef,
 )
-from trailmark.models.edges import CodeEdge, EdgeKind
+from trailmark.models.edges import EdgeKind
 from trailmark.models.nodes import NodeKind
 
 if TYPE_CHECKING:
     from trailmark.models.graph import CodeGraph
-
-
-def graph_context(graph: CodeGraph) -> dict[str, object]:
-    """Capture mutable containers while sharing their immutable model values."""
-    return {
-        "root": graph.root_path,
-        "language": graph.language,
-        "sources": graph.source_digests.copy(),
-        "source_file_counts": graph.source_file_counts.copy(),
-        "policy": deepcopy(graph.source_policy),
-        "dependencies": graph.dependencies.copy(),
-        "entrypoints": graph.entrypoints.copy(),
-        "entrypoint_evidence": graph.entrypoint_evidence.copy(),
-        "binary_artifacts": graph.binary_artifacts.copy(),
-        "binary_ranges": graph.binary_ranges.copy(),
-        "binary_source_mappings": graph.binary_source_mappings.copy(),
-        "diagnostics": graph.parse_diagnostics.copy(),
-        "nodes": graph.nodes.copy(),
-        "edges": graph.edges.copy(),
-        "sites": graph.call_sites.copy(),
-        "parameters": graph.parameter_bindings.copy(),
-    }
-
-
-def _context_payload(context: dict[str, object]) -> dict[str, object]:
-    """Serialize known model fields without widening the source-policy format."""
-    payload = context.copy()
-    for name in (
-        "entrypoints",
-        "entrypoint_evidence",
-        "binary_artifacts",
-        "binary_ranges",
-        "binary_source_mappings",
-        "nodes",
-        "sites",
-    ):
-        records = cast(dict[str, Any], context[name])
-        payload[name] = {key: asdict(record) for key, record in records.items()}
-    for name in ("edges", "diagnostics"):
-        payload[name] = [asdict(item) for item in cast(list[Any], context[name])]
-    payload["parameters"] = {
-        key: [asdict(slot) for slot in profile]
-        for key, profile in cast(dict[str, Any], context["parameters"]).items()
-    }
-    return payload
-
-
-def _encode_context(value: object) -> object:
-    if isinstance(value, Enum):
-        return value.value
-    raise TypeError(f"Unsupported constraint context: {type(value).__name__}")
-
-
-def graph_fingerprint(graph: CodeGraph, *, context: dict[str, object] | None = None) -> str:
-    """Bind claims to sources, selection, bindings, signatures, and operand evidence."""
-    payload = graph_context(graph) if context is None else context
-    return hashlib.sha256(
-        json.dumps(_context_payload(payload), sort_keys=True, default=_encode_context).encode()
-    ).hexdigest()
-
-
-def site_edges(graph: CodeGraph, site: CallSite) -> list[CodeEdge]:
-    return [
-        edge
-        for edge in graph.edges
-        if edge.kind == EdgeKind.CALLS
-        and edge.source_id == site.caller_id
-        and edge.location == site.location
-    ]
 
 
 def validate_claim(
@@ -102,21 +31,33 @@ def validate_claim(
     claim: ConstraintClaim,
     *,
     require_current: bool,
-    fingerprint: str | None = None,
+    dependencies: ClaimDependencies | None = None,
 ) -> None:
     site = graph.call_sites.get(claim.call_site_id)
-    if site is None or site.caller_id != caller_id or caller_id not in graph.nodes:
-        raise ValueError("Constraint call site does not belong to its annotation owner")
-    if site.execution != "call":
+    _validate_claim_owner(graph, caller_id, site)
+    reasons = stale_reasons(graph, claim, current=dependencies)
+    if site is not None and site.execution != "call" and not reasons:
         raise ValueError("Deferred or unknown execution cannot carry an invocation constraint")
-    _validate_operands(site, claim.predicate)
     if require_current:
-        _validate_current_claim(graph, claim, fingerprint)
+        if site is None:
+            raise ValueError("Constraint call site does not belong to its annotation owner")
+        if reasons:
+            raise ValueError(
+                f"Constraint claim has stale dependencies or evidence digest: {', '.join(reasons)}"
+            )
+    _validate_operands(None if reasons else site, claim.predicate)
 
 
-def _validate_subject(subject: ArgumentRef | ParameterRef, site: CallSite) -> None:
+def _validate_claim_owner(graph: CodeGraph, caller_id: str, site: CallSite | None) -> None:
+    if caller_id not in graph.nodes or site is not None and site.caller_id != caller_id:
+        raise ValueError("Constraint call site does not belong to its annotation owner")
+
+
+def _validate_subject(subject: ArgumentRef | ParameterRef, site: CallSite | None) -> None:
     if not isinstance(subject, ArgumentRef):
         raise ValueError("Constraint subject is not an observed operand at this call site")
+    if site is None:
+        return
     if subject.receiver:
         if site.receiver is None:
             raise ValueError("Constraint subject is not an observed operand at this call site")
@@ -125,7 +66,7 @@ def _validate_subject(subject: ArgumentRef | ParameterRef, site: CallSite) -> No
         raise ValueError("Constraint subject is not an observed operand at this call site")
 
 
-def _validate_operands(site: CallSite, predicate: ConstraintExpr) -> None:
+def _validate_operands(site: CallSite | None, predicate: ConstraintExpr) -> None:
     pending = [(predicate, 0)]
     while pending:
         expression, depth = pending.pop()
@@ -135,24 +76,6 @@ def _validate_operands(site: CallSite, predicate: ConstraintExpr) -> None:
             pending.extend((term, depth + 1) for term in expression.terms)
             continue
         _validate_subject(expression.subject, site)
-
-
-def _validate_current_claim(
-    graph: CodeGraph, claim: ConstraintClaim, fingerprint: str | None
-) -> None:
-    for evidence in claim.evidence:
-        if graph.source_digests.get(evidence.location.file_path) != evidence.source_sha256:
-            raise ValueError("Constraint evidence has an unknown source digest")
-    current = graph_fingerprint(graph) if fingerprint is None else fingerprint
-    if claim.graph_fingerprint != current:
-        raise ValueError("Constraint claim refers to a different graph context")
-
-
-def current_claim(graph: CodeGraph, claim: ConstraintClaim, fingerprint: str) -> bool:
-    return claim.graph_fingerprint == fingerprint and all(
-        graph.source_digests.get(item.location.file_path) == item.source_sha256
-        for item in claim.evidence
-    )
 
 
 def _combine(operation: str, terms: list[ConstraintExpr]) -> ConstraintExpr:
@@ -276,7 +199,7 @@ class _SiteSummary(NamedTuple):
 
 
 def _accepted_claims(
-    graph: CodeGraph, site: CallSite, assumptions: tuple[str, ...], fingerprint: str
+    graph: CodeGraph, site: CallSite, assumptions: tuple[str, ...]
 ) -> tuple[list[ConstraintClaim], set[str]]:
     claims = []
     gaps = set()
@@ -284,7 +207,7 @@ def _accepted_claims(
         claim = annotation.constraint
         if claim is None or claim.call_site_id != site.id:
             continue
-        if not current_claim(graph, claim, fingerprint):
+        if stale_reasons(graph, claim):
             gaps.add("stale_constraint")
         elif not set(claim.assumptions) <= set(assumptions):
             gaps.add("constraint_assumptions_unsatisfied")
@@ -308,8 +231,6 @@ def _site_summary(
     site: CallSite | None,
     parameter: int,
     assumptions: tuple[str, ...],
-    *,
-    fingerprint: str,
 ) -> _SiteSummary:
     if (
         site is None
@@ -322,7 +243,7 @@ def _site_summary(
         return _SiteSummary(
             ConstraintBoolean("true"), _binding_gaps(graph, node_id, parameter), site_id=site.id
         )
-    claims, gaps = _accepted_claims(graph, site, assumptions, fingerprint)
+    claims, gaps = _accepted_claims(graph, site, assumptions)
     predicate = _combine(
         "and", [_project(claim.predicate, argument, parameter)[0] for claim in claims]
     )
@@ -351,10 +272,18 @@ def _summary_gaps(
         gaps.add("conflicting_semantics_profiles")
     if "complete_callers" not in assumptions:
         gaps.add("caller_completeness_unverified")
-    if node_id in graph.entrypoints and f"exclude_external_entrypoint:{node_id}" not in assumptions:
-        gaps.add("known_external_entrypoint")
+    gaps.update(_entrypoint_gaps(graph, node_id, assumptions))
     if not has_incoming:
         gaps.add("no_observed_incoming_calls")
+    return gaps
+
+
+def _entrypoint_gaps(graph: CodeGraph, node_id: str, assumptions: tuple[str, ...]) -> set[str]:
+    if f"exclude_external_entrypoint:{node_id}" in assumptions:
+        return set()
+    gaps = {"known_external_entrypoint"} if node_id in graph.entrypoints else set()
+    if any(fact.node_id == node_id for fact in graph.entrypoint_evidence.values()):
+        gaps.add("entrypoint_evidence_unreviewed")
     return gaps
 
 
@@ -376,11 +305,8 @@ def summarize(
     node_id: str,
     parameter: int,
     assumptions: tuple[str, ...],
-    *,
-    fingerprint: str | None = None,
 ) -> ConstraintSummary:
     _validate_summary_inputs(graph, node_id, parameter, assumptions)
-    fingerprint = graph_fingerprint(graph) if fingerprint is None else fingerprint
     occurrences = {
         (edge.source_id, edge.location)
         for edge in graph.edges
@@ -388,9 +314,7 @@ def summarize(
     }
     indexed = {(site.caller_id, site.location): site for site in graph.call_sites.values()}
     contributions = [
-        _site_summary(
-            graph, node_id, indexed.get(occurrence), parameter, assumptions, fingerprint=fingerprint
-        )
+        _site_summary(graph, node_id, indexed.get(occurrence), parameter, assumptions)
         for occurrence in sorted(occurrences, key=repr)
     ]
     profiles = {profile for result in contributions for profile in result.profiles}
@@ -409,5 +333,4 @@ def summarize(
         tuple(result.site_id for result in contributions if result.site_id is not None),
         tuple(sorted(profiles)),
         "unknown" if predicate == ConstraintBoolean("true") else "conditional",
-        fingerprint,
     )

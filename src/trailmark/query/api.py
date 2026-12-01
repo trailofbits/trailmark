@@ -406,7 +406,7 @@ class QueryEngine:
         claim = ConstraintClaim(
             call_site_id,
             predicate,
-            self._store.graph_fingerprint(),
+            self._store.constraint_dependencies(call_site_id),
             semantics,
             evidence,
             assumptions,
@@ -424,9 +424,10 @@ class QueryEngine:
         return [
             {
                 **_annotation_to_dict(annotation),
-                "active": active,
+                "active": not reasons,
+                "stale_reasons": reasons,
             }
-            for annotation, active in self._store.constraint_states(node_id)
+            for annotation, reasons in self._store.constraint_states(node_id)
         ]
 
     def constraint_summary(

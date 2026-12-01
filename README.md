@@ -53,6 +53,8 @@ that are reachable from user input.
   disappearing, and `trailmark analyze --resolution` counts them.
 - **Constraint annotations (unreleased).** Retain source-located call arguments,
   save typed input claims, and query conditional callee summaries with explicit
+  assumptions. Preserve claims across unrelated file edits and inspect specific
+  stale reasons for changed source, bindings or signatures. Summaries retain
   assumptions and gaps. See [constraint annotations](https://github.com/trailofbits/trailmark/blob/main/docs/constraints.md).
 - **Exception evidence.** Inspect source-located throws, rethrows, handlers and
   cleanup syntax with `exception_events()`; unknown thrown operands remain
