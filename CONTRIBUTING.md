@@ -17,14 +17,25 @@ configuration disables scripts, run
 See [docs/installation.md](docs/installation.md#from-a-git-checkout) for how
 generated grammar sources are handled.
 
+CI installs the locked npm package with scripts disabled, then downloads the
+pinned generator through the authenticated GitHub release API. The shared
+`setup-tree-sitter` action retries failed downloads at most three times and
+verifies the executable version before installing it. This avoids stale public
+download redirects while retaining the same generator pin.
+The action also downloads the language-pack version in `uv.lock`, verifies its
+parser bundle's size and SHA-256 against its manifest, and supplies a local
+manifest URL. Parser loading during tests uses these verified local assets.
+Package smokes resolve dependencies independently and stage assets for their
+installed language-pack version before loading parsers.
+
 ## Running Checks
 
 Run these checks before submitting changes:
 
 ```bash
 # Lint and check formatting
-uv run ruff check hatch_build.py src/ tests/
-uv run ruff format --check hatch_build.py src/ tests/
+uv run ruff check hatch_build.py install_grammar_generator.py src/ tests/
+uv run ruff format --check hatch_build.py install_grammar_generator.py src/ tests/
 
 # Type check
 uv run --locked ty check

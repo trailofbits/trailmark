@@ -28,7 +28,7 @@ jobs:
 
       - run: python tests/release_preflight.py --tag "$GITHUB_REF_NAME"
 
-      - run: npm ci
+      - uses: $/.github/actions/setup-tree-sitter
       - run: uv build
 
       - run: python tests/release_preflight.py --tag "$GITHUB_REF_NAME" --dist dist
