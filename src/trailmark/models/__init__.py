@@ -19,12 +19,23 @@ from trailmark.models.binary import (
     BinarySelection,
     BinarySourceMapping,
 )
+from trailmark.models.claim_files import (
+    ClaimEvidence,
+    ClaimImportReport,
+    ClaimRecord,
+    ClaimSiteHint,
+    ConstraintClaims,
+    OrphanedClaim,
+    PortableClaim,
+    StaleClaim,
+)
 from trailmark.models.constraint_support import ConstraintSupport
 from trailmark.models.constraints import (
     ArgumentRef,
     CallArgument,
     CallSite,
     ClaimDependencies,
+    ClaimProvenance,
     ConstraintBoolean,
     ConstraintClaim,
     ConstraintEvidence,
@@ -55,6 +66,15 @@ from trailmark.models.nodes import (
 )
 
 __all__ = [
+    "ClaimEvidence",
+    "ClaimImportReport",
+    "ClaimRecord",
+    "ClaimSiteHint",
+    "ClaimProvenance",
+    "ConstraintClaims",
+    "OrphanedClaim",
+    "PortableClaim",
+    "StaleClaim",
     "ClaimDependencies",
     "Annotation",
     "AnnotationKind",

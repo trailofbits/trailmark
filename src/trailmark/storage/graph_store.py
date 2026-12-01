@@ -13,6 +13,7 @@ from trailmark.models.annotations import (
     EntrypointTag,
 )
 from trailmark.models.binary import BinaryArtifact, BinaryRange, BinarySourceMapping
+from trailmark.models.claim_files import ClaimImportReport, ConstraintClaims
 from trailmark.models.constraint_support import (
     CONSTRAINT_LANGUAGES,
     ConstraintSupport,
@@ -139,6 +140,14 @@ class GraphStore:
         if node_id not in self._graph.nodes:
             return None
         return summarize(self._graph, node_id, parameter, assumptions)
+
+    def export_claims(self) -> ConstraintClaims:
+        """Export portable claim models independently of snapshot versions."""
+        return self._graph.export_claims()
+
+    def import_claims(self, records: ConstraintClaims) -> ClaimImportReport:
+        """Preserve exact-site claims and return stale or orphaned evidence for review."""
+        return self._graph.import_claims(records)
 
     def to_snapshot(
         self,

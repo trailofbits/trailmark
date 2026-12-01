@@ -232,6 +232,52 @@ claims between parses; a fresh parse has no claims until an agent supplies them.
 Missing-node reads return empty results. Invalid subjects, ownership, grammar,
 evidence references, and conflicting source identities raise `ValueError`.
 
+## Portable claim files
+
+`export_claims()` returns an artifact with `format="trailmark.constraint_claims"`,
+`claims_version=1`, `grammar_version=1`, and a `claims` array. Its version is
+independent of the Trailmark version and snapshot format. Each record retains its
+caller, description, producer, claim dependencies, predicate, assumptions and
+justification, plus a source-site hint for review.
+
+Evidence uses named-root `source_key` pairs, including files that have no call
+sites. Export resolves paths from the graph's persisted source manifest.
+Import uses the same root names and relative layout in the destination checkout;
+absolute checkout paths may change. Files with the same relative name in different
+roots remain distinct. Unknown roots, traversal paths and conflicting file
+ownership raise `ValueError`. Evidence outside the recorded roots cannot be
+exported as a portable artifact.
+
+```python
+import json
+from pathlib import Path
+
+Path("claims.json").write_text(json.dumps(engine.export_claims()))
+reparsed = QueryEngine.from_directory("demo", language="php")
+report = reparsed.import_claims(json.loads(Path("claims.json").read_text()))
+assert report["imported"] == 1
+assert not report["stale"] and not report["orphaned"]
+```
+
+`import_claims(records)` validates the complete artifact before changing the
+graph. Its report contains `imported` and `duplicates` counts, `stale` records
+with their specific `stale_reasons`, and `orphaned` records with at most five
+candidate call sites. Imported counts include attached stale records; those
+remain inactive. Re-importing the same claim is idempotent, including duplicates
+within one artifact. Independent producer attribution remains distinct.
+
+Imported claims are always `asserted`. `ConstraintClaim.provenance` retains the
+original producer and justification, including a previous review attestation.
+Import never supplies `accept_asserted_constraints` or other saved assumptions.
+An independently saved local review is retained when import identifies a duplicate.
+
+Only an exact saved occurrence ID can attach a claim. Relocation candidates must
+match the caller and file, plus at least one callee or operand expression.
+Candidates are never activated automatically. Review moved code and record a new
+claim before using it. Exporting a historical claim whose call-site receipt is
+already missing retains the owner's file and declaration line, but cannot restore
+the lost syntax, callee or operand hints.
+
 ## Agent workflow
 
 1. Establish the source roots, exclusions, language versions, parse diagnostics,

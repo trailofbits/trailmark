@@ -289,6 +289,12 @@ retain their own local dependency digests.
 The obsolete `GraphStore.graph_fingerprint()` helper is removed; use claim
 dependencies to assess freshness.
 `constraint_support()` lists the capabilities of all registered frontends.
+`export_claims()` returns a portable, JSON-serializable claim artifact with its
+own `claims_version=1`; it has no Trailmark version pin. `import_claims(records)`
+returns imported and duplicate counts, stale records with reasons, and orphaned
+records with inactive candidates. Imports retain attribution and downgrade claims
+to `asserted`. GraphStore and CodeGraph use frozen `ConstraintClaims` and
+`ClaimImportReport` models for these operations.
 See [Constraint annotations](constraints.md) for the grammar, assumptions, agent
 workflow, and the distinction between reviewed claims and proofs.
 

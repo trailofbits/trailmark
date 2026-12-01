@@ -447,6 +447,18 @@ class ClaimDependencies:
 
 
 @dataclass(frozen=True)
+class ClaimProvenance:
+    """The original producer and attestation retained when importing a claim."""
+
+    source: str
+    justification: Literal["asserted", "reviewed"]
+
+    def __post_init__(self) -> None:
+        if not _named(self.source) or self.justification not in {"asserted", "reviewed"}:
+            raise ValueError("Invalid imported claim provenance")
+
+
+@dataclass(frozen=True)
 class ConstraintClaim:
     """A source-bound assertion. Reviewed is an attestation, never a machine proof."""
 
@@ -458,6 +470,7 @@ class ConstraintClaim:
     assumptions: tuple[str, ...] = ()
     justification: Literal["asserted", "reviewed"] = "asserted"
     grammar_version: int = 1
+    provenance: tuple[ClaimProvenance, ...] = field(default=(), kw_only=True)
 
     def __post_init__(self) -> None:
         if not isinstance(self.dependencies, ClaimDependencies):
@@ -465,6 +478,10 @@ class ConstraintClaim:
         _validate_claim_metadata(self)
         _validate_claim_evidence(self.evidence)
         _validate_claim_assumptions(self.assumptions)
+        if not isinstance(self.provenance, tuple) or any(
+            not isinstance(item, ClaimProvenance) for item in self.provenance
+        ):
+            raise ValueError("Claim provenance must be an immutable typed tuple")
 
 
 def _validate_claim_metadata(claim: ConstraintClaim) -> None:

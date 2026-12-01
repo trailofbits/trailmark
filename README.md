@@ -56,7 +56,9 @@ that are reachable from user input.
   save typed input claims, and query conditional callee summaries with explicit
   assumptions. Preserve claims across unrelated file edits and inspect specific
   stale reasons for changed source, bindings or signatures. Summaries retain
-  assumptions and gaps. See [constraint annotations](https://github.com/trailofbits/trailmark/blob/main/docs/constraints.md).
+  assumptions and gaps. Export portable claim files with named-root evidence and
+  import them with explicit stale and orphan reports.
+  See [constraint annotations](https://github.com/trailofbits/trailmark/blob/main/docs/constraints.md).
 - **Exception evidence.** Inspect source-located throws, rethrows, handlers and
   cleanup syntax with `exception_events()`; unknown thrown operands remain
   visible. See the [graph model](https://github.com/trailofbits/trailmark/blob/main/docs/graph-model.md#exception-evidence) for
