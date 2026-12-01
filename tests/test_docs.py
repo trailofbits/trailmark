@@ -419,6 +419,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/constraints.md", "entrypoint_evidence_unreviewed"),
     ("docs/constraints.md", "without hashing the entire graph"),
     ("docs/python-api.md", "omits the former `graph_fingerprint` field"),
+    ("docs/python-api.md", "obsolete `GraphStore.graph_fingerprint()` helper is removed"),
     ("docs/python-api.md", "preserving unchanged claims across unrelated file edits"),
     ("docs/constraints.md", "Sliced subjects remain sequences"),
     ("docs/constraints.md", "Changing the check to `strlen($bar)`"),

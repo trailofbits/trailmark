@@ -133,6 +133,32 @@ def test_dependency_digests_do_not_depend_on_checkout_paths(tmp_path: Path) -> N
     assert left == right
 
 
+@pytest.mark.parametrize("execution", ["deferred", "unknown"])
+def test_historical_claim_survives_a_change_in_execution_evidence(
+    tmp_path: Path, execution: str
+) -> None:
+    engine = _engine(tmp_path)
+    graph = engine._store._graph
+    site = engine._store.call_sites("app:caller")[0]
+    graph.call_sites[site.id] = replace(site, execution=execution)
+    restored = QueryEngine.from_snapshot(engine.to_snapshot())
+    state = restored.constraints_of("caller")[0]
+    assert not state["active"]
+    assert state["stale_reasons"] == ("call_site_changed",)
+
+
+def test_relocation_uses_the_source_scope_without_checkout_module_prefixes(tmp_path: Path) -> None:
+    engine = _engine(tmp_path)
+    site = engine._store.call_sites("app:caller")[0]
+    candidates = relocation_candidates(
+        engine._store._graph,
+        caller_id="old_checkout:caller",
+        source_key=site.source_key,
+        callees=("old_checkout:target",),
+    )
+    assert tuple(candidate.id for candidate in candidates) == (site.id,)
+
+
 def test_canonical_dependency_digests_have_a_persistence_vector(tmp_path: Path) -> None:
     engine = _engine(tmp_path)
     assert engine.constraints_of("caller")[0]["constraint"]["dependencies"] == {

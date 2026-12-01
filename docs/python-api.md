@@ -286,6 +286,8 @@ claims across unrelated file edits. `constraint_summary(name, parameter, assumpt
 conditional or unknown summary for a zero-based parameter index.
 The unreleased summary shape omits the former `graph_fingerprint` field; claims
 retain their own local dependency digests.
+The obsolete `GraphStore.graph_fingerprint()` helper is removed; use claim
+dependencies to assess freshness.
 `constraint_support()` lists the capabilities of all registered frontends.
 See [Constraint annotations](constraints.md) for the grammar, assumptions, agent
 workflow, and the distinction between reviewed claims and proofs.
