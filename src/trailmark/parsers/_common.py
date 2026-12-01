@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import re
+import sys
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
@@ -41,6 +42,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from tree_sitter import Node
+
+    from trailmark.parsers.base import LanguageParser
 
 
 def node_text(node: Node) -> str:
@@ -226,6 +229,7 @@ def parse_directory(
     extensions: tuple[str, ...],
     *,
     link_calls: Callable[[CodeGraph], None] | None = None,
+    parser_factory: Callable[[], LanguageParser] | None = None,
 ) -> CodeGraph:
     """Parse all matching files under dir_path into a merged graph.
 
@@ -234,26 +238,49 @@ def parse_directory(
         language: Language name for the merged graph.
         dir_path: Directory to walk.
         extensions: File extensions to include.
+        parser_factory: A picklable zero-argument callable returning a parser
+            whose ``parse_file`` equals ``parse_file_fn`` and depends only on
+            the file and the planned directory sources. Such frontends may
+            parse files in worker processes when ``TRAILMARK_JOBS`` asks for it.
     """
     sources = _DIRECTORY_SOURCES.get()
     if sources is None or sources.root != _absolute_lexical_path(Path(dir_path)):
         owners = dict.fromkeys(walk_source_files(dir_path, extensions), language)
         with directory_sources(dir_path, owners):
             return parse_directory(
-                parse_file_fn, language, dir_path, extensions, link_calls=link_calls
+                parse_file_fn,
+                language,
+                dir_path,
+                extensions,
+                link_calls=link_calls,
+                parser_factory=parser_factory,
             )
 
     merged = CodeGraph(language=language, root_path=dir_path)
+    paths = [
+        fpath
+        for fpath in walk_source_files(dir_path, extensions)
+        if sources.owners.get(_absolute_lexical_path(Path(fpath))) == language
+    ]
+    jobs = min(parse_jobs(), len(paths)) if parser_factory is not None else 1
     inspected = 0
-    total = sum(owner == language for owner in sources.owners.values())
-    for fpath in walk_source_files(dir_path, extensions):
-        if sources.owners.get(_absolute_lexical_path(Path(fpath))) != language:
-            continue
-        relative = os.path.relpath(fpath, dir_path)
-        report_progress(f"Parsing {language} [{inspected}/{total} files]: {relative}")
-        file_graph = _parse_with_diagnostics(parse_file_fn, fpath, language)
-        merged.merge(file_graph)
-        inspected += 1
+    total = len(paths)
+    if parser_factory is not None and jobs > 1:
+        if paths:
+            relative = os.path.relpath(paths[0], dir_path)
+            report_progress(f"Parsing {language} [0/{total} files]: {relative}")
+        for file_graph in _parse_in_processes(parser_factory, language, sources, paths, jobs):
+            merged.merge(file_graph)
+            inspected += 1
+            if inspected < total:
+                relative = os.path.relpath(paths[inspected], dir_path)
+                report_progress(f"Parsing {language} [{inspected}/{total} files]: {relative}")
+    else:
+        for fpath in paths:
+            relative = os.path.relpath(fpath, dir_path)
+            report_progress(f"Parsing {language} [{inspected}/{total} files]: {relative}")
+            merged.merge(_parse_with_diagnostics(parse_file_fn, fpath, language))
+            inspected += 1
     report_progress(f"Linking {language} graph [{inspected}/{total} files parsed]: {dir_path}")
     coverage_language = "c_sharp" if language == "csharp" else language
     merged.source_file_counts = {coverage_language: inspected}
@@ -261,6 +288,92 @@ def parse_directory(
     resolve_inherited_method_calls(merged)
     (link_calls or link_cross_file_calls)(merged)
     return merged if sources.defer_proxies else ensure_proxy_nodes(merged)
+
+
+def parse_jobs() -> int:
+    """Worker processes requested by ``TRAILMARK_JOBS``: a count, or ``auto`` for all CPUs.
+
+    Unset, empty or invalid values mean 1, which parses in this process.
+    """
+    value = os.environ.get("TRAILMARK_JOBS", "").strip().lower()
+    if value == "auto":
+        if hasattr(os, "sched_getaffinity"):
+            return max(1, len(os.sched_getaffinity(0)))
+        return max(1, os.cpu_count() or 1)
+    try:
+        return max(1, int(value))
+    except ValueError:
+        return 1
+
+
+_WORKER_PARSER: tuple[Callable[[str], CodeGraph], str] | None = None
+
+
+def _start_worker(
+    parser_factory: Callable[[], LanguageParser], language: str, sources: _DirectorySources
+) -> None:
+    global _WORKER_PARSER  # noqa: PLW0603 - one parser per worker process
+    _DIRECTORY_SOURCES.set(sources)
+    _WORKER_PARSER = (parser_factory().parse_file, language)
+
+
+def _parse_in_worker(path: str) -> CodeGraph:
+    if _WORKER_PARSER is None:
+        raise RuntimeError("parser worker was not initialized")
+    parse_file_fn, language = _WORKER_PARSER
+    return _parse_with_diagnostics(parse_file_fn, path, language)
+
+
+def _parse_in_processes(
+    parser_factory: Callable[[], LanguageParser],
+    language: str,
+    sources: _DirectorySources,
+    paths: list[str],
+    jobs: int,
+) -> Iterator[CodeGraph]:
+    """Parse files in worker processes and yield their graphs in ``paths`` order.
+
+    Each worker plans module identities from the same directory sources, so a
+    file's graph is what this process would build; merging in the original
+    order then yields the same directory graph.
+    """
+    import multiprocessing
+    from concurrent.futures import Future, ProcessPoolExecutor
+
+    context = multiprocessing.get_context(_worker_start_method())
+    with ProcessPoolExecutor(
+        max_workers=jobs,
+        mp_context=context,
+        initializer=_start_worker,
+        initargs=(parser_factory, language, sources),
+    ) as pool:
+        # Start the largest files first so that no long parse is left for the end;
+        # results are still merged in ``paths`` order.
+        sizes = [_file_size(path) for path in paths]
+        futures: list[Future[CodeGraph] | None] = [None] * len(paths)
+        for index in sorted(range(len(paths)), key=lambda index: -sizes[index]):
+            futures[index] = pool.submit(_parse_in_worker, paths[index])
+        for future in futures:
+            if future is not None:
+                yield future.result()
+
+
+def _worker_start_method() -> str:
+    """Choose a supported process start method without forking a threaded caller."""
+    import multiprocessing
+    import threading
+
+    methods = multiprocessing.get_all_start_methods()
+    if sys.platform != "darwin" and threading.active_count() == 1 and "fork" in methods:
+        return "fork"
+    return "spawn"
+
+
+def _file_size(path: str) -> int:
+    try:
+        return os.stat(path).st_size
+    except OSError:
+        return 0
 
 
 def _parse_with_diagnostics(

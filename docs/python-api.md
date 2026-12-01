@@ -102,6 +102,19 @@ recorded once unless an include could select a file beneath them.
 When already-parsed graphs merge, each original policy is retained under
 `components`; the merge does not rerun source selection.
 
+### Parallel parsing
+
+Set `TRAILMARK_JOBS` to a number of worker processes, or to `auto` for every
+CPU available to the process, to parse C++ files in parallel. Unset, empty or
+invalid values parse in the calling process, as before. Workers plan module
+identities from the same directory selection, and per-file graphs are merged
+in the original file order, so the resulting graph is identical to a serial
+parse; cross-file linking and later analyses still run in the calling process.
+On Linux, workers start with `fork` when the calling process has one thread.
+On macOS, Windows and in threaded callers, they use `spawn`. Scripts using
+`spawn` must put the parsing call under an `if __name__ == "__main__":`
+guard. Other languages parse serially.
+
 ## Building a `QueryEngine`
 
 ```python
