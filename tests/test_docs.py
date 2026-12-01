@@ -700,6 +700,18 @@ def test_analyze_defaults_match_docs() -> None:
     assert "`analyze` shows progress on terminal stderr" in _flat("README.md")
 
 
+def test_snapshot_cli_options_and_exit_status_are_documented() -> None:
+    commands = _subparsers(build_parser())
+    assert _find_option(commands["analyze"], "--snapshot").default is False
+    for command in ("analyze", "diff"):
+        assert _find_option(commands[command], "--preanalysis").default is False
+    guide = _flat("docs/cli.md")
+    assert "## Output and exit status" in guide
+    assert "3 for incomplete binary evidence" in guide
+    assert "Graph-evolution and review-gate workflows use `--preanalysis --snapshot`" in guide
+    assert "Export them from the CLI with `analyze --snapshot`" in _flat("README.md")
+
+
 # ── Python API ─────────────────────────────────────────────────────────
 
 
