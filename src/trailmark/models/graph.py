@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from trailmark.models._parsing import ParseState
 from trailmark.models.annotations import Annotation, AnnotationKind, EntrypointTag
 from trailmark.models.binary import BinaryArtifact, BinaryRange, BinarySourceMapping
+from trailmark.models.claim_files import ClaimImportReport, ConstraintClaims
 from trailmark.models.constraints import CallSite, ClaimDependencies, ParameterBinding
 from trailmark.models.diagnostics import ParseDiagnostic
 from trailmark.models.edges import CodeEdge, EdgeKind
@@ -45,6 +46,18 @@ class CodeGraph:
     binary_source_mappings: dict[str, BinarySourceMapping] = field(default_factory=dict)
     _parse_state: ParseState = field(default_factory=ParseState, repr=False, compare=False)
     _snapshot_provenance: dict[str, object] = field(default_factory=dict, repr=False, compare=False)
+
+    def export_claims(self) -> ConstraintClaims:
+        """Export typed constraint records with portable named-root evidence."""
+        from trailmark.analysis.constraint_claims import export_claims
+
+        return export_claims(self)
+
+    def import_claims(self, records: ConstraintClaims) -> ClaimImportReport:
+        """Import exact sites without promoting provenance or activating candidates."""
+        from trailmark.analysis.constraint_claims import import_claims
+
+        return import_claims(self, records)
 
     def to_snapshot(
         self,

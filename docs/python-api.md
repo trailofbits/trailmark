@@ -291,6 +291,12 @@ retain their own local dependency digests.
 The obsolete `GraphStore.graph_fingerprint()` helper is removed; use claim
 dependencies to assess freshness.
 `constraint_support()` lists the capabilities of all registered frontends.
+`export_claims()` returns a portable, JSON-serializable claim artifact with its
+own `claims_version=1`; it has no Trailmark version pin. `import_claims(records)`
+returns imported and duplicate counts, stale records with reasons, and orphaned
+records with inactive candidates. Imports retain attribution and downgrade claims
+to `asserted`. GraphStore and CodeGraph use frozen `ConstraintClaims` and
+`ClaimImportReport` models for these operations.
 `constraint_entails(name, parameter, predicate, *, assumptions=(), max_depth=8)`
 returns `result`, `summary_status`, `gaps`, and independent per-site decisions.
 Its bounded reasoner supports `contains` and `not(contains)` as well as finite
@@ -302,6 +308,7 @@ are never accepted automatically. Ordinary prose preconditions remain supported.
 Evidence diffs compare typed policy meaning and signature freshness, excluding
 the saved signature digest itself. Re-attesting an unchanged policy against an
 updated signature does not create annotation churn; a newly stale policy does.
+Claim diffs also retain imported producer attribution from `provenance`.
 See [Constraint annotations](constraints.md) for the grammar, assumptions, agent
 workflow, and the distinction between reviewed claims and proofs.
 

@@ -414,6 +414,13 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     # CLI output streams
     ("README.md", "Constraint annotations (unreleased)"),
     ("docs/constraints.md", "ConstraintClaim.grammar_version"),
+    ("docs/constraints.md", "Candidates are never activated automatically"),
+    ("docs/constraints.md", "Imported claims are always `asserted`"),
+    ("docs/constraints.md", "independent of the Trailmark version and snapshot format"),
+    ("docs/python-api.md", "own `claims_version=1`"),
+    ("docs/graph-model.md", "immutable `ClaimProvenance` records"),
+    ("docs/skills-compatibility.md", "import never activates a candidate"),
+    ("README.md", "Export portable claim files with named-root evidence"),
     ("docs/constraints.md", "Schema and provenance validation"),
     ("docs/constraints.md", "unsatisfiable_incoming_constraint"),
     ("docs/constraints.md", "semantic contradictions such as `length == 35`"),
@@ -423,6 +430,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("README.md", "retain typed preconditions with signature freshness"),
     ("docs/python-api.md", "independent per-site decisions"),
     ("docs/python-api.md", "compare typed policy meaning and signature freshness"),
+    ("docs/python-api.md", "Claim diffs also retain imported producer attribution"),
     ("docs/graph-model.md", "`Annotation.requirement` optionally holds"),
     ("docs/skills-compatibility.md", "Check for `stale` policies after signature changes"),
     ("docs/constraints.md", "portable `source_key`"),
@@ -1398,6 +1406,9 @@ def test_constraint_guide_example_saves_only_conditional_evidence(
     assert namespace["summary"]["status"] == "conditional"
     assert len(namespace["summary"]["predicate"]["terms"]) == 3
     assert namespace["optional_summary"]["status"] == "unknown"
+    portable = _code_block_after("docs/constraints.md", "## Portable claim files", "python")
+    exec(compile(portable, "portable-claim-guide", "exec"), namespace)  # noqa: S102
+    assert namespace["report"]["imported"] == 1
     entailment = _code_block_after(
         "docs/constraints.md", "reviewed assumptions have been supplied", "python"
     )

@@ -59,6 +59,8 @@ that are reachable from user input.
   each incoming route's predicate, assumptions and gaps, with proposed assumptions
   for review. Compare explicit policies with bounded entailment, including
   substring exclusion, and retain typed preconditions with signature freshness.
+  Export portable claim files with named-root evidence and import them with explicit
+  stale and orphan reports.
   See [constraint annotations](https://github.com/trailofbits/trailmark/blob/main/docs/constraints.md).
 - **Exception evidence.** Inspect source-located throws, rethrows, handlers and
   cleanup syntax with `exception_events()`; unknown thrown operands remain

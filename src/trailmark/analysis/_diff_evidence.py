@@ -286,6 +286,7 @@ class _Context:
             ),
             "assumptions": sorted((self.reference(item) for item in claim.assumptions), key=_key),
             "justification": claim.justification,
+            "provenance": _value(claim.provenance),
             "grammar_version": claim.grammar_version,
             "active": not reasons,
             "stale_reasons": reasons,

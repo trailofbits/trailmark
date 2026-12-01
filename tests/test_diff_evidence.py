@@ -15,6 +15,7 @@ from trailmark.models import (
     Annotation,
     AnnotationKind,
     ArgumentRef,
+    ClaimProvenance,
     CodeGraph,
     CodeUnit,
     ConstraintBoolean,
@@ -47,6 +48,29 @@ def test_evidence_encoding_uses_linear_bounded_work() -> None:
         assert visits > 0
         work.append(visits)
     assert work[1] <= 5 * work[0]
+
+
+def test_imported_producer_attribution_remains_visible_in_evidence_diffs(tmp_path: Path) -> None:
+    before, after = _engine(tmp_path / "before", calls=1), _engine(tmp_path / "after", calls=1)
+    for engine in (before, after):
+        _claims(engine, ("safe",))
+    graph = after._store._graph
+    annotation = graph.annotations["app:caller"][0]
+    assert annotation.constraint is not None
+    graph.annotations["app:caller"] = [
+        replace(
+            annotation,
+            constraint=replace(
+                annotation.constraint, provenance=(ClaimProvenance("reviewer", "reviewed"),)
+            ),
+        )
+    ]
+    delta = diff_evidence(before._store._graph, graph)["annotations"]
+    assert len(delta["added"]) == len(delta["removed"]) == 1
+    assert delta["added"][0]["constraint"]["provenance"] == [
+        {"source": "reviewer", "justification": "reviewed"}
+    ]
+    assert delta["removed"][0]["constraint"]["provenance"] == []
 
 
 def test_typed_policy_diffs_compare_meaning_and_freshness_not_saved_digests(tmp_path: Path) -> None:
