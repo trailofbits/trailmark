@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
+from trailmark.analysis.constraint_entailment import satisfiable
 from trailmark.analysis.constraint_freshness import stale_reasons
 from trailmark.models.constraints import (
     ArgumentRef,
@@ -17,9 +18,10 @@ from trailmark.models.constraints import (
     ConstraintSummary,
     ParameterBinding,
     ParameterRef,
+    SiteContribution,
 )
 from trailmark.models.edges import EdgeKind
-from trailmark.models.nodes import NodeKind
+from trailmark.models.nodes import NodeKind, SourceLocation
 
 if TYPE_CHECKING:
     from trailmark.models.graph import CodeGraph
@@ -191,11 +193,56 @@ def _bound_argument(
     return _inferred_argument(profile, site, parameter)
 
 
-class _SiteSummary(NamedTuple):
-    predicate: ConstraintExpr
-    gaps: tuple[str, ...] = ()
-    profiles: tuple[str, ...] = ()
-    site_id: str | None = None
+_UNBLOCK = {
+    "asserted_constraint_not_accepted": "accept_asserted_constraints",
+    "caller_completeness_unverified": "complete_callers",
+    "known_external_entrypoint": "exclude_external_entrypoint:{node_id}",
+    "entrypoint_evidence_unreviewed": "exclude_external_entrypoint:{node_id}",
+}
+
+
+def _unblock(
+    gaps: set[str], node_id: str, *, site: CallSite | None = None, parameter: int = 0
+) -> tuple[str, ...]:
+    values = {_UNBLOCK[gap].format(node_id=node_id) for gap in gaps & _UNBLOCK.keys()}
+    if site is not None:
+        values.update(_binding_unblock(gaps, site, parameter))
+    return tuple(sorted(values))
+
+
+def _binding_unblock(gaps: set[str], site: CallSite, parameter: int) -> set[str]:
+    values = set()
+    if (
+        "parameter_binding_unknown" in gaps
+        and parameter < len(site.arguments)
+        and site.arguments[parameter].kind not in {"unpacked", "implicit"}
+    ):
+        values.add(f"argument_mapping:{site.id}:{parameter}={parameter}")
+    if "parameter_value_conversion_unknown" in gaps:
+        values.add(f"identity_parameter_value:{site.id}:{parameter}")
+    return values
+
+
+def _contribution(
+    site: CallSite | None,
+    occurrence: tuple[str, SourceLocation | None],
+    node_id: str,
+    parameter: int,
+    predicate: ConstraintExpr,
+    *,
+    gaps: set[str],
+    claims: list[ConstraintClaim],
+) -> SiteContribution:
+    return SiteContribution(
+        site.id if site is not None else None,
+        occurrence[0],
+        occurrence[1],
+        "unknown" if predicate == ConstraintBoolean("true") else "conditional",
+        predicate,
+        gaps=tuple(sorted(gaps)),
+        unblock=_unblock(gaps, node_id, site=site, parameter=parameter),
+        claims=tuple(claims),
+    )
 
 
 def _accepted_claims(
@@ -231,33 +278,44 @@ def _site_summary(
     site: CallSite | None,
     parameter: int,
     assumptions: tuple[str, ...],
-) -> _SiteSummary:
+    *,
+    occurrence: tuple[str, SourceLocation | None],
+) -> SiteContribution:
     if (
         site is None
         or site.execution != "call"
         or set(site.gaps) - {"parameter_mapping_unverified", "unpacked_argument_mapping_unknown"}
     ):
-        return _SiteSummary(ConstraintBoolean("true"), ("incoming_call_evidence_incomplete",))
-    argument = _bound_argument(graph, node_id, site, parameter, assumptions)
-    if argument is None:
-        return _SiteSummary(
-            ConstraintBoolean("true"), _binding_gaps(graph, node_id, parameter), site_id=site.id
+        return _contribution(
+            site,
+            occurrence,
+            node_id,
+            parameter,
+            ConstraintBoolean("true"),
+            gaps={"incoming_call_evidence_incomplete"},
+            claims=[],
         )
     claims, gaps = _accepted_claims(graph, site, assumptions)
+    argument = _bound_argument(graph, node_id, site, parameter, assumptions)
+    if argument is None:
+        return _contribution(
+            site,
+            occurrence,
+            node_id,
+            parameter,
+            ConstraintBoolean("true"),
+            gaps=gaps | set(_binding_gaps(graph, node_id, parameter)),
+            claims=claims,
+        )
     predicate = _combine(
         "and", [_project(claim.predicate, argument, parameter)[0] for claim in claims]
     )
-    if predicate == ConstraintBoolean("false"):
+    if satisfiable(predicate) == "no":
         gaps.add("unsatisfiable_incoming_constraint")
         predicate = ConstraintBoolean("true")
     elif predicate == ConstraintBoolean("true"):
         gaps.add("unconstrained_incoming_argument")
-    return _SiteSummary(
-        predicate,
-        tuple(sorted(gaps)),
-        tuple(sorted({claim.semantics for claim in claims})),
-        site.id,
-    )
+    return _contribution(site, occurrence, node_id, parameter, predicate, gaps=gaps, claims=claims)
 
 
 def _summary_gaps(
@@ -314,10 +372,17 @@ def summarize(
     }
     indexed = {(site.caller_id, site.location): site for site in graph.call_sites.values()}
     contributions = [
-        _site_summary(graph, node_id, indexed.get(occurrence), parameter, assumptions)
+        _site_summary(
+            graph,
+            node_id,
+            indexed.get(occurrence),
+            parameter,
+            assumptions,
+            occurrence=occurrence,
+        )
         for occurrence in sorted(occurrences, key=repr)
     ]
-    profiles = {profile for result in contributions for profile in result.profiles}
+    profiles = {claim.semantics for result in contributions for claim in result.claims}
     global_gaps = _summary_gaps(graph, node_id, bool(occurrences), profiles, assumptions)
     gaps = global_gaps | {gap for result in contributions for gap in result.gaps}
     alternatives = [result.predicate for result in contributions]
@@ -330,7 +395,14 @@ def summarize(
         predicate,
         assumptions,
         tuple(sorted(gaps)),
-        tuple(result.site_id for result in contributions if result.site_id is not None),
+        tuple(result.call_site_id for result in contributions if result.call_site_id is not None),
         tuple(sorted(profiles)),
         "unknown" if predicate == ConstraintBoolean("true") else "conditional",
+        sites=tuple(contributions),
+        unblock=tuple(
+            sorted(
+                set(_unblock(global_gaps, node_id))
+                | {name for result in contributions for name in result.unblock}
+            )
+        ),
     )

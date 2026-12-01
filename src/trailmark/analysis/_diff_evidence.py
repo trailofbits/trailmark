@@ -9,9 +9,14 @@ from dataclasses import asdict, fields, is_dataclass
 from enum import Enum
 from typing import Any, cast
 
-from trailmark.analysis.constraint_freshness import stale_reasons
+from trailmark.analysis.constraint_freshness import signature_digest, stale_reasons
 from trailmark.models.annotations import Annotation
-from trailmark.models.constraints import CallArgument, CallSite, ConstraintClaim
+from trailmark.models.constraints import (
+    CallArgument,
+    CallSite,
+    ConstraintClaim,
+    ConstraintRequirement,
+)
 from trailmark.models.edges import CodeEdge, EdgeKind
 from trailmark.models.entrypoints import EntrypointEvidence
 from trailmark.models.graph import CodeGraph
@@ -286,6 +291,17 @@ class _Context:
             "stale_reasons": reasons,
         }
 
+    def requirement(self, owner: str, policy: ConstraintRequirement) -> dict[str, Any]:
+        return {
+            "parameter": policy.parameter,
+            "predicate": _value(policy.predicate),
+            "semantics": policy.semantics,
+            "assumptions": sorted((self.reference(item) for item in policy.assumptions), key=_key),
+            "grammar_version": policy.grammar_version,
+            "stale": owner not in self.graph.nodes
+            or policy.signature_sha256 != signature_digest(self.graph, owner),
+        }
+
     def annotation(self, owner: str, annotation: Annotation) -> dict[str, Any]:
         return {
             "node": self.node(owner),
@@ -294,6 +310,9 @@ class _Context:
             "source": annotation.source,
             "constraint": self.claim(owner, annotation.constraint)
             if annotation.constraint is not None
+            else None,
+            "requirement": self.requirement(owner, annotation.requirement)
+            if annotation.requirement is not None
             else None,
         }
 

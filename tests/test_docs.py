@@ -417,11 +417,25 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/constraints.md", "Schema and provenance validation"),
     ("docs/constraints.md", "unsatisfiable_incoming_constraint"),
     ("docs/constraints.md", "semantic contradictions such as `length == 35`"),
+    ("docs/constraints.md", "Every feasible incoming alternative must agree"),
+    ("docs/constraints.md", "at most 64 conjunctions"),
+    ("docs/constraints.md", "Saved policy assumptions are never accepted automatically"),
+    ("README.md", "retain typed preconditions with signature freshness"),
+    ("docs/python-api.md", "independent per-site decisions"),
+    ("docs/python-api.md", "compare typed policy meaning and signature freshness"),
+    ("docs/graph-model.md", "`Annotation.requirement` optionally holds"),
+    ("docs/skills-compatibility.md", "Check for `stale` policies after signature changes"),
     ("docs/constraints.md", "portable `source_key`"),
     ("docs/constraints.md", "Portable IDs do not transfer"),
     ("docs/constraints.md", "refresh topology and call-site binding indexes"),
     ("docs/constraints.md", "canonical JSON without absolute paths"),
     ("docs/constraints.md", "entrypoint_evidence_unreviewed"),
+    ("docs/constraints.md", "Each `SiteContribution` records"),
+    ("README.md", "each incoming route's predicate, assumptions and gaps"),
+    ("docs/constraints.md", "Mapping proposals require particular care with receivers"),
+    ("docs/python-api.md", "`unblock` proposes explicit assumptions for review and reuse"),
+    ("docs/graph-model.md", "immutable `SiteContribution` records"),
+    ("docs/skills-compatibility.md", "review its proposed `unblock` assumptions"),
     ("docs/constraints.md", "without hashing the entire graph"),
     ("docs/python-api.md", "omits the former `graph_fingerprint` field"),
     ("docs/python-api.md", "one-based occurrence ordinal"),
@@ -1384,6 +1398,11 @@ def test_constraint_guide_example_saves_only_conditional_evidence(
     assert namespace["summary"]["status"] == "conditional"
     assert len(namespace["summary"]["predicate"]["terms"]) == 3
     assert namespace["optional_summary"]["status"] == "unknown"
+    entailment = _code_block_after(
+        "docs/constraints.md", "reviewed assumptions have been supplied", "python"
+    )
+    exec(compile(entailment, "constraint-entailment-guide", "exec"), namespace)  # noqa: S102
+    assert namespace["decision"]["result"] == "yes"
 
 
 @pytest.mark.mutation_fast

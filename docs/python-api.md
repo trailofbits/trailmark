@@ -284,11 +284,24 @@ freshness and `stale_reasons`. Claims use portable `ClaimDependencies` digests f
 their occurrence, target bindings and target signatures, preserving unchanged
 claims across unrelated file edits. `constraint_summary(name, parameter, assumptions=())` returns a
 conditional or unknown summary for a zero-based parameter index.
+Its `sites` retain each incoming route's predicate, accepted claims and gaps;
+`unblock` proposes explicit assumptions for review and reuse.
 The unreleased summary shape omits the former `graph_fingerprint` field; claims
 retain their own local dependency digests.
 The obsolete `GraphStore.graph_fingerprint()` helper is removed; use claim
 dependencies to assess freshness.
 `constraint_support()` lists the capabilities of all registered frontends.
+`constraint_entails(name, parameter, predicate, *, assumptions=(), max_depth=8)`
+returns `result`, `summary_status`, `gaps`, and independent per-site decisions.
+Its bounded reasoner supports `contains` and `not(contains)` as well as finite
+sets, intervals, affixes and charsets. An unsupported implication stays `unknown`.
+`annotate_precondition(...)` saves a typed parameter policy and signature digest;
+`check_preconditions(name, *, assumptions=(), max_depth=8)` returns its status and
+per-site decisions. Changed signatures yield `stale`. Saved policy assumptions
+are never accepted automatically. Ordinary prose preconditions remain supported.
+Evidence diffs compare typed policy meaning and signature freshness, excluding
+the saved signature digest itself. Re-attesting an unchanged policy against an
+updated signature does not create annotation churn; a newly stale policy does.
 See [Constraint annotations](constraints.md) for the grammar, assumptions, agent
 workflow, and the distinction between reviewed claims and proofs.
 

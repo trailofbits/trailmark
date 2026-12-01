@@ -71,6 +71,13 @@ def _validate_signature_depth(parameters: tuple[Parameter, ...]) -> None:
         pending.extend((argument, depth + 1) for argument in reference.generic_args)
 
 
+def signature_digest(graph: CodeGraph, node_id: str) -> str:
+    """Capture one known declaration's kind, parameters and binding profile."""
+    if node_id not in graph.nodes:
+        raise ValueError("Unknown precondition declaration")
+    return _digest(_signature(graph, node_id))
+
+
 def claim_dependencies(
     graph: CodeGraph, site: CallSite, *, edges: Sequence[CodeEdge] | None = None
 ) -> ClaimDependencies:
