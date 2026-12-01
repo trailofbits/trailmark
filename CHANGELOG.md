@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show analysis progress on terminals and provide `--no-progress` to disable it (#233).
+
 - Resolve C++ same-class calls despite forward declarations and through anonymous
   namespace owners in the same file. Prefer type definitions to later forward
   declarations through shared insertion, including C and C++ enums.
@@ -19,6 +21,12 @@
   reject predicates whose literal sorts cannot describe a sequence slice.
 - Give call sites portable identities based on named roots and relative files.
   Reuse graph fingerprints for constraint operations while detecting context edits.
+
+### Performance
+
+- Reuse C++ parse trees and syntax queries, streamline native scope and declaration
+  indexes, and reduce Python analysis overhead (#231, #232, #234, #235).
+  Graph output is unchanged.
 
 ## 0.9.1 (2026-11-24)
 

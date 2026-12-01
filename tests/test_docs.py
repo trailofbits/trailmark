@@ -289,6 +289,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/python-api.md", "ignore stale members left in the mutable `CodeGraph`"),
     ("docs/cli.md", "Distinct graph nodes receive distinct Mermaid identifiers"),
     ("docs/roadmap.md", "These corrections do not close the wider language audit backlog"),
+    ("docs/roadmap.md", "Version 0.8.0 shipped fixes"),
+    ("docs/roadmap.md", "current mutation gate runs across 32 shards"),
     ("docs/graph-model.md", "Specification references do not become calls"),
     (
         "docs/graph-model.md",
