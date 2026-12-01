@@ -27,7 +27,10 @@ Selected dependency roots and effective exclusions are exposed by
   `QueryEngine.parse_diagnostics()` or strict parsing for grammar/coverage checks.
   No diagnostics does not establish feature completeness.
 - Native structural diffs include `source_coverage.before` and `.after` and
-  signature/type/attribute changes. Confidence changes appear as an edge removal
+  signature/type/attribute changes, plus annotation, named-subgraph, call-site,
+  parse-diagnostic and entrypoint-evidence sections. Evidence uses portable
+  source identities and occurrence ordinals; repeated identical calls remain
+  distinct. Confidence changes appear as an edge removal
   and addition. Strict validators must accept the complete current output;
   dropping unfamiliar fields would hide security-relevant differences.
 - Rebuild both snapshots with the same Trailmark version and language selection.

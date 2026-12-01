@@ -43,7 +43,8 @@ that are reachable from user input.
   retain blast-radius, privilege-boundary and taint annotations and subgraphs.
 - **Structural diffs.** Compare saved snapshots, directories or git refs and report added or
   removed declarations, signature and type changes, call-edge confidence changes,
-  and entrypoints.
+  and entrypoints. Evidence diffs also track annotations, named subgraphs, call
+  occurrences, parse diagnostics and entrypoint evidence across checkout paths.
 - **Diagrams.** Mermaid call graphs, class hierarchies, module dependencies,
   containment views, complexity maps, and entrypoint-to-target flows.
 - **Findings on the graph.** Import SARIF and weAudit results, attach your own

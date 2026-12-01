@@ -19,6 +19,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from trailmark.analysis._diff_evidence import diff_evidence
 from trailmark.models.annotations import EntrypointTag
 from trailmark.models.edges import CodeEdge
 from trailmark.models.graph import CodeGraph
@@ -37,6 +38,9 @@ def compute_diff(before: CodeGraph, after: CodeGraph) -> dict[str, Any]:
           and confidence. A confidence change is a removal and an addition.
         - ``entrypoints``: ``{added, removed, modified}`` entrypoint entries
           with trust/asset before/after.
+        - ``annotations``, ``call_sites``, ``parse_diagnostics``,
+          ``entrypoint_evidence``: portable semantic multiset changes.
+        - ``subgraphs``: membership changes and named-set creation/deletion.
     """
     return {
         "source_coverage": {
@@ -47,6 +51,7 @@ def compute_diff(before: CodeGraph, after: CodeGraph) -> dict[str, Any]:
         "nodes": _diff_nodes(before, after),
         "edges": _diff_edges(before, after),
         "entrypoints": _diff_entrypoints(before, after),
+        **diff_evidence(before, after),
     }
 
 
@@ -94,51 +99,38 @@ def _unit_summary(unit: CodeUnit) -> dict[str, Any]:
     }
 
 
+def _unit_properties(unit: CodeUnit) -> dict[str, Any]:
+    return {
+        "name": unit.name,
+        "kind": unit.kind.value,
+        "origin": unit.origin.value,
+        "cyclomatic_complexity": unit.cyclomatic_complexity,
+        "parameters": [parameter.name for parameter in unit.parameters],
+        **_signature(unit),
+        "attributes": dict(unit.attributes),
+        "exception_events": _exception_events(unit),
+        "line_span": max(0, unit.location.end_line - unit.location.start_line + 1),
+    }
+
+
 def _compare_units(before: CodeUnit, after: CodeUnit) -> dict[str, Any]:
-    changes: dict[str, Any] = {}
-    for field in ("name", "kind", "origin"):
-        b_value = getattr(before, field)
-        a_value = getattr(after, field)
-        if b_value != a_value:
-            changes[field] = {
-                "before": b_value if field == "name" else b_value.value,
-                "after": a_value if field == "name" else a_value.value,
-            }
-    if before.cyclomatic_complexity != after.cyclomatic_complexity:
-        changes["cyclomatic_complexity"] = {
-            "before": before.cyclomatic_complexity,
-            "after": after.cyclomatic_complexity,
-        }
-    b_params = tuple(p.name for p in before.parameters)
-    a_params = tuple(p.name for p in after.parameters)
-    if b_params != a_params:
-        changes["parameters"] = {"before": list(b_params), "after": list(a_params)}
-    b_signature, a_signature = _signature(before), _signature(after)
-    for field, b_value in b_signature.items():
-        a_value = a_signature[field]
-        if b_value != a_value:
-            changes[field] = {"before": b_value, "after": a_value}
-    b_attributes, a_attributes = dict(before.attributes), dict(after.attributes)
-    if b_attributes != a_attributes:
-        changes["attributes"] = {"before": b_attributes, "after": a_attributes}
-    before_events = _exception_events(before)
-    after_events = _exception_events(after)
-    if before_events != after_events:
-        changes["exception_events"] = {"before": before_events, "after": after_events}
-    b_span = max(0, before.location.end_line - before.location.start_line + 1)
-    a_span = max(0, after.location.end_line - after.location.start_line + 1)
-    if b_span != a_span:
-        changes["line_span"] = {"before": b_span, "after": a_span}
-    return changes
+    old, new = _unit_properties(before), _unit_properties(after)
+    return {
+        field: {"before": value, "after": new[field]}
+        for field, value in old.items()
+        if value != new[field]
+    }
 
 
-def _type_summary(ref: TypeRef | None) -> dict[str, Any] | None:
+def _type_summary(ref: TypeRef | None, *, depth: int = 0) -> dict[str, Any] | None:
     if ref is None:
         return None
+    if depth > 128:
+        raise ValueError("Diff type nesting exceeds 128")
     return {
         "name": ref.name,
         "module": ref.module,
-        "generic_args": [_type_summary(arg) for arg in ref.generic_args],
+        "generic_args": [_type_summary(arg, depth=depth + 1) for arg in ref.generic_args],
     }
 
 
@@ -231,92 +223,88 @@ def _ep_summary(tag: EntrypointTag) -> dict[str, Any]:
     }
 
 
+def _format_summary(summary: dict[str, Any]) -> str:
+    lines = ["Summary:"] if summary else []
+    for key in ("nodes", "edges", "entrypoints"):
+        if key in summary:
+            result = summary[key]
+            lines.append(f"  {key}: {result['before']} -> {result['after']} ({result['delta']:+})")
+    return "\n".join(lines)
+
+
+def _format_nodes(nodes: dict[str, Any]) -> str:
+    sections = []
+    for operation, sign in (("added", "+"), ("removed", "-"), ("modified", "~")):
+        records = nodes.get(operation, [])
+        if not records:
+            continue
+        lines = [f"{operation.title()} nodes ({len(records)}):"]
+        lines.extend(_format_node(record, sign) for record in records[:20])
+        if len(records) > 20:
+            lines.append(f"  ... and {len(records) - 20} more")
+        sections.append("\n".join(lines))
+    return "\n\n".join(sections)
+
+
+def _format_node(record: dict[str, Any], sign: str) -> str:
+    if sign != "~":
+        return f"  {sign} {record['id']}  ({record['kind']}, {record['file']})"
+    text = f"  ~ {record['id']}  ({', '.join(record['changes'])})"
+    complexity = record["changes"].get("cyclomatic_complexity")
+    if complexity:
+        text += f"\n      complexity: {complexity['before']} -> {complexity['after']}"
+    return text
+
+
+def _format_entrypoints(entrypoints: dict[str, Any]) -> str:
+    lines = []
+    for operation, sign in (("added", "+"), ("removed", "-")):
+        for record in entrypoints.get(operation, []):
+            lines.append(
+                f"  {sign} entrypoint {record['id']}  "
+                f"({record['kind']}, trust={record['trust_level']}, asset={record['asset_value']})"
+            )
+    for record in entrypoints.get("modified", []):
+        lines.append(f"  ~ entrypoint {record['id']}")
+        for field, label in (("trust_level", "trust"), ("asset_value", "asset")):
+            if record["before"][field] != record["after"][field]:
+                lines.append(
+                    f"      {label}: {record['before'][field]} -> {record['after'][field]}"
+                )
+    return "\n".join(["Attack surface:", *lines]) if lines else ""
+
+
+def _format_evidence(diff: dict[str, Any]) -> str:
+    lines = []
+    sections = (
+        ("edges", "Edges"),
+        ("annotations", "Annotations"),
+        ("call_sites", "Call sites"),
+        ("parse_diagnostics", "Parse diagnostics"),
+        ("entrypoint_evidence", "Entrypoint evidence"),
+    )
+    for key, label in sections:
+        records = diff.get(key, {})
+        added, removed = len(records.get("added", [])), len(records.get("removed", []))
+        if added or removed:
+            lines.append(f"{label}: +{added}  -{removed}")
+    for name, records in sorted(diff.get("subgraphs", {}).items()):
+        state = " (created)" if records["created"] else " (deleted)" if records["deleted"] else ""
+        lines.append(
+            f"Subgraph {name}{state}: +{len(records['added'])}  -{len(records['removed'])}"
+        )
+    return "\n".join(lines)
+
+
 def format_diff(diff: dict[str, Any]) -> str:
-    """Render a structured diff as a human-readable report."""
-    lines: list[str] = []
-
-    summary = diff.get("summary_delta", {})
-    if summary:
-        lines.append("Summary:")
-        for key in ("nodes", "edges", "entrypoints"):
-            if key in summary:
-                s = summary[key]
-                sign = "+" if s["delta"] >= 0 else ""
-                lines.append(f"  {key}: {s['before']} -> {s['after']} ({sign}{s['delta']})")
-        lines.append("")
-
-    nodes = diff.get("nodes", {})
-    added_nodes = nodes.get("added", [])
-    removed_nodes = nodes.get("removed", [])
-    modified_nodes = nodes.get("modified", [])
-
-    if added_nodes:
-        lines.append(f"Added nodes ({len(added_nodes)}):")
-        for n in added_nodes[:20]:
-            lines.append(f"  + {n['id']}  ({n['kind']}, {n['file']})")
-        if len(added_nodes) > 20:
-            lines.append(f"  ... and {len(added_nodes) - 20} more")
-        lines.append("")
-
-    if removed_nodes:
-        lines.append(f"Removed nodes ({len(removed_nodes)}):")
-        for n in removed_nodes[:20]:
-            lines.append(f"  - {n['id']}  ({n['kind']}, {n['file']})")
-        if len(removed_nodes) > 20:
-            lines.append(f"  ... and {len(removed_nodes) - 20} more")
-        lines.append("")
-
-    if modified_nodes:
-        lines.append(f"Modified nodes ({len(modified_nodes)}):")
-        for m in modified_nodes[:20]:
-            changes = ", ".join(m["changes"].keys())
-            lines.append(f"  ~ {m['id']}  ({changes})")
-            if "cyclomatic_complexity" in m["changes"]:
-                cc = m["changes"]["cyclomatic_complexity"]
-                lines.append(f"      complexity: {cc['before']} -> {cc['after']}")
-        if len(modified_nodes) > 20:
-            lines.append(f"  ... and {len(modified_nodes) - 20} more")
-        lines.append("")
-
-    eps = diff.get("entrypoints", {})
-    added_eps = eps.get("added", [])
-    removed_eps = eps.get("removed", [])
-    modified_eps = eps.get("modified", [])
-
-    if added_eps or removed_eps or modified_eps:
-        lines.append("Attack surface:")
-        for ep in added_eps:
-            lines.append(
-                f"  + entrypoint {ep['id']}  "
-                f"({ep['kind']}, trust={ep['trust_level']}, asset={ep['asset_value']})"
-            )
-        for ep in removed_eps:
-            lines.append(
-                f"  - entrypoint {ep['id']}  "
-                f"({ep['kind']}, trust={ep['trust_level']}, asset={ep['asset_value']})"
-            )
-        for m in modified_eps:
-            lines.append(f"  ~ entrypoint {m['id']}")
-            if m["before"]["trust_level"] != m["after"]["trust_level"]:
-                lines.append(
-                    f"      trust: {m['before']['trust_level']} -> {m['after']['trust_level']}"
-                )
-            if m["before"]["asset_value"] != m["after"]["asset_value"]:
-                lines.append(
-                    f"      asset: {m['before']['asset_value']} -> {m['after']['asset_value']}"
-                )
-        lines.append("")
-
-    edges = diff.get("edges", {})
-    added_edges = edges.get("added", [])
-    removed_edges = edges.get("removed", [])
-    if added_edges or removed_edges:
-        lines.append(f"Edges: +{len(added_edges)}  -{len(removed_edges)}")
-        lines.append("")
-
-    if not lines:
-        return "No structural changes."
-    return "\n".join(lines).rstrip()
+    """Render structural and semantic evidence changes as a human-readable report."""
+    sections = [
+        _format_summary(diff.get("summary_delta", {})),
+        _format_nodes(diff.get("nodes", {})),
+        _format_entrypoints(diff.get("entrypoints", {})),
+        _format_evidence(diff),
+    ]
+    return "\n\n".join(section for section in sections if section) or "No structural changes."
 
 
 @contextmanager
