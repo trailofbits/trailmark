@@ -284,6 +284,8 @@ freshness and `stale_reasons`. Claims use portable `ClaimDependencies` digests f
 their occurrence, target bindings and target signatures, preserving unchanged
 claims across unrelated file edits. `constraint_summary(name, parameter, assumptions=())` returns a
 conditional or unknown summary for a zero-based parameter index.
+Its `sites` retain each incoming route's predicate, accepted claims and gaps;
+`unblock` proposes explicit assumptions for review and reuse.
 The unreleased summary shape omits the former `graph_fingerprint` field; claims
 retain their own local dependency digests.
 The obsolete `GraphStore.graph_fingerprint()` helper is removed; use claim

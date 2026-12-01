@@ -177,8 +177,36 @@ bytes as lowercase hexadecimal. The `source_encoding_unverified` gap prevents
 callee summaries from treating this display as verified text.
 
 Summaries return `conditional` or `unknown`, their assumptions and gaps, the
-participating site IDs and semantics profiles. There is no
-unconditional proof status. No automatic inference pass runs in this milestone.
+participating site IDs, semantics profiles, per-site `sites`, and proposed
+`unblock` assumptions. There is no unconditional proof status. No automatic
+inference pass runs in this milestone.
+
+Each `SiteContribution` records the call-site ID, caller, location, status,
+projected parameter predicate, gaps, proposed assumptions, and accepted claims.
+Each record also exposes an empty `forwarded` tuple.
+A missing occurrence keeps its incoming caller and edge location
+with `call_site_id=None` and an explicit evidence gap. One unconstrained route
+remains visible beside constrained routes and keeps the overall result unknown.
+The flat `gaps` field remains the union of site and callee-level gaps.
+
+`unblock` lists assumptions that could resolve recorded gaps; the engine never
+accepts them automatically. Review each attestation before passing it back to
+`constraint_summary(..., assumptions=...)`.
+
+| Gap | Proposed assumption |
+| --- | --- |
+| `parameter_binding_unknown` | `argument_mapping:SITE:p=i`, proposing `i=p` when that explicit operand exists |
+| `parameter_value_conversion_unknown` | `identity_parameter_value:SITE:p` |
+| `asserted_constraint_not_accepted` | `accept_asserted_constraints` |
+| `caller_completeness_unverified` | `complete_callers` |
+| `known_external_entrypoint` or `entrypoint_evidence_unreviewed` | `exclude_external_entrypoint:NODE` |
+
+Mapping proposals require particular care with receivers, named arguments and
+defaults; edit the operand index when the proposed source-order mapping is
+inaccurate. Missing or unpacked operands can leave gaps with no valid proposal.
+Stale or absent source evidence requires renewed evidence rather than an
+assumption. Adding a proposed assumption alone does not guarantee a useful
+summary: other routes or gaps can still leave it unknown.
 
 ## Identity and persistence
 

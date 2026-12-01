@@ -82,6 +82,8 @@ dependencies and cited source evidence; it does not establish semantic truth or
 current filesystem contents. Inspect `stale_reasons` before reusing a claim.
 External-entry candidates produce `entrypoint_evidence_unreviewed` in summaries
 without invalidating unrelated call-site claims.
+Inspect each summary's `sites` and review its proposed `unblock` assumptions;
+the engine never adopts those assumptions automatically.
 Automatic constraint inference is not supported in this milestone.
 
 ## Finding and state workflows
