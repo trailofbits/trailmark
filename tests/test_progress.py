@@ -21,6 +21,27 @@ from trailmark.source_policy import SourcePolicy, SourceRoot
 pytestmark = pytest.mark.mutation_fast
 
 
+# Reject a broken stop condition before an integration test joins a real worker.
+@pytest.mark.parametrize(
+    ("wait_results", "expected_frames"),
+    [
+        pytest.param([False, False, True], 2, id="idle-refreshes"),
+        pytest.param([True], 0, id="already-stopped"),
+    ],
+)
+def test_spinner_refreshes_while_work_is_silent(
+    wait_results: list[bool], expected_frames: int
+) -> None:
+    display = _ProgressDisplay(StringIO())
+    display.stopped = Mock()
+    display.stopped.wait.side_effect = wait_results
+    display.render = Mock()
+
+    display.run()
+
+    assert display.render.call_count == expected_frames
+
+
 @pytest.mark.parametrize(
     "terminal,disabled,term,visible",
     [
@@ -138,17 +159,6 @@ def test_spinner_animates_and_fits_terminal_without_control_characters(
     assert len(stderr.getvalue().split("\r")[-1]) == 14
     display.clear()
     assert stderr.getvalue().endswith("\r" + " " * 14 + "\r")
-
-
-def test_spinner_refreshes_while_work_is_silent() -> None:
-    display = _ProgressDisplay(StringIO())
-    display.stopped = Mock()
-    display.stopped.wait.side_effect = [False, False, True]
-    display.render = Mock()
-
-    display.run()
-
-    assert display.render.call_count == 2
 
 
 def test_analysis_reports_selected_files_and_post_parse_phases(tmp_path: Path) -> None:
