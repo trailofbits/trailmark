@@ -48,6 +48,7 @@ def _evaluate(expression: ConstraintExpr, values: tuple[bool, ...]) -> bool:
         index = subject.parameter if isinstance(subject, ParameterRef) else subject.index
         assert index is not None
         return values[index] == expression.values[0].value
+    assert isinstance(expression, ConstraintBoolean)
     if expression.operation in {"true", "false"}:
         return expression.operation == "true"
     results = [_evaluate(term, values) for term in expression.terms]

@@ -35,7 +35,8 @@ def _atom(expression: ConstraintExpr) -> Atom | None:
     if isinstance(expression, ConstraintPredicate):
         return Atom(expression)
     if (
-        expression.operation == "not"
+        isinstance(expression, ConstraintBoolean)
+        and expression.operation == "not"
         and isinstance(expression.terms[0], ConstraintPredicate)
         and expression.terms[0].operation == "contains"
     ):

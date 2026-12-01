@@ -281,11 +281,17 @@ Annotation kinds are `assumption`, `precondition`, `postcondition`,
 current target bindings, and explicit gaps. `annotate_constraint(...)` saves a
 source-bound predicate claim; `constraints_of(name)` includes snapshot-relative
 freshness and `stale_reasons`. Claims use portable `ClaimDependencies` digests for
-their occurrence, target bindings and target signatures, preserving unchanged
-claims across unrelated file edits. `constraint_summary(name, parameter, assumptions=())` returns a
+their occurrence, target bindings, and caller plus target signatures, preserving unchanged
+claims across unrelated file edits.
+`constraint_summary(name, parameter, *, assumptions=(), max_depth=8)` returns a
 conditional or unknown summary for a zero-based parameter index.
 Its `sites` retain each incoming route's predicate, accepted claims and gaps;
 `unblock` proposes explicit assumptions for review and reuse.
+`ParameterForward(ArgumentRef(i), p)` records reviewed value transfer from a caller
+parameter. Each upstream wrapper requires `complete_callers:NODE_ID`;
+`sites[*].forwarded` contains flat `ForwardedSummary` receipts. The shared
+`max_depth` range is 0 through 32, with explicit depth, cycle and predicate-size
+gaps. Caller declaration changes invalidate dependent forwarding claims.
 The unreleased summary shape omits the former `graph_fingerprint` field; claims
 retain their own local dependency digests.
 The obsolete `GraphStore.graph_fingerprint()` helper is removed; use claim

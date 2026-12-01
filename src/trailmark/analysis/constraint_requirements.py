@@ -17,21 +17,12 @@ from trailmark.models.constraints import (
     SiteEntailment,
     validate_parameter_predicate,
 )
+from trailmark.models.constraints import (
+    validate_summary_options as validate_options,
+)
 
 if TYPE_CHECKING:
     from trailmark.models.graph import CodeGraph
-
-
-def validate_options(assumptions: tuple[str, ...], max_depth: int) -> None:
-    """Check query options even when no typed policy was attached."""
-    if type(max_depth) is not int or not 0 <= max_depth <= 32:
-        raise ValueError("Constraint max_depth must be an integer from 0 through 32")
-    if (
-        not isinstance(assumptions, tuple)
-        or any(not isinstance(value, str) or not value.strip() for value in assumptions)
-        or len(set(assumptions)) != len(assumptions)
-    ):
-        raise ValueError("Summary assumptions must be distinct nonempty names")
 
 
 def validate_requirement(
@@ -73,8 +64,9 @@ def _check_current(
     node_id: str,
     requirement: ConstraintRequirement,
     assumptions: tuple[str, ...],
+    max_depth: int,
 ) -> ConstraintEntailment:
-    summary = summarize(graph, node_id, requirement.parameter, assumptions)
+    summary = summarize(graph, node_id, requirement.parameter, assumptions, max_depth=max_depth)
     if not set(requirement.assumptions) <= set(assumptions):
         return _unmet_requirement(summary, "precondition_assumptions_unsatisfied")
     if set(summary.semantics) - {requirement.semantics}:
@@ -111,7 +103,7 @@ def check_preconditions(
                 gaps=("signature_changed",),
             )
         else:
-            entailment = _check_current(graph, node_id, requirement, assumptions)
+            entailment = _check_current(graph, node_id, requirement, assumptions, max_depth)
             result = PreconditionCheck(
                 annotation.description,
                 annotation.source,
