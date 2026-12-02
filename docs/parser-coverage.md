@@ -642,7 +642,7 @@ give it the wrong name:
 
 | Source pattern | Current limitation | Workaround |
 | --- | --- | --- |
-| C++ inline `bool Read(int n) REQUIRES(!mu) { ... }` | A trailing annotation macro can split the method and create a bogus function named after a macro argument. C++ and Objective-C can also lose annotated C-style functions. | Use a separate view with the known annotation expanded, or preprocess with the project's compiler configuration. |
+| C++ inline `bool Read(int n) REQUIRES(!mu) { ... }` | C++ and Objective-C recover bounded uppercase trailing annotations, including bare markers; arbitrary declaration macros remain unexpanded. | Check recovery provenance and original diagnostics; preprocess unsupported forms with the project's compiler configuration. |
 | `#ifdef` and `#else` arms each open `{`, with a shared closing `}` | C++ and Objective-C can lose the enclosing function and all of its calls. | Preprocess and analyze each relevant build configuration separately. |
 | `#define APP_MAIN int main(...)`, followed by `APP_MAIN { ... }` | An unexpanded signature can hide both `main` and its entrypoint status. | Expand a proven local definition in a separate view, or preprocess with the project's compiler configuration. |
 
@@ -651,6 +651,24 @@ These correspond to [#222](https://github.com/trailofbits/trailmark/issues/222),
 [#226](https://github.com/trailofbits/trailmark/issues/226). Better grammar recovery
 may help, but a syntax parser cannot infer arbitrary macro expansions or which
 compiler configuration applies.
+
+C++ and Objective-C recover uppercase trailing annotations after a function's
+parameter list or trailing qualifiers, before its body, semicolon, constructor
+initializer, pure-virtual initializer, or trailing return type. This includes
+header-defined annotations and bare markers such as `NO_THREAD_SAFETY_ANALYSIS`.
+A same-file definition with anything beyond empty text, `__attribute__`,
+`__declspec`, or `[[...]]` attributes revokes positional recovery for that name;
+so does `#undef`. Accepted definition bodies are limited to 16 KiB.
+Function-body calls are never removed as annotations.
+Recovery requires an error-free declaration after omission and preserves physical
+source offsets. Macro arguments are limited to 4 KiB and 32 parenthesis levels;
+verification uses at most four reparses. Modules retain each marker's original
+byte span and `trailing_annotation` role in `cpp_declaration_markers` or
+`objc_declaration_markers`. Original diagnostics remain visible, so `--strict`
+still rejects recovered C++ and Objective-C source. C's native support for the
+simple trailing-annotation free-function forms is unchanged. Rebuild affected
+graphs: bogus macro-argument function IDs now use the source declaration's name
+and owner.
 
 C already recovers some split-brace functions through at most 64 syntactic
 profiles, retaining `conditional_source`, uncertain calls, profile provenance,

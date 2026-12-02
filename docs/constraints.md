@@ -410,6 +410,27 @@ claims between parses; a fresh parse has no claims until an agent supplies them.
 Missing-node reads return empty results. Invalid subjects, ownership, grammar,
 evidence references, and conflicting source identities raise `ValueError`.
 
+## Caller inventory
+
+Use `caller_inventory(name)` before choosing a caller-completeness assumption.
+Its incoming records preserve edge confidence, deferred attributes and available
+call-site syntax, arguments and locations. Calls with no stored occurrence keep
+their edge and return `null` for the site fields. Reference edges remain separate
+from observed calls.
+
+Unresolved or uncertain occurrences may appear as heuristic candidates with
+`name_match`, `dynamic_callee`, or `dispatch_primitive` reasons. The fixed dispatch
+table covers PHP `call_user_func`, `call_user_func_array`, `forward_static_call`,
+`forward_static_call_array`, `invoke` and `invokeArgs`; Python `getattr`;
+JavaScript/TypeScript `apply`, `call` and `Reflect.apply`; and Java `invoke`.
+Candidates do not assert a target and are not an exhaustive caller list.
+
+The inventory also includes entrypoint tags, entrypoint evidence and declared
+visibility. PHP methods record `php_visibility`, defaulting to `public` when no
+modifier appears; free functions have no visibility attribute. Neither visibility
+nor an empty candidate list attests completeness. Reading an inventory never
+changes annotations, entrypoint tags or `complete_callers` assumptions.
+
 ## Portable claim files
 
 `export_claims()` returns an artifact with `format="trailmark.constraint_claims"`,

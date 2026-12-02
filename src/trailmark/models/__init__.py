@@ -19,6 +19,7 @@ from trailmark.models.binary import (
     BinarySelection,
     BinarySourceMapping,
 )
+from trailmark.models.caller_inventory import CallerCandidate, CallerInventory, CallerSite
 from trailmark.models.claim_files import (
     ClaimEvidence,
     ClaimImportReport,
@@ -73,6 +74,9 @@ from trailmark.models.nodes import (
 )
 
 __all__ = [
+    "CallerCandidate",
+    "CallerInventory",
+    "CallerSite",
     "ClaimEvidence",
     "ClaimImportReport",
     "ClaimRecord",
