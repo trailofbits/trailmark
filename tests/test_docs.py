@@ -1351,7 +1351,10 @@ def test_cpp_identity_and_preprocessing_contracts() -> None:
         "graph locations refer to the generated view",
         "Analyze each relevant configuration in its own graph",
         "report the missing graph coverage explicitly",
-        "C++ and Objective-C do not currently share that recovery",
+        "first profile with fewer grammar errors",
+        "different owners for the same physical function",
+        "at most 64 recovery profile parses",
+        "calls stay uncertain after directory linking",
         "Java record declarations are currently skipped",
         "Swift class inheritance and protocol-conformance edges are not extracted",
     ):

@@ -19,11 +19,11 @@ don't collide in node IDs.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from tree_sitter import Node, Parser
+from tree_sitter import Node, Parser, Tree
 from tree_sitter_language_pack import get_language
 
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
@@ -38,6 +38,10 @@ from trailmark.models.nodes import (
 )
 from trailmark.parsers._binding_index import binding_scope
 from trailmark.parsers._bindings import guard_call
+from trailmark.parsers._c_conditional_recovery import (
+    mark_conditional_calls,
+    recover_conditional_profiles,
+)
 from trailmark.parsers._c_signature_macros import (
     _expander,
     recover_signature_macros,
@@ -102,11 +106,30 @@ class ObjCParser:
 
     @binding_scope
     def parse_file(self, file_path: str) -> CodeGraph:
-        """Parse a single .m / .mm / .h file into a CodeGraph."""
+        """Parse one file, retaining bounded conditional owner alternatives."""
         source = Path(file_path).read_bytes()
         original = self._parser.parse(source)
         expand = _expander(self._parser, original, file_path)
-        tree, nullability_regions = parse_nullability_regions(self._parser, source, original)
+
+        def parse_view(tree: Tree, view: bytes) -> tuple[CodeGraph, Tree]:
+            return self._parse_view(
+                file_path, view, tree, original=original, physical=source, expand=expand
+            )
+
+        return recover_conditional_profiles(self._parser, source, original, parse_view)
+
+    @binding_scope
+    def _parse_view(
+        self,
+        file_path: str,
+        source: bytes,
+        tree: Tree,
+        *,
+        original: Tree,
+        physical: bytes,
+        expand: Callable[[str, int], str | None],
+    ) -> tuple[CodeGraph, Tree]:
+        tree, nullability_regions = parse_nullability_regions(self._parser, source, tree)
         tree, enum_macros = recover_enum_macros(self._parser, source, tree)
         tree, trailing_markers = recover_trailing_annotations(self._parser, source, tree)
         tree, signatures = recover_signature_macros(
@@ -114,13 +137,16 @@ class ObjCParser:
         )
         graph = CodeGraph(language="objc", root_path=file_path)
         module_id = module_id_from_path(file_path)
-        if enum_macros or trailing_markers or signatures:
+        preserve_original = bool(
+            enum_macros or trailing_markers or signatures or source != physical
+        )
+        if preserve_original:
             add_module_node(original.root_node, file_path, module_id, graph)
         with signature_scope(signatures):
             with callable_scope(graph):
                 _visit_module(tree.root_node, file_path, module_id, graph)
                 _add_enum_macros(graph, module_id, file_path, source, enum_macros)
-            if enum_macros or trailing_markers or signatures:
+            if preserve_original:
                 unit = graph.nodes[module_id]
                 graph.nodes[module_id] = replace(
                     unit, location=make_location(original.root_node, file_path)
@@ -138,8 +164,8 @@ class ObjCParser:
                 )
             _bind_self_messages(graph)
             bind_ivar_messages(graph)
-            collect_source_evidence(tree.root_node, file_path, graph, source=source)
-        return graph
+            collect_source_evidence(tree.root_node, file_path, graph, source=physical)
+        return graph, tree
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
         """Parse all Objective-C source files under dir_path."""
@@ -148,8 +174,14 @@ class ObjCParser:
             "objc",
             dir_path,
             _EXTENSIONS,
-            link_calls=link_calls,
+            link_calls=_link_objc_calls,
+            parser_factory=ObjCParser,
         )
+
+
+def _link_objc_calls(graph: CodeGraph) -> None:
+    link_calls(graph)
+    mark_conditional_calls(graph)
 
 
 def _add_enum_macros(

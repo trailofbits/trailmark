@@ -643,7 +643,7 @@ give it the wrong name:
 | Source pattern | Current limitation | Workaround |
 | --- | --- | --- |
 | C++ inline `bool Read(int n) REQUIRES(!mu) { ... }` | C++ and Objective-C recover bounded uppercase trailing annotations, including bare markers; arbitrary declaration macros remain unexpanded. | Check recovery provenance and original diagnostics; preprocess unsupported forms with the project's compiler configuration. |
-| `#ifdef` and `#else` arms each open `{`, with a shared closing `}` | C++ and Objective-C can lose the enclosing function and all of its calls. | Preprocess and analyze each relevant build configuration separately. |
+| `#ifdef` and `#else` arms each open `{`, with a shared closing `}` | C, C++, and Objective-C retain bounded syntactic profiles with uncertain calls; unvisited or opaque configurations remain unknown. | Review conditional provenance and diagnostics; preprocess unsupported configurations separately. |
 | `#define APP_MAIN int main(...)`, followed by `APP_MAIN { ... }` | C, C++, and Objective-C recover bounded object-like signatures; unavailable or unsupported expansions remain unresolved. | Review `signature_macro`, `expansion_alias` and original diagnostics; preprocess unsupported definitions with the project's compiler configuration. |
 
 These correspond to [#222](https://github.com/trailofbits/trailmark/issues/222),
@@ -693,13 +693,31 @@ Recovered functions retain `syntax_recovered` and `parse_incomplete`, and origin
 diagnostics still cause strict-mode failure. Rebuild affected graphs to recover
 functions omitted by older versions.
 
-C already recovers some split-brace functions through at most 64 syntactic
-profiles, retaining `conditional_source`, uncertain calls, profile provenance,
-and the original syntax diagnostics. This does not prove build feasibility or
-cover every configuration. C++ and Objective-C do not currently share that
-recovery. Adapting it requires preserving their additional literal forms and
-declaration owners. C also retains the simple trailing-annotation free-function
-example above; that does not establish support for arbitrary macro expansions.
+C, C++, and Objective-C retain split-brace functions through at most 64 syntactic
+profiles, without evaluating build conditions. C keeps its existing profile bytes.
+C++ and Objective-C select groups whose arms have a net brace change or a negative
+running brace depth. They use the first profile with fewer grammar errors for the
+whole file, then union verified affected functions from the remaining profiles.
+This preserves declarations inside alternative arms and their namespace or class
+owners, including different owners for the same physical function. Independent
+functions after the group retain their actual owner.
+
+Affected functions retain `conditional_source`, `parse_incomplete`, and
+`syntax_recovered`. Their calls stay uncertain after directory linking and carry
+`conditional_profiles` provenance; call-site records retain a `conditional_source`
+gap. Conflicting operand interpretations remain unknown. Original syntax diagnostics
+remain visible, and modules add a `syntax_recovery` diagnostic. Incomplete profile
+enumeration also adds `unsupported_syntax`. File counts and physical locations do
+not multiply across profiles. A clean parse or balanced arms do not trigger this
+recovery; unrecognized literal or directive syntax fails closed.
+
+The cap permits at most 64 recovery profile parses in addition to the initial
+parse; later annotation and signature recovery retain their separate bounds.
+Repeated predicates share one assignment across the file. Profiles describe syntax,
+not feasible compiler configurations, and do not make conditional signature-macro
+definitions unconditional. Strict mode still rejects recovered source. Rebuild
+affected graphs to remove bogus owners such as `n.After`. Preprocess unsupported
+forms and analyze each relevant configuration separately.
 
 Agents should use this workflow:
 

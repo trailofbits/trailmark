@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from tree_sitter import Node, Parser, Tree
@@ -20,6 +21,10 @@ from trailmark.models.nodes import (
 )
 from trailmark.parsers._binding_index import binding_scope, index_tree, units_at
 from trailmark.parsers._bindings import guard_call, scope_syntax
+from trailmark.parsers._c_conditional_recovery import (
+    mark_conditional_calls,
+    recover_conditional_profiles,
+)
 from trailmark.parsers._c_exports import CALLABLE_NODES, index_c_declarations
 from trailmark.parsers._c_headers import header_facts
 from trailmark.parsers._c_signature_macros import (
@@ -156,18 +161,35 @@ class CppParser:
 
     @binding_scope
     def parse_file(self, file_path: str) -> CodeGraph:
-        """Parse a single C++ file into a CodeGraph."""
+        """Parse one file, retaining bounded conditional owner alternatives."""
         source = Path(file_path).read_bytes()
-        tree = self._parser.parse(source)
-        expand = _expander(self._parser, tree, file_path)
+        original = self._parser.parse(source)
+        expand = _expander(self._parser, original, file_path)
+
+        def parse_view(tree: Tree, view: bytes) -> tuple[CodeGraph, Tree]:
+            return self._parse_view(
+                file_path, view, tree, original=original, physical=source, expand=expand
+            )
+
+        return recover_conditional_profiles(self._parser, source, original, parse_view)
+
+    @binding_scope
+    def _parse_view(
+        self,
+        file_path: str,
+        source: bytes,
+        tree: Tree,
+        *,
+        original: Tree,
+        physical: bytes,
+        expand: Callable[[str, int], str | None],
+    ) -> tuple[CodeGraph, Tree]:
         graph = CodeGraph(language="cpp", root_path=file_path)
         index_tree(tree.root_node, _INDEXED_SYNTAX, (REFERENCE_CANDIDATES,))
-        graph._parse_state.c_declarations[file_path] = index_c_declarations(  # noqa: SLF001
+        graph._parse_state.c_declarations[file_path] = index_c_declarations(
             tree.root_node, self._parser.language, "cpp", source
         )
-        graph._parse_state.c_headers[file_path] = header_facts(  # noqa: SLF001
-            "cpp", source, tree.root_node
-        )
+        graph._parse_state.c_headers[file_path] = header_facts("cpp", physical, original.root_node)
         module_id = module_id_from_path(file_path)
         recovered, markers, declaration_markers, bodies = _recover_syntax(
             self._parser, source, tree
@@ -175,8 +197,7 @@ class CppParser:
         recovered, signatures = recover_signature_macros(
             self._parser, source, recovered, path=file_path, language="cpp", expand=expand
         )
-        if markers or declaration_markers or bodies or signatures:
-            add_module_node(tree.root_node, file_path, module_id, graph)
+        add_module_node(original.root_node, file_path, module_id, graph)
         with signature_scope(signatures):
             with callable_scope(graph):
                 _visit_module(recovered.root_node, file_path, module_id, graph)
@@ -189,8 +210,12 @@ class CppParser:
             bind_lexical_calls(graph)
             bind_cast_calls(graph)
             collect_function_references(recovered.root_node, module_id, graph)
-            collect_source_evidence(recovered.root_node, file_path, graph, source=source)
-        return graph
+            collect_source_evidence(recovered.root_node, file_path, graph, source=physical)
+        unit = graph.nodes[module_id]
+        graph.nodes[module_id] = replace(
+            unit, location=make_location(original.root_node, file_path)
+        )
+        return graph, recovered
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
         """Parse all C++ files under dir_path into a merged graph."""
@@ -210,6 +235,7 @@ def _link_cpp_calls(graph: CodeGraph) -> None:
     bind_lexical_calls(graph)
     bind_cast_calls(graph)
     link_cross_file_calls(graph)
+    mark_conditional_calls(graph)
 
 
 def _bind_out_of_line_methods(graph: CodeGraph) -> None:
