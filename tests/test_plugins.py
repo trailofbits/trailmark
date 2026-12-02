@@ -78,14 +78,20 @@ def test_single_file_options_and_graph_queries(backend: Mock, tmp_path: Path) ->
     assert restored.exception_support() == engine.exception_support()
 
 
-def test_directory_selection_headers_and_planned_ids(backend: Mock, tmp_path: Path) -> None:
+@pytest.mark.parametrize("backend_name", ["test", "python"])
+def test_directory_selection_headers_and_planned_ids(
+    backend: Mock, tmp_path: Path, backend_name: str
+) -> None:
     for name in ("a.c", "a.cpp", "a.py", "shared.h", "excluded.cpp", "vendor/dep.cpp"):
         path = tmp_path / name
         path.parent.mkdir(exist_ok=True)
         path.write_text("def builtin(): pass\n" if name.endswith(".py") else "")
     policy = SourcePolicy((SourceRoot(str(tmp_path), "root"),), exclude=("excluded.cpp",))
     graph = parse_directory(
-        str(tmp_path), "auto", source_policy=policy, parsers={"c": "test", "cpp": "test"}
+        str(tmp_path),
+        "auto",
+        source_policy=policy,
+        parsers={"c": backend_name, "cpp": backend_name},
     )
     requests = [call.args[0] for call in backend.load.return_value.parse.call_args_list]
     assert {r.language for r in requests} == {"c", "cpp"}
@@ -94,6 +100,10 @@ def test_directory_selection_headers_and_planned_ids(backend: Mock, tmp_path: Pa
     assert graph.source_file_counts == {"python": 1, "c": 1, "cpp": 2}
     assert {r"a\.c:plugin", r"a\.cpp:plugin", "a:builtin"} <= graph.nodes.keys()
     assert graph.language == "polyglot"
+    support = {
+        row["language"]: row["events"] for row in QueryEngine.from_graph(graph).exception_support()
+    }
+    assert support == {"python": "partial", "c": "unverified", "cpp": "unverified"}
 
 
 def test_multiple_roots_namespace_plugin_nodes(backend: Mock, tmp_path: Path) -> None:
