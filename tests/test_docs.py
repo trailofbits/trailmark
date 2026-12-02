@@ -416,7 +416,9 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("CONTRIBUTING.md", "weekly on Monday at 06:00 UTC"),
     ("CONTRIBUTING.md", "Pull requests run one mutation campaign, using the fast pool"),
     # CLI output streams
-    ("README.md", "Constraint annotations (unreleased)"),
+    ("README.md", "Constraint annotations (v0.10.0)"),
+    ("docs/python-api.md", "| 0.10.0 | Source call sites"),
+    ("docs/skills-compatibility.md", "## Constraint annotations (v0.10.0)"),
     ("docs/constraints.md", "ConstraintClaim.grammar_version"),
     ("docs/constraints.md", "Candidates are never activated automatically"),
     ("docs/constraints.md", "Imported claims are always `asserted`"),

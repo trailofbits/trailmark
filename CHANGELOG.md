@@ -1,33 +1,43 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 (2026-12-02)
 
-- Show analysis progress on terminals and provide `--no-progress` to disable it (#233).
-- Add opt-in parallel C++ parsing through `TRAILMARK_JOBS`, retaining serial graph output.
+### Added
 
-- Resolve C++ same-class calls despite forward declarations and through anonymous
-  namespace owners in the same file. Prefer type definitions to later forward
-  declarations through shared insertion, including C and C++ enums.
-- Extract C++ struct inheritance. Stabilize C-family directory module IDs by always
-  including escaped filename extensions, and use `.` in qualified declaration IDs.
-  Rebuild C-family graphs and refresh IDs in configs, queries, and annotations after upgrading.
-- Document C-family preprocessing limitations and an agent workflow for trailing
-  annotation macros, macro-defined signatures, and conditional branches that split braces.
-- Retain source-bound call-site operands across applicable frontends and add
-  typed constraint annotations, conditional parameter summaries, and an agent
-  workflow. Source gaps and unverified assumptions remain explicit.
-- Advance full analysis snapshots to format 2 for constraint evidence and
-  parameter binding modes; rebuild format-1 snapshots.
-- Keep Boolean-false incoming constraints unknown with an explicit gap, and
-  reject predicates whose literal sorts cannot describe a sequence slice.
-- Give call sites portable identities based on named roots and relative files.
-  Reuse graph fingerprints for constraint operations while detecting context edits.
+- Manage portable claims with `trailmark constraints`. Inspect per-call gaps,
+  summarize wrappers, and check explicit preconditions. See [constraint annotations](docs/constraints.md).
+- Save full snapshots with `analyze --snapshot`, then diff snapshots, source trees,
+  or revisions. Add `--preanalysis` to include derived evidence.
+- Use conservative constraint binding for C, Go, Rust, Java, Solidity,
+  JavaScript, TypeScript, and supported PHP methods.
+- See analysis progress in the terminal; use `--no-progress` to silence it.
+
+### Changed
+
+- Reuse claims after unrelated source edits; changed calls and signatures still
+  require review.
+
+### Fixed
+
+- Recover C-family functions hidden by annotation macros, object-like signatures,
+  and split conditional braces. Recovered calls retain uncertainty and diagnostics.
+- Correct C++ call ownership through forward declarations and anonymous namespaces,
+  and retain struct inheritance.
 
 ### Performance
 
-- Reuse C++ parse trees and syntax queries, streamline native scope and declaration
-  indexes, and reduce Python analysis overhead (#231, #232, #234, #235).
-  Graph output is unchanged.
+- Reduce parsing work without changing graph output (#231, #232, #234, #235, #237).
+  Set `TRAILMARK_JOBS` to enable parallel C++ parsing.
+
+### Upgrade notes
+
+- Rebuild C-family graphs and refresh IDs in configs, queries, and annotations:
+  directory module IDs now include filename extensions.
+- Rebuild older full snapshots with 0.10.0. Snapshot format 2 requires an exact
+  Trailmark version match.
+- Update strict diff-JSON validators to accept the new evidence sections.
+- Imported claim sidecars retain asserted evidence. Review their assumptions,
+  stale records, and orphan candidates before using summaries.
 
 ## 0.9.1 (2026-11-24)
 
