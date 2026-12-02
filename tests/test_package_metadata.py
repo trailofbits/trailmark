@@ -17,7 +17,8 @@ def test_tree_sitter_excludes_point_lifetime_regression() -> None:
     assert "0.25.2" in tree_sitter.specifier
     assert "0.26.0" not in tree_sitter.specifier
     assert "0.26.1" in tree_sitter.specifier
-    assert "0.27.0" not in tree_sitter.specifier
+    assert "0.27.0" in tree_sitter.specifier
+    assert "0.28.0" not in tree_sitter.specifier
 
 
 def test_tree_sitter_language_pack_requires_current_grammar_and_read_only_cache_support() -> None:
