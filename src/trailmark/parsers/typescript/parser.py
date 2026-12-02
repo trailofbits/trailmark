@@ -722,7 +722,10 @@ def _append_typed_param(
         elif child.type == "type_annotation":
             type_ref = _parse_type_annotation(child)
     if name:
-        params.append(Parameter(name=name, type_ref=type_ref))
+        value = node.child_by_field_name("value")
+        params.append(
+            Parameter(name=name, type_ref=type_ref, default=node_text(value) if value else None)
+        )
 
 
 def _append_optional_param(

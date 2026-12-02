@@ -20,7 +20,24 @@ pytestmark = pytest.mark.mutation_fast
 def test_all_frontend_call_occurrences_keep_provenance(language: str, basename: str) -> None:
     path, _ = fixture_pair(language, basename)
     graph = parse_file(str(path), language)
-    if language not in {"python", "php"}:
+    if language in {
+        "python",
+        "php",
+        "c",
+        "go",
+        "rust",
+        "java",
+        "solidity",
+        "javascript",
+        "typescript",
+    }:
+        if basename == "taxonomy" or basename == "Taxonomy":
+            assert graph.parameter_bindings
+        for node_id, profile in graph.parameter_bindings.items():
+            assert tuple(slot.name for slot in profile) == tuple(
+                slot.name for slot in graph.nodes[node_id].parameters
+            )
+    else:
         assert graph.parameter_bindings == {}
     calls = {
         (edge.source_id, edge.location)

@@ -66,7 +66,11 @@
       "_function_unit",
       "_visibility_attributes"
     ],
-    "src/trailmark/query/constraint_render.py": "*"
+    "src/trailmark/query/constraint_render.py": "*",
+    "src/trailmark/parsers/_signatures.py": "*",
+    "src/trailmark/parsers/typescript/parser.py": [
+      "_append_typed_param"
+    ]
   },
   "exceptions": [
     {

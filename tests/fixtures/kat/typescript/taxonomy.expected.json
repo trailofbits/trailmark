@@ -431,7 +431,7 @@
       "name": "bark",
       "parameters": [
         {
-          "default": null,
+          "default": "false",
           "name": "loud",
           "type_ref": {
             "generic_args": [],
@@ -472,7 +472,7 @@
           }
         },
         {
-          "default": null,
+          "default": "null",
           "name": "breed",
           "type_ref": {
             "generic_args": [],

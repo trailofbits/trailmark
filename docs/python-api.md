@@ -299,6 +299,11 @@ retain their own local dependency digests.
 The obsolete `GraphStore.graph_fingerprint()` helper is removed; use claim
 dependencies to assess freshness.
 `constraint_support()` lists the capabilities of all registered frontends.
+Nine frontends have conservative signature profiles; consult the
+[binding boundaries](constraints.md) before relying on parameter transfer.
+Missing formals, invalid arity, unresolved dispatch and possible value conversions
+retain gaps. Python methods require explicit mappings; supported method profiles
+keep their receiver separate from formal slots. PHP visibility is canonical lowercase.
 `export_claims()` returns a portable, JSON-serializable claim artifact with its
 own `claims_version=1`; it has no Trailmark version pin. `import_claims(records)`
 returns imported and duplicate counts, stale records with reasons, and orphaned
