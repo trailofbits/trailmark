@@ -315,6 +315,10 @@ notice or wrapper, and include every compiled input in the cache identity.
 
 ## Adding a New Language Parser
 
+For optional replacements of an existing language frontend, use the
+[parser plugin API](docs/plugins.md). Compiler dependencies and extraction stay
+in separate packages; built-in parsers remain the default.
+
 1. Create `src/trailmark/parsers/<lang>/parser.py` implementing the
    `LanguageParser` protocol from `src/trailmark/parsers/base.py`.
 2. Register the parser in `_PARSER_MAP` and its file extensions in
@@ -345,6 +349,7 @@ lives in `docs/`:
 | `docs/call-resolution.md` | Resolution diagnostics and limits |
 | `docs/languages.md` | Per-language behavior |
 | `docs/parser-coverage.md` | Callable ownership, identity changes, grammar limits |
+| `docs/plugins.md` | Optional parser backends, entry points, versioned plugin contract |
 | `docs/exceptions.md` | Exception evidence, frontend capability matrix, security audit limits |
 | `docs/roadmap.md` | Release-readiness priorities and archived audit provenance |
 | `docs/skills-compatibility.md` | Skills integration gates and release preflight |

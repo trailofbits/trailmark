@@ -18,9 +18,18 @@ from trailmark.parsers._common import (
     directory_sources,
     link_cross_file_calls,
     link_type_relationships,
+    module_id_from_path,
     walk_source_files,
 )
 from trailmark.parsers.base import LanguageParser
+from trailmark.plugins import (
+    ParseRequest,
+    ParserSelection,
+    ParserSource,
+    _parse_plugin,
+    _selected_parser,
+    _validate_selection,
+)
 from trailmark.source_policy import SourcePolicy, SourceRoot
 
 _PARSER_MAP: dict[str, tuple[str, str]] = {
@@ -135,7 +144,13 @@ def supported_languages() -> tuple[str, ...]:
     return _SUPPORTED_LANGUAGES
 
 
-def parse_file(path: str, language: str | None = None, *, strict: bool = False) -> CodeGraph:
+def parse_file(
+    path: str,
+    language: str | None = None,
+    *,
+    strict: bool = False,
+    parsers: ParserSelection | None = None,
+) -> CodeGraph:
     """Parse a single file into a raw ``CodeGraph``.
 
     Args:
@@ -143,14 +158,24 @@ def parse_file(path: str, language: str | None = None, *, strict: bool = False) 
         language: Optional explicit parser language. If omitted, language is
             inferred from the file extension.
         strict: Reject parse or unsupported-syntax diagnostics.
+        parsers: Explicit language-to-backend selections; defaults to built-in parsers.
 
     Raises:
         ValueError: If the language is unsupported, cannot be inferred, or
             strict mode finds parse diagnostics.
     """
+    _validate_selection(parsers, _SUPPORTED_LANGUAGES)
     file_path = Path(path)
     resolved_language = _resolve_file_language(file_path, language)
-    graph = _get_parser(resolved_language).parse_file(str(file_path))
+    config = _selected_parser(parsers, resolved_language)
+    if config.backend == "builtin":
+        graph = _get_parser(resolved_language).parse_file(str(file_path))
+    else:
+        source = ParserSource(str(file_path.absolute()), module_id_from_path(str(file_path)))
+        request = ParseRequest(
+            resolved_language, str(file_path.absolute().parent), (source,), single_file=True
+        )
+        graph = _parse_plugin(config, request)
     graph.source_file_counts = {resolved_language: 1}
     link_type_relationships(graph)
     _check_diagnostics(graph, strict=strict)
@@ -164,6 +189,7 @@ def parse_directory(
     allow_empty: bool = False,
     strict: bool = False,
     source_policy: SourcePolicy | None = None,
+    parsers: ParserSelection | None = None,
 ) -> CodeGraph:
     """Parse a directory into a raw ``CodeGraph``.
 
@@ -176,9 +202,13 @@ def parse_directory(
     in ``CodeGraph.source_file_counts``, including declaration-free files.
     ``strict=True`` raises ``ValueError`` when any file has parse or
     unsupported-syntax diagnostics.
+    ``parsers`` selects optional backends per language; see ``trailmark.plugins``.
     """
+    _validate_selection(parsers, _SUPPORTED_LANGUAGES)
     if source_policy is not None:
-        return parse_roots(source_policy, language, allow_empty=allow_empty, strict=strict)
+        return parse_roots(
+            source_policy, language, allow_empty=allow_empty, strict=strict, parsers=parsers
+        )
     root = Path(path)
     if not root.is_dir():
         msg = f"Not a directory: {path}"
@@ -191,7 +221,7 @@ def parse_directory(
     languages = _resolve_directory_languages(
         path, language, allow_empty=allow_empty, selected_files=selected
     )
-    graph = _parse_and_merge(os.path.abspath(root), languages, selected)
+    graph = _parse_and_merge(os.path.abspath(root), languages, selected, parsers=parsers)
     _finish_source_manifest(manifest, languages)
     graph.source_policy = manifest
     if not allow_empty and not sum(graph.source_file_counts.values()):
@@ -306,7 +336,11 @@ def _resolve_directory_languages(
 
 
 def _parse_and_merge(
-    path: str, languages: list[str], selected_files: list[str] | None = None
+    path: str,
+    languages: list[str],
+    selected_files: list[str] | None = None,
+    *,
+    parsers: ParserSelection | None = None,
 ) -> CodeGraph:
     """Assign files once and plan collision-safe module IDs before parsing."""
     extensions = {
@@ -330,13 +364,28 @@ def _parse_and_merge(
         )
         owners[file_path] = "csharp" if owner == "c_sharp" else owner
     with directory_sources(path, owners, defer_proxies=True):
-        return _merge_language_graphs(path, languages)
+        sources = {
+            lang: tuple(
+                ParserSource(file_path, module_id_from_path(file_path))
+                for file_path, owner in owners.items()
+                if owner == ("csharp" if lang == "c_sharp" else lang)
+            )
+            for lang in languages
+            if _selected_parser(parsers, lang).backend != "builtin"
+        }
+        return _merge_language_graphs(path, languages, parsers=parsers, sources=sources)
 
 
 def parse_roots(
-    policy: SourcePolicy, language: str = "auto", *, allow_empty: bool = False, strict: bool = False
+    policy: SourcePolicy,
+    language: str = "auto",
+    *,
+    allow_empty: bool = False,
+    strict: bool = False,
+    parsers: ParserSelection | None = None,
 ) -> CodeGraph:
-    """Parse explicit roots once, retaining root identity and effective policy."""
+    """Parse explicit roots once, with optional per-language ``parsers`` selections."""
+    _validate_selection(parsers, _SUPPORTED_LANGUAGES)
     report_progress("Discovering source files across selected roots")
     manifest = policy.discover()
     files = cast(list[dict[str, str]], manifest["files"])
@@ -356,9 +405,9 @@ def parse_roots(
             from trailmark.parsers.python.parser import collect_cross_root_imports
 
             with collect_cross_root_imports():
-                sub = _parse_and_merge(path, languages, paths)
+                sub = _parse_and_merge(path, languages, paths, parsers=parsers)
         else:
-            sub = _parse_and_merge(path, languages, paths)
+            sub = _parse_and_merge(path, languages, paths, parsers=parsers)
         if len(policy.roots) == 1:
             merged.language = sub.language
         _assign_root_identity(sub, selected.name, len(policy.roots))
@@ -470,12 +519,33 @@ def _namespace_root(graph: CodeGraph, name: str) -> None:
     graph.subgraphs = {k: {mapping.get(n, n) for n in v} for k, v in graph.subgraphs.items()}
 
 
-def _merge_language_graphs(path: str, languages: list[str]) -> CodeGraph:
+def _parse_language_directory(
+    path: str,
+    language: str,
+    parsers: ParserSelection | None,
+    sources: dict[str, tuple[ParserSource, ...]],
+) -> CodeGraph:
+    config = _selected_parser(parsers, language)
+    if config.backend == "builtin":
+        return _get_parser(language).parse_directory(path)
+    graph = _parse_plugin(config, ParseRequest(language, path, sources[language]))
+    link_type_relationships(graph)
+    return graph
+
+
+def _merge_language_graphs(
+    path: str,
+    languages: list[str],
+    *,
+    parsers: ParserSelection | None = None,
+    sources: dict[str, tuple[ParserSource, ...]] | None = None,
+) -> CodeGraph:
     """Parse ``path`` with each language parser and merge into one graph."""
+    sources = sources or {}
     if len(languages) == 1:
         # Single-language directory parses also apply repository links and proxies.
         report_progress(f"Loading {languages[0]} parser")
-        graph = _get_parser(languages[0]).parse_directory(path)
+        graph = _parse_language_directory(path, languages[0], parsers, sources)
         report_progress("Applying repository links")
         apply_repository_links(graph, path)
         report_progress("Resolving external references")
@@ -485,7 +555,7 @@ def _merge_language_graphs(path: str, languages: list[str]) -> CodeGraph:
     node_languages: dict[str, str] = {}
     for lang in languages:
         report_progress(f"Loading {lang} parser")
-        sub = _get_parser(lang).parse_directory(path)
+        sub = _parse_language_directory(path, lang, parsers, sources)
         report_progress(f"Merging {lang} graph")
         # Resolve local type uses before another language can introduce an
         # unrelated same-named type. Calls stay raw until after graph merging.

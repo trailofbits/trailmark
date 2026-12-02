@@ -10,12 +10,19 @@ analyze security, and generate tests.
 Use the CLI or Python API to find entrypoints, trace call paths, and compare
 revisions. Edges retain their confidence, and unresolved calls stay visible.
 
+Built-in tree-sitter parsers remain the default. Optional
+[parser plugins](https://github.com/trailofbits/trailmark/blob/main/docs/plugins.md)
+can supply language-specific backends, such as Clang for C/C++, while retaining
+the same graph and query APIs.
+
 ## How it works
 
 ```mermaid
 flowchart LR
     A["Source files"] --> B["tree-sitter parsers"]
+    A --> P["Optional parser plugins"]
     B --> C["CodeGraph"]
+    P --> C
     C --> D["GraphStore (rustworkx)"]
     D --> E["QueryEngine"]
     E --> F["CLI / Python API"]
@@ -26,7 +33,7 @@ flowchart LR
     classDef query fill:#ffc10726,stroke:#e6a817,color:#e6a817
 
     class A src
-    class B parse
+    class B,P parse
     class C,D data
     class E,F query
 ```

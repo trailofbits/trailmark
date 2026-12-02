@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from trailmark.models.lookup import resolve_node_id
 
 if TYPE_CHECKING:
+    from trailmark.plugins import ParserSelection
     from trailmark.query.api import QueryEngine
 
 _MAX_NODES = 100
@@ -113,6 +114,7 @@ def build_engine(
     *,
     allow_empty: bool = False,
     strict: bool = False,
+    parsers: ParserSelection | None = None,
 ) -> QueryEngine:
     """Construct a QueryEngine, exiting with guidance on failure."""
     try:
@@ -125,7 +127,7 @@ def build_engine(
         sys.exit(1)
     try:
         return QueryEngine.from_directory(
-            target, language=language, allow_empty=allow_empty, strict=strict
+            target, language=language, allow_empty=allow_empty, strict=strict, parsers=parsers
         )
     except (ValueError, OSError) as exc:
         print(f"trailmark: error: {exc}", file=sys.stderr)

@@ -1,5 +1,11 @@
 # CLI reference
 
+Use `--parser LANGUAGE=BACKEND` to select an installed optional parser, and
+`--parser-options LANGUAGE=JSON` to pass it a JSON object of options. Both flags
+are repeatable across languages and apply to source-reading commands, including
+the `constraints` subcommands. Built-in parsers remain the default. See
+[parser plugins](plugins.md) for installation, examples, and the backend contract.
+
 Every subcommand that reads source code takes `--language` (`-l`). The default
 is `python`. Pass a key from the
 [language table](languages.md#supported-languages), a comma-separated list such
