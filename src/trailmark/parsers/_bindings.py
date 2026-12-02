@@ -21,7 +21,7 @@ from trailmark.parsers._binding_index import (
 )
 from trailmark.parsers._c_headers import function_prototype_name
 from trailmark.parsers._callable_syntax import unwrap_callable
-from trailmark.parsers._common import module_id_from_path
+from trailmark.parsers._common import _CALL_NAME_TYPES, module_id_from_path
 
 _SCOPES = frozenset(
     {
@@ -120,7 +120,9 @@ def scope_syntax(language: str) -> frozenset[str]:
     return _SCOPE_POLICIES.get(language, _SCOPES) | {name for name, _ in policy}
 
 
-def guard_call(edge: CodeEdge, occurrence: Node, *, graph: CodeGraph) -> CodeEdge:
+def guard_call(
+    edge: CodeEdge, occurrence: Node, *, graph: CodeGraph, call_name: str | None = None
+) -> CodeEdge:
     """Keep lexical values from binding to unrelated named declarations."""
     function = occurrence.child_by_field_name("function")
     function = unwrap_callable(function) if function is not None else None
@@ -139,7 +141,7 @@ def guard_call(edge: CodeEdge, occurrence: Node, *, graph: CodeGraph) -> CodeEdg
         return _local_edge(edge, local) if local is not None else _blocked(edge, "$iife")
     if function is not None and (
         function.type in {"call", "call_expression"}
-        or edge.target_id.rsplit(":", 1)[-1].startswith("$indirect@")
+        or edge.target_id.startswith("$indirect@", edge.target_id.rfind(":") + 1)
     ):
         return replace(
             edge,
@@ -149,7 +151,7 @@ def guard_call(edge: CodeEdge, occurrence: Node, *, graph: CodeGraph) -> CodeEdg
     policy = _DECLARATIONS.get(graph.language)
     if policy is None or (graph.language, occurrence.type) == ("objc", "message_expression"):
         return edge
-    name = _bare_name(edge, occurrence)
+    name = _bare_name(edge, occurrence, function, call_name)
     if name is None:
         return edge
     return _guard_named_call(edge, occurrence, graph, name)
@@ -212,6 +214,8 @@ def _bound_call(
     source: CodeUnit | None,
     graph: CodeGraph,
 ) -> CodeEdge:
+    if declaration is None:
+        return _blocked(edge, name) if call_parameter(source, name) else edge
     local = _local_callable(graph, declaration, name, source)
     prototype = _prototype_edge(edge, declaration, graph.language, name)
     if prototype is not None:
@@ -341,13 +345,15 @@ def _string_argument(arguments: Node) -> str | None:
     return argument.text.decode()[1:-1]
 
 
-def _bare_name(edge: CodeEdge, occurrence: Node) -> str | None:
+def _bare_name(
+    edge: CodeEdge, occurrence: Node, function: Node | None, call_name: str | None
+) -> str | None:
     explicit = dict(edge.attributes).get("bare_name")
     if isinstance(explicit, str):
         name = explicit
+    elif function is not None and function.type in _CALL_NAME_TYPES and call_name is not None:
+        name = call_name
     else:
-        function = occurrence.child_by_field_name("function")
-        function = unwrap_callable(function) if function is not None else None
         if function is None:
             function = next(
                 (
@@ -357,9 +363,9 @@ def _bare_name(edge: CodeEdge, occurrence: Node) -> str | None:
                 ),
                 None,
             )
-        if function is None or function.text is None:
+        if function is None or (text := function.text) is None:
             return None
-        name = function.text.decode()
+        name = text.decode()
     return name if re.fullmatch(r"[A-Za-z_$][\w$]*", name) else None
 
 

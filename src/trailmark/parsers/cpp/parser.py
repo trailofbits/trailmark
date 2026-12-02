@@ -204,6 +204,13 @@ def _link_cpp_calls(graph: CodeGraph) -> None:
 
 def _bind_out_of_line_methods(graph: CodeGraph) -> None:
     """Attach simple qualified definitions to an identifiable class owner."""
+    qualified_functions = [
+        unit
+        for unit in graph.nodes.values()
+        if unit.kind == NodeKind.FUNCTION and "::" in unit.name
+    ]
+    if not qualified_functions:
+        return
     owners = {e.target_id: e.source_id for e in graph.edges if e.kind == EdgeKind.CONTAINS}
     types: dict[str, list[CodeUnit]] = {}
     local_types: dict[tuple[str, str], list[CodeUnit]] = {}
@@ -221,9 +228,7 @@ def _bind_out_of_line_methods(graph: CodeGraph) -> None:
             visible_name = ".".join(p for p in qualified_name.split(".") if p != "$anonymous")
             local_types.setdefault((unit.location.file_path, visible_name), []).append(unit)
     replacements: dict[str, str] = {}
-    for unit in list(graph.nodes.values()):
-        if unit.kind != NodeKind.FUNCTION or "::" not in unit.name:
-            continue
+    for unit in qualified_functions:
         qualifier, name = unit.name.rsplit("::", 1)
         if not all(part.isidentifier() for part in qualifier.split("::")):
             continue
@@ -244,6 +249,8 @@ def _bind_out_of_line_methods(graph: CodeGraph) -> None:
             continue
         replacements[unit.id] = candidates[0].id
         graph.nodes[unit.id] = replace(unit, name=name, kind=NodeKind.METHOD)
+    if not replacements:
+        return
     graph.edges[:] = [
         replace(edge, source_id=replacements[edge.target_id])
         if edge.kind == EdgeKind.CONTAINS and edge.target_id in replacements

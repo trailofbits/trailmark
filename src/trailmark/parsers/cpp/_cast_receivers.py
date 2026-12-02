@@ -161,23 +161,27 @@ def call_attributes(edge: CodeEdge, call: Node, graph: CodeGraph) -> tuple[Attri
 
 
 def bind_cast_calls(graph: CodeGraph) -> None:
+    pending = []
+    for index, edge in enumerate(graph.edges):
+        if edge.kind != EdgeKind.CALLS or len(edge.attributes) < 2:
+            continue
+        attrs = dict(edge.attributes)
+        name, method = attrs.get("cpp_cast_type"), attrs.get("cpp_cast_method")
+        if isinstance(name, str) and isinstance(method, str):
+            pending.append((index, edge, attrs, name, method))
+    if not pending:
+        return
     owners = {e.target_id: e.source_id for e in graph.edges if e.kind == EdgeKind.CONTAINS}
     methods: dict[tuple[str, str], list[str]] = {}
     for unit in graph.nodes.values():
         if unit.kind == NodeKind.METHOD:
             methods.setdefault((owners.get(unit.id, ""), unit.name), []).append(unit.id)
 
-    edges = []
-    for edge in graph.edges:
-        attrs = dict(edge.attributes)
-        name, method = attrs.get("cpp_cast_type"), attrs.get("cpp_cast_method")
-        if edge.kind != EdgeKind.CALLS or not isinstance(name, str) or not isinstance(method, str):
-            edges.append(edge)
-            continue
+    updates = []
+    for index, edge, attrs, name, method in pending:
         attrs.pop("cpp_cast_dispatch_uncertain", None)
         original = attrs.setdefault("cpp_cast_original", edge.target_id)
         if not isinstance(original, str):
-            edges.append(edge)
             continue
         edge = replace(
             edge,
@@ -193,7 +197,7 @@ def bind_cast_calls(graph: CodeGraph) -> None:
             or dict(owner.attributes).get("cpp_cast_generic")
             or attrs.get("binding_blocked")
         ):
-            edges.append(edge)
+            updates.append((index, edge))
             continue
         metadata = dict(owner.attributes)
         counts = Counter(json.loads(str(metadata.get("cpp_cast_declared_methods", "[]"))))
@@ -218,5 +222,6 @@ def bind_cast_calls(graph: CodeGraph) -> None:
                 else EdgeConfidence.INFERRED,
                 attributes=tuple(attrs.items()),
             )
-        edges.append(edge)
-    graph.edges[:] = edges
+        updates.append((index, edge))
+    for index, edge in updates:
+        graph.edges[index] = edge

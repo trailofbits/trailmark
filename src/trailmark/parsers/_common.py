@@ -929,11 +929,18 @@ def _needs_cross_file_target(
     )
 
 
+_LOOKUP_BLOCKERS = frozenset({"binding_blocked", "import_binding", "circom_dependency"})
+
+
 def _allows_cross_file_lookup(edge: CodeEdge, language: str) -> bool:
-    attributes = dict(edge.attributes)
-    return language != "erlang" and not any(
-        attributes.get(key) for key in ("binding_blocked", "import_binding", "circom_dependency")
-    )
+    if language == "erlang":
+        return False
+    # dict(edge.attributes) keeps each key's last value; test only those values.
+    last: dict[str, object] = {}
+    for key, value in edge.attributes:
+        if key in _LOOKUP_BLOCKERS:
+            last[key] = value
+    return not any(last.values())
 
 
 class _CrossFileTargets:
