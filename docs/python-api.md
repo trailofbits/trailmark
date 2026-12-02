@@ -8,6 +8,12 @@ Trailmark has two entry points:
 
 ## Parsing only
 
+`parse_file()`, `parse_directory()`, `parse_roots()`, and
+`QueryEngine.from_directory()` accept `parsers={"cpp": "clang"}` to select
+an optional backend explicitly. A `ParserConfig` from `trailmark.plugins` also
+accepts backend-specific options. Built-in parsers remain the default; see
+[parser plugins](plugins.md) for the versioned extension interface.
+
 ```python
 from trailmark.parse import parse_directory, parse_file
 

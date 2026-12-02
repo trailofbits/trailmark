@@ -1,5 +1,9 @@
 # Exception evidence and support audit
 
+These capability profiles describe the built-in frontends. Languages with
+source nodes emitted by [parser plugins](plugins.md) report unverified exception
+support; a built-in language profile does not establish plugin coverage.
+
 Trailmark retains source evidence about exceptional execution and publishes its
 limits through `QueryEngine.exception_events(name)` and `exception_support()`.
 This audit covers every registered frontend. Its regression corpus lives under

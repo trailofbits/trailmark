@@ -32,6 +32,7 @@ from trailmark.models.entrypoints import EntrypointEvidence
 from trailmark.models.exceptions import ExceptionEvent
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import CodeUnit, NodeOrigin, TypeParameter, TypeRef
+from trailmark.plugins import ParserSelection
 from trailmark.source_policy import SourcePolicy
 from trailmark.storage.graph_store import GraphStore
 
@@ -60,6 +61,7 @@ class QueryEngine:
         allow_empty: bool = False,
         strict: bool = False,
         source_policy: SourcePolicy | None = None,
+        parsers: ParserSelection | None = None,
     ) -> QueryEngine:
         """Parse a directory and return a ready-to-query engine.
 
@@ -73,6 +75,8 @@ class QueryEngine:
         input. ``summary()`` reports selected languages and source-file counts.
         ``strict=True`` raises ``ValueError`` for parse or unsupported-syntax
         diagnostics in any selected file.
+        ``parsers`` explicitly selects optional backends per language; built-in
+        parsers remain the default. See ``trailmark.plugins.ParserConfig``.
 
         Entrypoint detection runs automatically so that ``attack_surface()``
         and the entrypoint-dependent preanalysis passes have data to work
@@ -85,6 +89,7 @@ class QueryEngine:
             allow_empty=allow_empty,
             strict=strict,
             source_policy=source_policy,
+            parsers=parsers,
         )
         if detect_entrypoints_:
             report_progress("Detecting entrypoints")

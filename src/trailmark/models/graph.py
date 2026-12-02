@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from trailmark.models._parsing import ParseState
 from trailmark.models.annotations import Annotation, AnnotationKind, EntrypointTag
@@ -98,7 +98,23 @@ class CodeGraph:
     def exception_support(self) -> tuple[ExceptionSupport, ...]:
         """Return capability limits for inspected or explicitly identified languages."""
         languages = set(self.source_file_counts) or set(filter(None, self.language.split(",")))
-        return tuple(exception_support_for(language) for language in sorted(languages))
+        plugin_languages = {
+            str(value)
+            for unit in self.nodes.values()
+            for key, value in unit.attributes
+            if key == "parser_language" and value
+        }
+        return tuple(
+            replace(
+                exception_support_for(f"plugin:{language}"),
+                language=language,
+                notes="Parser plugin capabilities are unverified; built-in frontend profiles "
+                "do not describe this backend.",
+            )
+            if language in plugin_languages
+            else exception_support_for(language)
+            for language in sorted(languages)
+        )
 
     def unresolved_calls(self) -> list[CodeEdge]:
         """Return calls with missing targets or explicit unresolved proxies."""

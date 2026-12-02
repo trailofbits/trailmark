@@ -33,6 +33,7 @@ from trailmark.models.annotations import AnnotationKind, AssetValue, EntrypointK
 from trailmark.models.edges import EdgeConfidence, EdgeKind
 from trailmark.models.nodes import NodeKind, NodeOrigin
 from trailmark.parse import _LANGUAGE_EXTENSIONS, parse_directory, parse_file, supported_languages
+from trailmark.plugins import PARSER_API_VERSION, ParseRequest, ParserPlugin, ParserSource
 from trailmark.query.api import QueryEngine
 
 
@@ -1507,3 +1508,27 @@ def test_constraint_matrix_matches_every_frontend_profile() -> None:
             f"| {language} | {profile.call_sites} | {profile.argument_syntax} | "
             f"{profile.parameter_binding} |" in guide
         )
+
+
+def test_parser_plugin_contract_and_example(tmp_path: Path) -> None:
+    """The published extension example uses the actual versioned API and model."""
+    text = _flat("docs/plugins.md")
+    assert f"`PARSER_API_VERSION` is currently **{PARSER_API_VERSION}**" in text
+    assert '[project.entry-points."trailmark.parsers"]' in text
+    assert "Unselected plugins are neither discovered nor imported" in text
+    assert "Built-in parsers remain the default" in _flat("docs/cli.md")
+    assert "report **unverified** exception support" in text
+    assert 'parsers={"cpp": "clang"}' in _flat("docs/python-api.md")
+    namespace: dict[str, object] = {}
+    exec(_code_block_after("docs/plugins.md", "## Implementing a plugin", "python"), namespace)  # noqa: S102
+    plugin = namespace["plugin"]
+    assert isinstance(plugin, ParserPlugin)
+    assert plugin.api_version == PARSER_API_VERSION
+    source = tmp_path / "example.c"
+    source.write_text("// selected, declaration-free source\n")
+    request = ParseRequest("c", str(tmp_path), (ParserSource(str(source), r"example\.c"),))
+    graph = plugin.parse(request)
+    module = graph.nodes[r"example\.c"]
+    assert module.kind == NodeKind.MODULE
+    assert module.location.file_path == str(source)
+    assert module.location.start_line == module.location.end_line == 1

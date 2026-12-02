@@ -17,6 +17,7 @@ from trailmark.diagram import add_diagram_arguments, build_engine, render_diagra
 from trailmark.models.annotations import AnnotationKind
 from trailmark.models.binary import BinaryImportOptions, BinaryLimits, BinarySelection
 from trailmark.models.graph import CodeGraph
+from trailmark.plugins import ParserConfig, ParserSelection
 from trailmark.query.api import QueryEngine
 from trailmark.source_policy import SourcePolicy, SourceRoot
 
@@ -127,7 +128,10 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     for name, description, configure in commands:
-        configure(subparsers.add_parser(name, help=description))
+        command = subparsers.add_parser(name, help=description)
+        configure(command)
+        if name == "diagram":
+            _add_parser_options(command)
     return parser
 
 
@@ -171,9 +175,49 @@ def _add_constraint_options(parser: argparse.ArgumentParser) -> None:
 
 def _add_language(parser: argparse.ArgumentParser, *, default: str = "python") -> None:
     """Add the source frontend selection shared by source-reading commands."""
+    _add_parser_options(parser)
     parser.add_argument(
         "--language", "-l", default=default, help=f"Source language (default: {default})"
     )
+
+
+def _add_parser_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--parser",
+        action="append",
+        type=_path_map,
+        default=[],
+        metavar="LANGUAGE=BACKEND",
+        help="Select an installed parser backend for a language (repeatable)",
+    )
+    parser.add_argument(
+        "--parser-options",
+        action="append",
+        type=_path_map,
+        default=[],
+        metavar="LANGUAGE=JSON",
+        help="Pass a JSON object of options to a selected parser (repeatable)",
+    )
+
+
+def _parser_selection(args: argparse.Namespace) -> ParserSelection:
+    selections: dict[str, str | ParserConfig] = {}
+    for language, backend in args.parser:
+        if language in selections:
+            raise ValueError(f"Duplicate --parser selection for {language}")
+        selections[language] = backend
+    seen: set[str] = set()
+    for language, raw in args.parser_options:
+        if language not in selections:
+            raise ValueError(f"--parser-options requires --parser for {language}")
+        if language in seen:
+            raise ValueError(f"Duplicate --parser-options for {language}")
+        options = json.loads(raw)
+        if not isinstance(options, dict):
+            raise ValueError("--parser-options must contain a JSON object")
+        selections[language] = ParserConfig(str(selections[language]), options)
+        seen.add(language)
+    return selections
 
 
 def _add_source_validation(parser: argparse.ArgumentParser) -> None:
@@ -457,6 +501,7 @@ def _run_constraints(args: argparse.Namespace) -> None:
         engine = QueryEngine.from_directory(
             args.path,
             language=args.language,
+            parsers=_parser_selection(args),
             allow_empty=args.allow_empty,
             strict=args.strict,
             source_policy=_source_policy(
@@ -490,6 +535,7 @@ def _run_analyze(args: argparse.Namespace) -> None:
         engine = QueryEngine.from_directory(
             args.path,
             language=args.language,
+            parsers=_parser_selection(args),
             allow_empty=args.allow_empty,
             strict=args.strict,
             source_policy=_source_policy(
@@ -555,6 +601,7 @@ def _run_augment(args: argparse.Namespace) -> None:
     engine = QueryEngine.from_directory(
         args.path,
         language=args.language,
+        parsers=_parser_selection(args),
         allow_empty=args.allow_empty,
         strict=args.strict,
     )
@@ -592,6 +639,7 @@ def _run_binary(args: argparse.Namespace) -> None:
         QueryEngine.from_directory(
             args.source_root,
             language=args.language,
+            parsers=_parser_selection(args),
             strict=args.strict,
             allow_empty=args.allow_empty,
         )
@@ -645,7 +693,11 @@ def _run_binary(args: argparse.Namespace) -> None:
 def _run_diagram(args: argparse.Namespace) -> None:
     """Execute the diagram subcommand."""
     engine = build_engine(
-        args.target, args.language, allow_empty=args.allow_empty, strict=args.strict
+        args.target,
+        args.language,
+        allow_empty=args.allow_empty,
+        strict=args.strict,
+        parsers=_parser_selection(args),
     )
     print(render_diagram(engine, args))
 
@@ -671,6 +723,7 @@ def _run_entrypoints(args: argparse.Namespace) -> None:
     engine = QueryEngine.from_directory(
         args.path,
         language=args.language,
+        parsers=_parser_selection(args),
         allow_empty=args.allow_empty,
         strict=args.strict,
         source_policy=_source_policy(
@@ -738,6 +791,7 @@ def _run_diff(args: argparse.Namespace) -> None:
         strict=args.strict,
         include=tuple(args.include),
         exclude=tuple(args.exclude),
+        parsers=_parser_selection(args),
     )
     after_engine = _load_diff_side(
         args.after,
@@ -747,6 +801,7 @@ def _run_diff(args: argparse.Namespace) -> None:
         strict=args.strict,
         include=tuple(args.include),
         exclude=tuple(args.exclude),
+        parsers=_parser_selection(args),
     )
     if args.preanalysis:
         for engine in (before_engine, after_engine):
@@ -768,6 +823,7 @@ def _load_diff_side(
     strict: bool = False,
     include: tuple[str, ...] = (),
     exclude: tuple[str, ...] = (),
+    parsers: ParserSelection | None = None,
 ) -> QueryEngine:
     """Read a historical snapshot, source directory, or git revision."""
     from trailmark.analysis.diff import git_worktree
@@ -776,6 +832,7 @@ def _load_diff_side(
         return QueryEngine.from_directory(
             str(path),
             language=language,
+            parsers=parsers,
             allow_empty=allow_empty,
             strict=strict,
             source_policy=_source_policy(str(path), include=include, exclude=exclude),

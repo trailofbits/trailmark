@@ -662,7 +662,9 @@ def test_cli_depth_defaults_depend_on_diagram_type(
         args.extend(["--depth", str(depth)])
     if subcommand:
         monkeypatch.setattr(
-            cli, "build_engine", lambda target, language, *, allow_empty=False, strict=False: engine
+            cli,
+            "build_engine",
+            lambda target, language, *, allow_empty=False, strict=False, parsers=None: engine,
         )
         monkeypatch.setattr(sys, "argv", ["trailmark", "diagram", *args])
         cli.main()
