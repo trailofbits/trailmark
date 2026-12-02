@@ -3,16 +3,23 @@
   "scope": {
     "src/trailmark/parsers/_c_trailing_annotations.py": "*",
     "src/trailmark/parsers/cpp/parser.py": [
-      "_recover_syntax",
+      "CppParser._parse_view",
       "CppParser.parse_file",
+      "CppParser.parse_file.parse_view",
       "_extract_function",
+      "_function_body",
       "_function_unit",
-      "_function_body"
+      "_link_cpp_calls",
+      "_recover_syntax"
     ],
     "src/trailmark/parsers/objc/parser.py": [
+      "ObjCParser._parse_view",
+      "ObjCParser.parse_directory",
       "ObjCParser.parse_file",
+      "ObjCParser.parse_file.parse_view",
       "_add_enum_macros",
-      "_extract_c_function"
+      "_extract_c_function",
+      "_link_objc_calls"
     ],
     "src/trailmark/parsers/rust/parser.py": "*",
     "src/trailmark/tree_sitter_custom/verus/__init__.py": "*",
@@ -96,7 +103,10 @@
     ],
     "src/trailmark/parsers/_bindings.py": [
       "_guard_named_call"
-    ]
+    ],
+    "src/trailmark/parsers/_c_conditional_profiles.py": "*",
+    "src/trailmark/parsers/_c_conditional_recovery.py": "*",
+    "src/trailmark/parsers/c/_conditional.py": "*"
   },
   "exceptions": [
     {
@@ -318,6 +328,17 @@
       "original": "False",
       "mutated": "True",
       "reason": "Equivalent private default under both parser call paths: visit_c_declaration always passes resolve_casts explicitly. _recover_conditional_definitions omits it but always passes recovered=True, so the cast_shadows condition (resolve_casts and not recovered and not declaration.unresolved) is false with either default. No other production caller exists. Explicit cast-resolution policy, recovered-function metadata, and ordinary typedef-cast binding remain tested and are not exempted. Re-review if a caller begins omitting resolve_casts with recovered=False."
+    },
+    {
+      "fingerprint": "121f63088d29390b7972cb93683409958298d68d1db6ac98b7a9bcea21366281",
+      "source_hash": "76b3a22390fe6a7ab6ad20a77b4f17cc2399bfa87b5e4c56fa242781089dbd9f",
+      "path": "src/trailmark/parsers/_c_conditional_profiles.py",
+      "function": "profile_views",
+      "line": 94,
+      "operator": "boolean",
+      "original": "True",
+      "mutated": "False",
+      "reason": "Equivalent in this private generator: names is the atom list, and _assignments constructs every tuple with exactly len(names) values, using product(repeat=len(names)) or comprehensions over those same names. islice and view deduplication never alter tuple length. Disabling zip strictness cannot change any assignment, byte mask, evidence string, or completeness result. Other boolean mutations and malformed conditional-source handling are not exempted."
     }
   ]
 }
