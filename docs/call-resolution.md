@@ -89,7 +89,7 @@ The report and `unresolved_calls()` work for every supported language.
 A proxy marks where Trailmark stopped following a path. Reachability queries,
 entrypoint paths, and preanalysis cannot continue past it to the real
 implementation, so effects of that implementation are missing from their
-results. In the README example, `handle_request` does not appear in
+results. In the [graph-model example](graph-model.md#example), `handle_request` does not appear in
 `ancestors_of("Auth._check_sig")` for this reason.
 
 To close a gap you have reviewed:
