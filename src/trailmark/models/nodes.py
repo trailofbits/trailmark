@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING
 
+from trailmark.models._fast_init import fast_init
+
 if TYPE_CHECKING:
     from trailmark.models.exceptions import ExceptionEvent
 
@@ -64,6 +66,7 @@ class NodeOrigin(Enum):
     SYNTHETIC = "synthetic"
 
 
+@fast_init
 @dataclass(frozen=True)
 class SourceLocation:
     """A span of source code in a file."""
@@ -75,6 +78,7 @@ class SourceLocation:
     end_col: int | None = None
 
 
+@fast_init
 @dataclass(frozen=True)
 class TypeRef:
     """A reference to a type, possibly with generic arguments."""
@@ -84,6 +88,7 @@ class TypeRef:
     generic_args: tuple[TypeRef, ...] = ()
 
 
+@fast_init
 @dataclass(frozen=True)
 class TypeParameter:
     """A generic type parameter declared by a code unit."""
@@ -94,6 +99,7 @@ class TypeParameter:
     variance: str | None = None
 
 
+@fast_init
 @dataclass(frozen=True)
 class Parameter:
     """A function or method parameter."""
@@ -103,6 +109,7 @@ class Parameter:
     default: str | None = None
 
 
+@fast_init
 @dataclass(frozen=True)
 class BranchInfo:
     """Metadata about a branch within a function."""
@@ -112,6 +119,7 @@ class BranchInfo:
     complexity_contribution: int = 1
 
 
+@fast_init
 @dataclass(frozen=True)
 class CodeUnit:
     """A node in the code graph: function, method, class, or module."""

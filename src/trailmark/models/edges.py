@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
+from trailmark.models._fast_init import fast_init
 from trailmark.models.nodes import Attribute, SourceLocation
 
 
@@ -33,6 +34,7 @@ class EdgeConfidence(Enum):
     UNCERTAIN = "uncertain"
 
 
+@fast_init
 @dataclass(frozen=True)
 class CodeEdge:
     """A directed edge in the code graph."""
