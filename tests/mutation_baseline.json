@@ -176,26 +176,26 @@
       "reason": "Equivalent after the explicit fixed-tuple length check immediately above: both input and type lists have equal lengths before zip runs. strict=True and strict=False therefore visit the same pairs and raise the same item-validation errors for every supported snapshot input. Wrong tuple lengths remain rejected before this iterator; malformed tuples and element types are covered by snapshot regressions. No other decoder mutation is exempted. Origin-aware node-location validation leaves this equal-length precondition unchanged. Re-reviewed after adding recursive constraint aliases: fixed tuple lengths are still checked before zip; aliases do not bypass that guard."
     },
     {
-      "fingerprint": "4c42cfe94a0afd8eed40141a0999de5a8df25e66e586f23df9693fbc9f99bb0c",
-      "source_hash": "6e9683430f94c8d343af5d7f86e5e7377f7a9b30d0cb304b56126816eb74ad3b",
+      "fingerprint": "cd30000a7f59455851430ca6e8f5aa71fb1507fe5c81d246edfd221a300aac6e",
+      "source_hash": "d3769f21ced4304478965841790b6799d2edbc8938971a1e0cb700058817e6fa",
       "path": "src/trailmark/models/graph.py",
       "function": "<module>",
       "line": 48,
       "operator": "boolean",
       "original": "False",
       "mutated": "True",
-      "reason": "Representation-only private-cache change: this flag controls whether ParseState or saved revision receipts appear in the generated CodeGraph debug repr. Queries, equality, graph fingerprints and both JSON serializers read explicit data fields and never consume repr(CodeGraph). The private cache has no published repr contract. Equality exclusion is separately tested and is not exempted; no public model immutability or constraint metadata is exempted. Re-reviewed for PR #220 review fixes: helper extraction and fingerprint caching preserve this equivalence and its stated producer invariants. Re-reviewed for v0.10 source-local constraint receipts: these repr flags still control only private parse/snapshot debug display; annotation validation reads explicit dependency fields. Re-reviewed for portable claim files: private repr flags and readers remain unchanged; import/export reads explicit fields. Re-reviewed during v0.10 integration: combined constraint APIs read explicit graph fields; these private representation flags and their consumers remain unchanged. Re-reviewed for the read-only caller inventory: the getter reads explicit graph fields and never consumes the private debug representation. Re-reviewed during v0.10 integration: combined constraint APIs read explicit graph fields; these private representation flags and their consumers remain unchanged."
+      "reason": "Representation-only private-field change: this mutation adds _parse_state to the generated CodeGraph debug repr. Queries, equality, graph fingerprints, snapshots and JSON serializers read explicit data fields and never consume that repr. Private debug display has no published contract. Equality exclusion remains separately tested and is not exempted. Re-reviewed after parser plugins (#270): the field declaration and its consumers are unchanged; the new exception-support logic changes only the enclosing module fingerprint."
     },
     {
-      "fingerprint": "da74d384c5d08f9fc6d88ed1424eed7afafd02937ba2d221e4ac2594abaa170b",
-      "source_hash": "6e9683430f94c8d343af5d7f86e5e7377f7a9b30d0cb304b56126816eb74ad3b",
+      "fingerprint": "e01320976faf669d0c2dccc14f4ec2642195fd1dba48c36b071d903cf267eff3",
+      "source_hash": "d3769f21ced4304478965841790b6799d2edbc8938971a1e0cb700058817e6fa",
       "path": "src/trailmark/models/graph.py",
       "function": "<module>",
       "line": 49,
       "operator": "boolean",
       "original": "False",
       "mutated": "True",
-      "reason": "Representation-only private-cache change: this flag controls whether ParseState or saved revision receipts appear in the generated CodeGraph debug repr. Queries, equality, graph fingerprints and both JSON serializers read explicit data fields and never consume repr(CodeGraph). The private cache has no published repr contract. Equality exclusion is separately tested and is not exempted; no public model immutability or constraint metadata is exempted. Re-reviewed for PR #220 review fixes: helper extraction and fingerprint caching preserve this equivalence and its stated producer invariants. Re-reviewed for v0.10 source-local constraint receipts: these repr flags still control only private parse/snapshot debug display; annotation validation reads explicit dependency fields. Re-reviewed for portable claim files: private repr flags and readers remain unchanged; import/export reads explicit fields. Re-reviewed during v0.10 integration: combined constraint APIs read explicit graph fields; these private representation flags and their consumers remain unchanged. Re-reviewed for the read-only caller inventory: the getter reads explicit graph fields and never consumes the private debug representation. Re-reviewed during v0.10 integration: combined constraint APIs read explicit graph fields; these private representation flags and their consumers remain unchanged."
+      "reason": "Representation-only private-field change: this mutation adds _snapshot_provenance to the generated CodeGraph debug repr. Queries, equality, graph fingerprints, snapshots and JSON serializers read explicit data fields and never consume that repr. Private debug display has no published contract. Equality exclusion remains separately tested and is not exempted. Re-reviewed after parser plugins (#270): the field declaration and its consumers are unchanged; the new exception-support logic changes only the enclosing module fingerprint."
     },
     {
       "fingerprint": "9a661ba7c87dd2776bbe554476eb702662fd5f0b1ae5f7c6e70962226b6d3673",
