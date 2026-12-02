@@ -38,6 +38,13 @@ from trailmark.models.nodes import (
 )
 from trailmark.parsers._binding_index import binding_scope
 from trailmark.parsers._bindings import guard_call
+from trailmark.parsers._c_signature_macros import (
+    _expander,
+    recover_signature_macros,
+    signature_attributes,
+    signature_for,
+    signature_scope,
+)
 from trailmark.parsers._c_trailing_annotations import (
     record_declaration_markers,
     recover_trailing_annotations,
@@ -98,32 +105,40 @@ class ObjCParser:
         """Parse a single .m / .mm / .h file into a CodeGraph."""
         source = Path(file_path).read_bytes()
         original = self._parser.parse(source)
+        expand = _expander(self._parser, original, file_path)
         tree, nullability_regions = parse_nullability_regions(self._parser, source, original)
         tree, enum_macros = recover_enum_macros(self._parser, source, tree)
         tree, trailing_markers = recover_trailing_annotations(self._parser, source, tree)
+        tree, signatures = recover_signature_macros(
+            self._parser, source, tree, path=file_path, language="objc", expand=expand
+        )
         graph = CodeGraph(language="objc", root_path=file_path)
         module_id = module_id_from_path(file_path)
-        if enum_macros or trailing_markers:
+        if enum_macros or trailing_markers or signatures:
             add_module_node(original.root_node, file_path, module_id, graph)
-        with callable_scope(graph):
-            _visit_module(tree.root_node, file_path, module_id, graph)
-            _add_enum_macros(graph, module_id, file_path, source, enum_macros)
-        if enum_macros or trailing_markers:
-            unit = graph.nodes[module_id]
-            graph.nodes[module_id] = replace(
-                unit, location=make_location(original.root_node, file_path)
-            )
-        if trailing_markers:
-            record_declaration_markers(graph, module_id, trailing_markers)
-        if nullability_regions:
-            unit = graph.nodes[module_id]
-            graph.nodes[module_id] = replace(
-                unit,
-                attributes=(*unit.attributes, ("objc_nullability_regions", nullability_regions)),
-            )
-        _bind_self_messages(graph)
-        bind_ivar_messages(graph)
-        collect_source_evidence(tree.root_node, file_path, graph, source=source)
+        with signature_scope(signatures):
+            with callable_scope(graph):
+                _visit_module(tree.root_node, file_path, module_id, graph)
+                _add_enum_macros(graph, module_id, file_path, source, enum_macros)
+            if enum_macros or trailing_markers or signatures:
+                unit = graph.nodes[module_id]
+                graph.nodes[module_id] = replace(
+                    unit, location=make_location(original.root_node, file_path)
+                )
+            if trailing_markers:
+                record_declaration_markers(graph, module_id, trailing_markers)
+            if nullability_regions:
+                unit = graph.nodes[module_id]
+                graph.nodes[module_id] = replace(
+                    unit,
+                    attributes=(
+                        *unit.attributes,
+                        ("objc_nullability_regions", nullability_regions),
+                    ),
+                )
+            _bind_self_messages(graph)
+            bind_ivar_messages(graph)
+            collect_source_evidence(tree.root_node, file_path, graph, source=source)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
@@ -197,12 +212,13 @@ def _extract_c_function(
     graph: CodeGraph,
 ) -> None:
     """Extract a top-level C function such as `int main(...)`."""
-    func_name = _c_function_name(node)
+    signature = signature_for(node)
+    func_name = signature.name if signature is not None else _c_function_name(node)
     if not func_name:
         return
     func_id = f"{module_id}:{func_name}"
-    params = _extract_c_parameters(node)
-    return_type = _extract_c_return_type(node)
+    params = signature.parameters if signature is not None else _extract_c_parameters(node)
+    return_type = signature.return_type if signature is not None else _extract_c_return_type(node)
     body = node.child_by_field_name("body")
 
     branches, exception_types, calls = _collect_func_body(body, file_path)
@@ -218,6 +234,7 @@ def _extract_c_function(
         exception_types=tuple(exception_types),
         cyclomatic_complexity=complexity,
         branches=tuple(branches),
+        attributes=signature_attributes(node),
     )
     graph.nodes[func_id] = unit
     add_contains_edge(graph, module_id, func_id)

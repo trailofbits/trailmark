@@ -39,6 +39,8 @@ class DeclarationMacros:
     def __init__(self, root: Node, path: str, headers: HeaderSources) -> None:
         self._headers = headers
         self._macros: dict[str, tuple[_Macro | None, int]] = {}
+        self._definition_counts: dict[str, int] = {}
+        self._opaque_objects: set[str] = set()
         self._object_macros: set[str] = set()
         self._function_macros: set[str] = set()
         self._visited: set[Path] = set()
@@ -53,7 +55,11 @@ class DeclarationMacros:
             return
         self._visited.add(resolved)
         conditions = self._headers.conditions(root, path)
+        unproven = range(_first_error(root), root.end_byte)
         for node in self._headers.directives(root, path):
+            name = node.child_by_field_name("name")
+            if name is not None and node.start_byte in unproven:
+                self._opaque_objects.add(node_text(name))
             at = node.start_byte if depth == 0 else position
             self._collect_directive(node, path, at, depth, conditions=conditions)
 
@@ -96,6 +102,7 @@ class DeclarationMacros:
         )
 
     def _record(self, name: str, macro: _Macro | None, position: int) -> None:
+        self._definition_counts[name] = self._definition_counts.get(name, 0) + 1
         previous = self._macros.get(name)
         if previous is not None:
             position = min(position, previous[1])
@@ -108,6 +115,52 @@ class DeclarationMacros:
         if included is not None:
             target, root = included
             self._collect(root, target, position, depth + 1)
+
+    def expand_object(self, name: str, position: int) -> str | None:
+        """Expand one unconditional, uniquely defined object signature within byte bounds."""
+        self._collect(self._root, self._path, 0, 0)
+        if name not in self._object_macros:
+            return None
+        text = name
+        for _ in range(16):
+            expanded = self._object_round(text, position)
+            if expanded is None:
+                return None
+            text = expanded
+            if not any(word in self._macros for word in re.findall(r"[A-Za-z_]\w*", text)):
+                return text
+        return None
+
+    def _object_body(self, name: str, position: int) -> str | None:
+        macro, at = self._macros[name]
+        if (
+            macro is None
+            or name in self._opaque_objects
+            or at >= position
+            or self._definition_counts[name] != 1
+        ):
+            return None
+        if macro.parameters is not None or len(macro.body.encode()) > 16_384:
+            return None
+        body = _directive_text(macro.body.encode()).decode()
+        if any(token in body for token in ("#", '"', "'", "...", "{", "}", ";")):
+            return None
+        return body
+
+    def _object_round(self, text: str, position: int) -> str | None:
+        for name in dict.fromkeys(re.findall(r"[A-Za-z_]\w*", text)):
+            if name not in self._macros:
+                continue
+            body = self._object_body(name, position)
+            if body is None:
+                return None
+            pattern = re.compile(rf"\b{re.escape(name)}\b")
+            count = len(pattern.findall(text))
+            size = len(text.encode()) + count * (len(body.encode()) - len(name.encode()))
+            if size > 16_384:
+                return None
+            text = pattern.sub(lambda _, replacement=body: replacement, text)
+        return text
 
     def wrapper(self, node: Node) -> tuple[str, str] | None:
         """Recognize untyped wrappers even when their macro headers are unavailable."""
@@ -263,7 +316,10 @@ def _expanded_function(parser: Parser, expanded: str) -> tuple[Node, str] | None
         child.type == "function_declarator" for child in walk_owned(declaration)
     ):
         return None
-    while declaration is not None and declaration.type != "identifier":
+    while declaration is not None and declaration.type not in {
+        "identifier",
+        "qualified_identifier",
+    }:
         declaration = declaration.child_by_field_name("declarator")
     return (function, node_text(declaration)) if declaration is not None else None
 
@@ -367,3 +423,16 @@ def _defines(node: Node, name: str) -> bool:
         for child in node.named_children
         if (child_name := child.child_by_field_name("name")) is not None
     )
+
+
+def _first_error(root: Node) -> int:
+    """Do not prove a definition unconditional after syntax lost its source context."""
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        if node.is_error or node.is_missing:
+            return node.start_byte
+        pending.extend(
+            reversed([child for child in node.children if child.has_error or child.is_missing])
+        )
+    return root.end_byte

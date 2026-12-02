@@ -4,11 +4,15 @@
     "src/trailmark/parsers/_c_trailing_annotations.py": "*",
     "src/trailmark/parsers/cpp/parser.py": [
       "_recover_syntax",
-      "CppParser.parse_file"
+      "CppParser.parse_file",
+      "_extract_function",
+      "_function_unit",
+      "_function_body"
     ],
     "src/trailmark/parsers/objc/parser.py": [
       "ObjCParser.parse_file",
-      "_add_enum_macros"
+      "_add_enum_macros",
+      "_extract_c_function"
     ],
     "src/trailmark/parsers/rust/parser.py": "*",
     "src/trailmark/tree_sitter_custom/verus/__init__.py": "*",
@@ -70,6 +74,28 @@
     "src/trailmark/parsers/_signatures.py": "*",
     "src/trailmark/parsers/typescript/parser.py": [
       "_append_typed_param"
+    ],
+    "src/trailmark/parsers/_c_signature_macros.py": "*",
+    "src/trailmark/parsers/c/_macros.py": [
+      "DeclarationMacros.__init__",
+      "DeclarationMacros._collect",
+      "DeclarationMacros._object_body",
+      "DeclarationMacros._object_round",
+      "DeclarationMacros._record",
+      "DeclarationMacros.expand_object",
+      "_expanded_function",
+      "_first_error"
+    ],
+    "src/trailmark/parsers/c/parser.py": [
+      "CParser._parse_file",
+      "_function_declaration",
+      "_extract_function",
+      "_declaration_parameters",
+      "_function_unit",
+      "_function_attributes"
+    ],
+    "src/trailmark/parsers/_bindings.py": [
+      "_guard_named_call"
     ]
   },
   "exceptions": [
@@ -281,6 +307,17 @@
       "original": "language == 'dart' and invocation.type == 'selector'",
       "mutated": "language == 'dart' or invocation.type == 'selector'",
       "reason": "Equivalent producer invariant: current Dart call occurrences normalize to selector nodes, and other registered frontends do not supply selector invocation nodes to this branch. Both operands therefore have the same truth value for admitted occurrences. Missing syntax is handled before this branch, with an unknown execution/gap. Re-review if a frontend begins emitting a different Dart call shape or uses selector as its invocation kind. Re-reviewed for PR #220 review fixes: helper extraction and fingerprint caching preserve this equivalence and its stated producer invariants."
+    },
+    {
+      "fingerprint": "c7dcdbd9e33663ae113e15dbfaab6f80809e3edde82e577908df47ed1faddcd6",
+      "source_hash": "f0fc155889dc949e44c56217656b4b7c17db61681a71658ab91d34f87e0d9f91",
+      "path": "src/trailmark/parsers/c/parser.py",
+      "function": "_extract_function",
+      "line": 434,
+      "operator": "boolean",
+      "original": "False",
+      "mutated": "True",
+      "reason": "Equivalent private default under both parser call paths: visit_c_declaration always passes resolve_casts explicitly. _recover_conditional_definitions omits it but always passes recovered=True, so the cast_shadows condition (resolve_casts and not recovered and not declaration.unresolved) is false with either default. No other production caller exists. Explicit cast-resolution policy, recovered-function metadata, and ordinary typedef-cast binding remain tested and are not exempted. Re-review if a caller begins omitting resolve_casts with recovered=False."
     }
   ]
 }

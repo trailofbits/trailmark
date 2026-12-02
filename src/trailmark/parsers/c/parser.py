@@ -24,6 +24,12 @@ from trailmark.models.nodes import (
 )
 from trailmark.parsers._binding_index import binding_scope, initialize_bindings
 from trailmark.parsers._bindings import guard_call
+from trailmark.parsers._c_signature_macros import (
+    recover_signature_macros,
+    signature_attributes,
+    signature_for,
+    signature_scope,
+)
 from trailmark.parsers._common import (
     add_contains_edge,
     add_module_node,
@@ -91,6 +97,9 @@ class CParser:
         original = tree.root_node
         tree, recovered = recover_bodies(source, tree, self._parser)
         macros = DeclarationMacros(original, file_path, headers)
+        tree, signatures = recover_signature_macros(
+            self._parser, source, tree, path=file_path, language="c", expand=macros.expand_object
+        )
         graph = CodeGraph(
             language="c",
             root_path=file_path,
@@ -98,26 +107,27 @@ class CParser:
         )
         module_id = module_id_from_path(file_path)
         resolve_casts = _has_resolved_preprocessing(source, original, headers, Path(file_path))
-        with callable_scope(graph):
-            add_module_node(original, file_path, module_id, graph)
-            initialize_bindings(tree.root_node)
-            for child in tree.root_node.children:
-                visit_c_declaration(
-                    child,
-                    file_path,
-                    module_id,
-                    graph,
-                    macros=macros,
-                    recovered=recovered,
-                    resolve_casts=resolve_casts,
+        with signature_scope(signatures):
+            with callable_scope(graph):
+                add_module_node(original, file_path, module_id, graph)
+                initialize_bindings(tree.root_node)
+                for child in tree.root_node.children:
+                    visit_c_declaration(
+                        child,
+                        file_path,
+                        module_id,
+                        graph,
+                        macros=macros,
+                        recovered=recovered,
+                        resolve_casts=resolve_casts,
+                    )
+            resolve_constant_callbacks(tree.root_node, module_id, graph)
+            if original.has_error:
+                _recover_conditional_definitions(
+                    source, file_path, module_id, graph, macros, self._parser
                 )
-        resolve_constant_callbacks(tree.root_node, module_id, graph)
-        if original.has_error:
-            _recover_conditional_definitions(
-                source, file_path, module_id, graph, macros, self._parser
-            )
-        collect_function_references(tree.root_node, module_id, graph)
-        collect_source_evidence(tree.root_node, file_path, graph, source=source)
+            collect_function_references(tree.root_node, module_id, graph)
+            collect_source_evidence(tree.root_node, file_path, graph, source=source)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
@@ -399,10 +409,15 @@ class _FunctionDeclaration:
 
 
 def _function_declaration(node: Node, macros: DeclarationMacros | None) -> _FunctionDeclaration:
+    expanded = signature_for(node)
     signature = macros.signature(node) if macros is not None else None
     wrapper = macros.wrapper(node) if macros is not None else None
     declaration = signature.declaration if signature is not None else node
-    name = signature.name if signature is not None else _get_function_name(node)
+    name = (
+        expanded.name
+        if expanded is not None
+        else (signature.name if signature is not None else _get_function_name(node))
+    )
     if wrapper is not None and signature is None:
         name = f"{wrapper[0]}({wrapper[1]})"
     return _FunctionDeclaration(name, declaration, wrapper, signature)
@@ -415,16 +430,14 @@ def _extract_function(
     graph: CodeGraph,
     *,
     macros: DeclarationMacros | None = None,
-    recovered: bool = False,
+    recovered: bool,
     resolve_casts: bool = False,
 ) -> None:
     """Extract one declaration and its own call occurrences."""
     declaration = _function_declaration(node, macros)
     if not declaration.name:
         return
-    parameters = (
-        () if declaration.unresolved else tuple(_extract_parameters(declaration.node, macros))
-    )
+    parameters = _declaration_parameters(node, declaration, macros)
     cast_shadows = (
         frozenset(parameter.name for parameter in parameters)
         if resolve_casts and not recovered and not declaration.unresolved
@@ -433,18 +446,15 @@ def _extract_function(
     branches, exceptions, calls = _body_info(
         node.child_by_field_name("body"), file_path, cast_shadows=cast_shadows
     )
-    unit = CodeUnit(
-        id=f"{module_id}:{declaration.name}",
-        name=declaration.name,
-        kind=NodeKind.FUNCTION,
-        location=make_location(node, file_path),
+    unit = _function_unit(
+        node,
+        file_path,
+        module_id,
+        declaration,
         parameters=parameters,
-        return_type=None if declaration.unresolved else _extract_return_type(declaration.node),
-        exception_types=tuple(exceptions),
-        cyclomatic_complexity=compute_complexity(branches),
-        branches=tuple(branches),
-        docstring=_extract_docstring(node),
-        attributes=_function_attributes(node, declaration, recovered),
+        branches=branches,
+        exceptions=exceptions,
+        recovered=recovered,
     )
     _record_diagnostics(node, file_path, graph, declaration.unresolved, recovered)
     func_id = add_callable(graph, unit)
@@ -460,6 +470,47 @@ def _extract_function(
             unknown_signature=declaration.unresolved,
         )
         graph.edges.append(guard_call(edge, site, graph=graph))
+
+
+def _declaration_parameters(
+    node: Node, declaration: _FunctionDeclaration, macros: DeclarationMacros | None
+) -> tuple[Parameter, ...]:
+    expanded = signature_for(node)
+    if expanded is not None:
+        return expanded.parameters
+    return () if declaration.unresolved else tuple(_extract_parameters(declaration.node, macros))
+
+
+def _function_unit(
+    node: Node,
+    path: str,
+    module_id: str,
+    declaration: _FunctionDeclaration,
+    *,
+    parameters: tuple[Parameter, ...],
+    branches: list[BranchInfo],
+    exceptions: list[TypeRef],
+    recovered: bool,
+) -> CodeUnit:
+    expanded = signature_for(node)
+    return_type = (
+        expanded.return_type
+        if expanded is not None
+        else (None if declaration.unresolved else _extract_return_type(declaration.node))
+    )
+    return CodeUnit(
+        id=f"{module_id}:{declaration.name}",
+        name=declaration.name,
+        kind=NodeKind.FUNCTION,
+        location=make_location(node, path),
+        parameters=parameters,
+        return_type=return_type,
+        exception_types=tuple(exceptions),
+        cyclomatic_complexity=compute_complexity(branches),
+        branches=tuple(branches),
+        docstring=_extract_docstring(node),
+        attributes=_function_attributes(node, declaration, recovered),
+    )
 
 
 def _body_info(
@@ -492,10 +543,18 @@ def _body_info(
 def _function_attributes(
     node: Node, declaration: _FunctionDeclaration, recovered: bool
 ) -> tuple[Attribute, ...]:
+    expanded = signature_for(node)
     attributes: list[Attribute] = [
-        ("internal_linkage", _static(node) or _static(declaration.node)),
+        (
+            "internal_linkage",
+            _static(node)
+            or _static(declaration.node)
+            or (expanded is not None and expanded.internal_linkage),
+        ),
         *_macro_attributes(declaration),
     ]
+    if expanded is not None:
+        return (*attributes, *signature_attributes(node))
     if recovered or node.has_error or declaration.unresolved:
         attributes.append(("parse_incomplete", True))
     if recovered:
