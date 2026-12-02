@@ -7,7 +7,7 @@ import json
 import math
 import re
 from dataclasses import dataclass, field
-from functools import cached_property
+from functools import cached_property, lru_cache
 from pathlib import PurePosixPath
 from typing import Literal
 
@@ -25,12 +25,11 @@ def _named(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+_DIGEST = re.compile("[0-9a-f]{64}")
+
+
 def validate_digest(value: str) -> None:
-    if (
-        not isinstance(value, str)
-        or len(value) != 64
-        or any(char not in "0123456789abcdef" for char in value)
-    ):
+    if not isinstance(value, str) or _DIGEST.fullmatch(value) is None:
         raise ValueError("Expected a lowercase SHA-256 digest")
 
 
@@ -42,10 +41,10 @@ def _source_span(location: SourceLocation) -> None:
         or type(location.end_line) is not int
         or location.start_line < 1
         or location.end_line < location.start_line
-        or any(
-            column is not None and (type(column) is not int or column < 0)
-            for column in (location.start_col, location.end_col)
-        )
+        or location.start_col is not None
+        and (type(location.start_col) is not int or location.start_col < 0)
+        or location.end_col is not None
+        and (type(location.end_col) is not int or location.end_col < 0)
         or location.start_line == location.end_line
         and location.start_col is not None
         and location.end_col is not None
@@ -381,8 +380,10 @@ class CallSite:
             raise ValueError("Invalid call-site owner, language, or execution")
         if (
             not isinstance(self.arguments, tuple)
-            or any(not isinstance(argument, CallArgument) for argument in self.arguments)
-            or tuple(arg.index for arg in self.arguments) != tuple(range(len(self.arguments)))
+            or any(
+                not isinstance(argument, CallArgument) or argument.index != index
+                for index, argument in enumerate(self.arguments)
+            )
             or self.receiver is not None
             and not isinstance(self.receiver, CallArgument)
             or not isinstance(self.gaps, tuple)
@@ -395,27 +396,42 @@ class CallSite:
     def id(self) -> str:
         caller = self.caller_id.removeprefix(f"{self.source_key[0]}::")
         caller = caller.partition(":")[2] or caller
-        payload = {
+        prefix, suffix = _site_id_parts(caller, self.language, self.source_key, self.source_sha256)
+        span = self.location
+        start_col = "null" if span.start_col is None else str(span.start_col)
+        end_col = "null" if span.end_col is None else str(span.end_col)
+        location = f"[{span.start_line}, {span.end_line}, {start_col}, {end_col}]"
+        return "call:" + hashlib.sha256(prefix + location.encode("ascii") + suffix).hexdigest()[:24]
+
+
+@lru_cache(maxsize=128)
+def _site_id_parts(
+    caller: str, language: str, source_key: tuple[str, str], digest: str
+) -> tuple[bytes, bytes]:
+    # Serialize the invariant fields once for adjacent calls in the same function.
+    # The location is the sole array inserted between these JSON fragments.
+    template = json.dumps(
+        {
             "caller": caller,
-            "language": self.language,
-            "source_key": self.source_key,
-            "location": (
-                self.location.start_line,
-                self.location.end_line,
-                self.location.start_col,
-                self.location.end_col,
-            ),
-            "source_sha256": self.source_sha256,
-        }
-        return (
-            "call:" + hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:24]
-        )
+            "language": language,
+            "location": [],
+            "source_key": source_key,
+            "source_sha256": digest,
+        },
+        sort_keys=True,
+    ).encode()
+    before, _, after = template.partition(b', "location": [], ')
+    return before + b', "location": ', b", " + after
 
 
 def _validate_source_key(key: tuple[str, str]) -> None:
     if not isinstance(key, tuple) or len(key) != 2 or any(not _named(part) for part in key):
         raise ValueError("Call-site source key requires a root name and relative file")
-    root, path = key
+    _validate_key_parts(*key)
+
+
+@lru_cache(maxsize=128)
+def _validate_key_parts(root: str, path: str) -> None:
     relative = PurePosixPath(path)
     if ":" in root or relative.is_absolute() or ".." in relative.parts or path == ".":
         raise ValueError("Call-site source key must be relative to its named root")
