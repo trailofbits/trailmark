@@ -105,6 +105,17 @@ _DEFERRED_BOUNDARIES = _DEFERRED_TYPES | {"function_definition"}
 _INDEXED_SYNTAX = (
     CALLABLE_NODES
     | {"class_specifier", "type_identifier", "call_expression"}
+    | {
+        "compound_statement",
+        "comment",
+        "string_literal",
+        "char_literal",
+        "raw_string_literal",
+        "number_literal",
+        "system_lib_string",
+        "preproc_def",
+        "preproc_function_def",
+    }
     | _BRANCH_NODE_TYPES
     | _THROW_TYPES
     | _DEFERRED_BOUNDARIES
@@ -165,6 +176,8 @@ class CppParser:
         recovered, markers, declaration_markers, bodies = _recover_syntax(
             self._parser, source, tree
         )
+        if recovered is not tree:
+            index_tree(recovered.root_node, _INDEXED_SYNTAX, (REFERENCE_CANDIDATES,))
         if markers or declaration_markers or bodies:
             # Keep diagnostics from the unmodified parse, including unrelated errors.
             add_module_node(tree.root_node, file_path, module_id, graph)

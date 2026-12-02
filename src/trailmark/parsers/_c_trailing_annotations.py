@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from dataclasses import asdict
 from itertools import accumulate
 from typing import TYPE_CHECKING
@@ -23,6 +23,10 @@ if TYPE_CHECKING:
 _UPPER = re.compile(rb"[A-Z][A-Z0-9_]*\Z")
 _DEFINE = re.compile(rb"\s*#\s*(define|undef)\s+([A-Z][A-Z0-9_]*)(.*)", re.S)
 _LITERAL = re.compile(rb""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*' """, re.X)
+# Every eligible previous token ends in one of these bytes. Word tokens
+# require intervening whitespace or the lexer would join their spellings.
+_POSSIBLE_PAIR = re.compile(rb"(?:[)&]\s*|[A-Z0-9_eltd]\s+)(?=([A-Z]))")
+_ALTERNATE = re.compile(rb"^[^\S\n]*([%?])", re.M)
 _PREVIOUS = frozenset({b")", b"const", b"volatile", b"noexcept", b"override", b"final", b"&"})
 _FOLLOWING = frozenset({b"{", b";", b":", b"="})
 _DECLARATIONS = frozenset({"function_definition", "declaration", "field_declaration"})
@@ -72,6 +76,8 @@ def _check_attribute_body(body: bytes) -> None:
 def _revoked(tokens: list[_Token]) -> set[bytes]:
     revoked = set()
     for token in tokens:
+        if b"#" not in token.text:
+            continue
         match = _DEFINE.fullmatch(_directive_text(token.text))
         if match is None:
             continue
@@ -89,12 +95,18 @@ def _revoked(tokens: list[_Token]) -> set[bytes]:
     return revoked
 
 
+class _InsideBodyError(Exception):
+    """A macro argument crosses an elided body and requires full tokenization."""
+
+
 def _marker_end(tokens: list[_Token], index: int) -> int | None:
     if tokens[index + 1].text != b"(":
         return index + 1
     depth = 0
     for following in range(index + 1, len(tokens)):
         token = tokens[following]
+        if not token.text:
+            raise _InsideBodyError
         if token.end - tokens[index].start > 4096 or token.text.lstrip().startswith(b"#"):
             return None
         if token.text == b"(":
@@ -129,31 +141,62 @@ def _body_intervals(original: Tree, parser: Parser) -> list[tuple[int, int]]:
 
 
 def _candidates(source: bytes, original: Tree, parser: Parser) -> list[DeclarationMarker]:
-    from trailmark.parsers.cpp._block_macros import _tokens
-    from trailmark.parsers.cpp._declaration_markers import DeclarationMarker
+    from trailmark.parsers.cpp._block_macros import _TOKEN, _Token, masked_tokens
 
-    tokens = _tokens(source, original, parser.language)
-    if tokens is None:
+    masked = masked_tokens(source, original, parser.language)
+    if masked is None:
         raise ValueError("Opaque source cannot establish annotation boundaries")
-    # Alternate directive spellings cannot silently hide a revoking definition.
-    if any(
-        token.text in {b"%", b"?"}
-        and not source[source.rfind(b"\n", 0, token.start) + 1 : token.start].strip()
-        for token in tokens
-    ):
+    view, directives = masked
+    if any(view[m.start(1)] == source[m.start(1)] for m in _ALTERNATE.finditer(source)):
         raise ValueError("Alternate directives cannot prove macro definitions")
     bodies = _body_intervals(original, parser)
     starts = [start for start, _ in bodies]
-    revoked = _revoked(tokens)
+    for match in _POSSIBLE_PAIR.finditer(view):
+        marker = match.start(1)
+        body = bisect_right(starts, marker) - 1
+        if body < 0 or marker >= bodies[body][1]:
+            break
+    else:
+        return []
+    revoked = _revoked(directives)
+
+    # Keep both braces so adjacent declaration tokens see their exact neighbors.
+    # Missing braces and unusual recovery spans retain their complete token stream.
+    tokens = list(directives)
+    offset = 0
+    for start, end in bodies:
+        if start < offset or end - start < 3 or view[start] != 123 or view[end - 1] != 125:
+            continue
+        tokens.extend(
+            _Token(m[0], m.start(), m.end()) for m in _TOKEN.finditer(view, offset, start + 1)
+        )
+        tokens.append(_Token(b"", start + 1, end - 1))
+        offset = end - 1
+    tokens.extend(_Token(m[0], m.start(), m.end()) for m in _TOKEN.finditer(view, offset))
+    tokens.sort(key=lambda token: token.start)
+    try:
+        return _select(tokens, bodies, revoked)
+    except _InsideBodyError:
+        full = [_Token(m[0], m.start(), m.end()) for m in _TOKEN.finditer(view)]
+        return _select(sorted([*full, *directives], key=lambda t: t.start), bodies, revoked)
+
+
+def _select(
+    tokens: list[_Token], bodies: list[tuple[int, int]], revoked: set[bytes]
+) -> list[DeclarationMarker]:
+    from trailmark.parsers.cpp._declaration_markers import DeclarationMarker
+
+    starts = [start for start, _ in bodies]
     result = []
     index = 1
     while index + 1 < len(tokens):
         token, previous = tokens[index], tokens[index - 1].text
         body = bisect_right(starts, token.start) - 1
-        inside = body >= 0 and token.start in range(*bodies[body])
+        if body >= 0 and token.start < bodies[body][1]:
+            index = bisect_left(tokens, bodies[body][1], lo=index + 1, key=lambda item: item.start)
+            continue
         eligible = (
-            not inside
-            and token.text not in revoked
+            token.text not in revoked
             and _UPPER.fullmatch(token.text)
             and (previous in _PREVIOUS or _UPPER.fullmatch(previous))
         )

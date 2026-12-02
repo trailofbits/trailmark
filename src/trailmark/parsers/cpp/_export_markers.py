@@ -102,7 +102,7 @@ def recover_export_markers(
             ranges.append(Range(start_point, end_point, start_byte, limit))
     bounded = Parser(parser.language)
     bounded.included_ranges = ranges
-    recovered = bounded.parse(source)
+    recovered = bounded.parse(source, original)
     declarations = set()
     for node in _captures(recovered.root_node, parser.language, "class_specifier"):
         if node.child_by_field_name("body") is not None:
