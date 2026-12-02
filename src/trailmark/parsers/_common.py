@@ -48,7 +48,7 @@ if TYPE_CHECKING:
 
 def node_text(node: Node) -> str:
     """Get the UTF-8 text content of a tree-sitter node."""
-    return node.text.decode("utf-8") if node.text else ""
+    return text.decode("utf-8") if (text := node.text) else ""
 
 
 def make_location(node: Node, file_path: str) -> SourceLocation:
@@ -412,6 +412,7 @@ def collect_body_info(
     *,
     skip_types: frozenset[str] = frozenset(),
     named_types: bool = False,
+    boundaries: list[Node] | None = None,
 ) -> None:
     """Collect branches, exceptions, and calls from a function body.
 
@@ -424,7 +425,12 @@ def collect_body_info(
         from trailmark.parsers._walk import owned_syntax
 
         selected = (branch_types | throw_types | {call_type}) - skip_types
+        if boundaries is not None:
+            selected |= skip_types
         for node in owned_syntax(body, selected, boundaries=skip_types):
+            if boundaries is not None and node.type in skip_types:
+                boundaries.append(node)
+                continue
             _collect_body_node(
                 node,
                 file_path,
@@ -440,6 +446,8 @@ def collect_body_info(
     while stack:
         node = stack.pop()
         if node.type in skip_types:
+            if boundaries is not None:
+                boundaries.append(node)
             continue
         _collect_body_node(
             node, file_path, branch_types, call_type, throw_types, branches, exception_types, calls
