@@ -61,13 +61,13 @@ uses this foundation to triage mutation testing results and prioritize fuzzing.
   each incoming route's predicate, assumptions and gaps, with proposed assumptions
   for review. Compare explicit policies with bounded entailment, including
   substring exclusion, and retain typed preconditions with signature freshness.
-  Inspect caller inventories with incoming confidence, unresolved candidates and
-  declared visibility before choosing completeness assumptions.
-
-  Propagate explicitly recorded caller parameters through wrappers with bounded
-  traversal and separate completeness assumptions for each upstream wrapper.
   Export portable claim files with named-root evidence and import them with explicit
   stale and orphan reports.
+  Review sidecars and summaries with `trailmark constraints`.
+  Propagate explicitly recorded caller parameters through wrappers with bounded
+  traversal and separate completeness assumptions for each upstream wrapper.
+  Inspect caller inventories with incoming confidence, unresolved candidates and
+  declared visibility before choosing completeness assumptions.
   See [constraint annotations](https://github.com/trailofbits/trailmark/blob/main/docs/constraints.md).
 - **Exception evidence.** Inspect source-located throws, rethrows, handlers and
   cleanup syntax with `exception_events()`; unknown thrown operands remain

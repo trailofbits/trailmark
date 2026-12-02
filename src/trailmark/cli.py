@@ -14,6 +14,7 @@ from typing import Any, TextIO
 from trailmark import __version__
 from trailmark._progress import analysis_progress
 from trailmark.diagram import add_diagram_arguments, build_engine, render_diagram
+from trailmark.models.annotations import AnnotationKind
 from trailmark.models.binary import BinaryImportOptions, BinaryLimits, BinarySelection
 from trailmark.models.graph import CodeGraph
 from trailmark.query.api import QueryEngine
@@ -119,10 +120,53 @@ def build_parser() -> argparse.ArgumentParser:
         ("augment", "Augment a code graph with SARIF or weAudit findings", _add_augment_options),
         ("diagram", "Generate a Mermaid diagram from the code graph", add_diagram_arguments),
         ("binary", "Inspect a linked native image and connect source ranges", _add_native_options),
+        (
+            "constraints",
+            "Review source-bound constraint claims and summaries",
+            _add_constraint_options,
+        ),
     )
     for name, description, configure in commands:
         configure(subparsers.add_parser(name, help=description))
     return parser
+
+
+def _constraint_depth(value: str) -> int:
+    depth = int(value)
+    if not 0 <= depth <= 32:
+        raise argparse.ArgumentTypeError("constraint depth must be between 0 and 32")
+    return depth
+
+
+def _add_constraint_options(parser: argparse.ArgumentParser) -> None:
+    commands = parser.add_subparsers(dest="constraint_command", required=True)
+    for command in ("list", "summary", "export", "import"):
+        child = commands.add_parser(command, help=f"{command.capitalize()} constraint evidence")
+        child.add_argument("path", help="Source directory to analyze")
+        _add_language(child)
+        _add_source_selection(child)
+        _add_source_validation(child)
+        child.add_argument("--no-progress", action="store_true", help="Disable stderr progress")
+        child.add_argument(
+            "--claims",
+            action="append",
+            default=[],
+            metavar="FILE",
+            required=command in {"export", "import"},
+            help="Import a portable claim file (repeatable)",
+        )
+        if command in {"list", "summary"}:
+            child.add_argument("--node", required=command == "summary", help="Node name or ID")
+        if command == "summary":
+            child.add_argument("--parameter", type=int, required=True, help="Zero-based parameter")
+            child.add_argument("--assume", action="append", default=[], help="Explicit assumption")
+            child.add_argument(
+                "--max-depth", type=_constraint_depth, default=8, help="Wrapper depth (0–32)"
+            )
+        if command == "export":
+            child.add_argument("--output", metavar="FILE", help="Write JSON to this file")
+        else:
+            child.add_argument("--json", action="store_true", help="Emit structured JSON")
 
 
 def _add_language(parser: argparse.ArgumentParser, *, default: str = "python") -> None:
@@ -331,6 +375,111 @@ def main() -> None:
         if isinstance(detail, bytes):
             detail = detail.decode(errors="replace")
         parser.exit(2, f"trailmark: error: {detail.strip()}\n")
+
+
+def _import_constraint_files(engine: QueryEngine, paths: list[str]) -> dict[str, Any]:
+    report: dict[str, Any] = {"imported": 0, "duplicates": 0, "stale": [], "orphaned": []}
+    for path in paths:
+        imported = engine.import_claims(_read_constraint_file(Path(path)))
+        for key in ("imported", "duplicates"):
+            report[key] += imported[key]
+        for key in ("stale", "orphaned"):
+            report[key].extend(imported[key])
+    return report
+
+
+def _read_constraint_file(path: Path) -> object:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except RecursionError as error:
+        raise ValueError("Constraint claim JSON exceeds the decoder nesting limit") from error
+
+
+def _constraint_result(
+    engine: QueryEngine, args: argparse.Namespace, report: dict[str, Any]
+) -> dict[str, Any] | list[dict[str, Any]]:
+    if args.constraint_command == "import":
+        return report
+    if args.constraint_command == "summary":
+        return engine.constraint_summary(
+            args.node, args.parameter, assumptions=tuple(args.assume), max_depth=args.max_depth
+        )
+    selected = engine._store.find_node_id(args.node) if args.node else None
+    names = (
+        [selected]
+        if args.node
+        else sorted(node["id"] for node in engine.nodes_with_annotation(AnnotationKind.CONSTRAINT))
+    )
+    return [
+        {"node_id": name, **claim}
+        for name in names
+        if name is not None
+        for claim in engine.constraints_of(name)
+    ]
+
+
+def _constraint_text(command: str, result: dict[str, Any] | list[dict[str, Any]]) -> str:
+    if isinstance(result, list):
+        return _constraint_list_text(result)
+    if command == "import":
+        return (
+            f"Imported: {result['imported']}; duplicates: {result['duplicates']}; "
+            f"stale: {len(result['stale'])}; orphaned: {len(result['orphaned'])}"
+        )
+    if not result:
+        return "No constraint evidence."
+    return (
+        f"{result['status']}: {result['rendered']}\n"
+        f"Assumptions: {', '.join(result['assumptions']) or 'none'}\n"
+        f"Gaps: {', '.join(result['gaps']) or 'none'}\n"
+        f"Proposed assumptions: {', '.join(result['unblock']) or 'none'}"
+    )
+
+
+def _constraint_list_text(result: list[dict[str, Any]]) -> str:
+    return (
+        "\n".join(
+            f"{row['node_id']} [{'active' if row['active'] else 'stale'}]: {row['rendered']}"
+            + (
+                f"; stale reasons: {', '.join(row['stale_reasons'])}"
+                if row["stale_reasons"]
+                else ""
+            )
+            for row in result
+        )
+        or "No constraint claims."
+    )
+
+
+def _run_constraints(args: argparse.Namespace) -> None:
+    """Parse current source and review explicitly supplied sidecars without retaining state."""
+    with analysis_progress(enabled=not args.no_progress):
+        engine = QueryEngine.from_directory(
+            args.path,
+            language=args.language,
+            allow_empty=args.allow_empty,
+            strict=args.strict,
+            source_policy=_source_policy(
+                args.path,
+                source_roots=tuple(args.source_root),
+                include=tuple(args.include),
+                exclude=tuple(args.exclude),
+            ),
+        )
+        report = _import_constraint_files(engine, args.claims)
+    if args.constraint_command == "export":
+        payload = json.dumps(engine.export_claims(), indent=2) + "\n"
+        if args.output:
+            Path(args.output).write_text(payload, encoding="utf-8")
+        else:
+            print(payload, end="")
+        return
+    result = _constraint_result(engine, args, report)
+    print(
+        json.dumps(result, indent=2)
+        if args.json
+        else _constraint_text(args.constraint_command, result)
+    )
 
 
 def _run_analyze(args: argparse.Namespace) -> None:
@@ -678,4 +827,5 @@ _COMMANDS: dict[str, Callable[[argparse.Namespace], None]] = {
     "augment": _run_augment,
     "diagram": _run_diagram,
     "binary": _run_binary,
+    "constraints": _run_constraints,
 }

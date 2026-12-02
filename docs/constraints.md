@@ -410,27 +410,6 @@ claims between parses; a fresh parse has no claims until an agent supplies them.
 Missing-node reads return empty results. Invalid subjects, ownership, grammar,
 evidence references, and conflicting source identities raise `ValueError`.
 
-## Caller inventory
-
-Use `caller_inventory(name)` before choosing a caller-completeness assumption.
-Its incoming records preserve edge confidence, deferred attributes and available
-call-site syntax, arguments and locations. Calls with no stored occurrence keep
-their edge and return `null` for the site fields. Reference edges remain separate
-from observed calls.
-
-Unresolved or uncertain occurrences may appear as heuristic candidates with
-`name_match`, `dynamic_callee`, or `dispatch_primitive` reasons. The fixed dispatch
-table covers PHP `call_user_func`, `call_user_func_array`, `forward_static_call`,
-`forward_static_call_array`, `invoke` and `invokeArgs`; Python `getattr`;
-JavaScript/TypeScript `apply`, `call` and `Reflect.apply`; and Java `invoke`.
-Candidates do not assert a target and are not an exhaustive caller list.
-
-The inventory also includes entrypoint tags, entrypoint evidence and declared
-visibility. PHP methods record `php_visibility`, defaulting to `public` when no
-modifier appears; free functions have no visibility attribute. Neither visibility
-nor an empty candidate list attests completeness. Reading an inventory never
-changes annotations, entrypoint tags or `complete_callers` assumptions.
-
 ## Portable claim files
 
 `export_claims()` returns an artifact with `format="trailmark.constraint_claims"`,
@@ -476,6 +455,60 @@ Candidates are never activated automatically. Review moved code and record a new
 claim before using it. Exporting a historical claim whose call-site receipt is
 already missing retains the owner's file and declaration line, but cannot restore
 the lost syntax, callee or operand hints.
+
+## CLI and rendering
+
+The `trailmark constraints` commands parse current source and load only the
+sidecar files named by `--claims`. They retain no state between invocations.
+
+```bash
+trailmark constraints import src -l auto --claims claims.json --json
+trailmark constraints list src -l auto --claims claims.json --node caller --json
+trailmark constraints summary src -l auto --claims claims.json --node target --parameter 0 \
+  --assume accept_asserted_constraints --assume complete_callers --max-depth 8 --json
+trailmark constraints export src -l auto --claims claims.json --output refreshed-claims.json
+```
+
+Choose assumptions only after reviewing their requirements. Import does not
+accept saved assumptions. Inspect the import report before exporting: exports
+contain attached claims, including stale claims, while orphan candidates remain
+inactive and appear only in the import report. See the [CLI reference](cli.md#trailmark-constraints).
+
+`constraints_of()` and query summaries include a `rendered` display beside the
+typed predicate. `trailmark.query.constraint_render.render_constraint()` also
+renders a typed expression directly. It names argument subjects as `arg[I]`,
+summary parameters as `p[I]`, and receivers as `receiver`. Slices use half-open
+bounds. Forwarding uses `arg[I] ← caller.p[J]` to distinguish caller parameters
+from callee summary subjects. Lengths and sequence predicates retain explicit units. Byte literals use
+`b"..."` with `\xNN` escapes for control bytes, quotes, backslashes and non-ASCII
+bytes. Named charset classes are `digits`, `hex_lower`, `hex_upper`, `hex`, and
+`ascii`; other sets retain their literal characters.
+
+Boolean grouping remains explicit, for example
+`(len(p[0]) == 35 bytes ∧ prefix(p[0], b"v1:") bytes ∧ p[0][3:] bytes ⊆ hex bytes)`.
+Rendering is bounded at 128 levels, 16,384 expressions and 131,072 characters.
+Larger displays return `… (rendering limit exceeded)` and keep the typed predicate
+intact. Display text never replaces the typed predicate, assumptions or gaps.
+## Caller inventory
+
+Use `caller_inventory(name)` before choosing a caller-completeness assumption.
+Its incoming records preserve edge confidence, deferred attributes and available
+call-site syntax, arguments and locations. Calls with no stored occurrence keep
+their edge and return `null` for the site fields. Reference edges remain separate
+from observed calls.
+
+Unresolved or uncertain occurrences may appear as heuristic candidates with
+`name_match`, `dynamic_callee`, or `dispatch_primitive` reasons. The fixed dispatch
+table covers PHP `call_user_func`, `call_user_func_array`, `forward_static_call`,
+`forward_static_call_array`, `invoke` and `invokeArgs`; Python `getattr`;
+JavaScript/TypeScript `apply`, `call` and `Reflect.apply`; and Java `invoke`.
+Candidates do not assert a target and are not an exhaustive caller list.
+
+The inventory also includes entrypoint tags, entrypoint evidence and declared
+visibility. PHP methods record `php_visibility`, defaulting to `public` when no
+modifier appears; free functions have no visibility attribute. Neither visibility
+nor an empty candidate list attests completeness. Reading an inventory never
+changes annotations, entrypoint tags or `complete_callers` assumptions.
 
 ## Agent workflow
 

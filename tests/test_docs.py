@@ -432,6 +432,12 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/constraints.md", "at most 64 conjunctions"),
     ("docs/constraints.md", "Saved policy assumptions are never accepted automatically"),
     ("README.md", "retain typed preconditions with signature freshness"),
+    ("README.md", "Review sidecars and summaries with `trailmark constraints`"),
+    ("docs/constraints.md", "Display text never replaces the typed predicate"),
+    ("docs/constraints.md", "16,384 expressions and 131,072 characters"),
+    ("docs/python-api.md", "human-readable `rendered` predicate"),
+    ("docs/skills-compatibility.md", "imported claims never grant assumptions"),
+    ("docs/cli.md", "Stale or orphaned records still exit 0"),
     ("README.md", "Inspect caller inventories with incoming confidence"),
     ("docs/constraints.md", "Candidates do not assert a target"),
     ("docs/constraints.md", "Reading an inventory never"),
@@ -711,11 +717,15 @@ def test_sdist_ships_docs(pyproject_data: dict[str, object]) -> None:
 
 
 def _subparsers(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
+    result = {}
     for action in parser._actions:  # noqa: SLF001
         if isinstance(action, argparse._SubParsersAction):  # noqa: SLF001
-            return cast("dict[str, argparse.ArgumentParser]", action.choices)
-    msg = "No subparsers action found on CLI parser"
-    raise AssertionError(msg)
+            for name, child in action.choices.items():
+                result[name] = child
+                result.update(
+                    (f"{name} {nested}", value) for nested, value in _subparsers(child).items()
+                )
+    return result
 
 
 def _find_option(parser: argparse.ArgumentParser, flag: str) -> argparse.Action:

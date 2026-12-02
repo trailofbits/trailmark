@@ -34,6 +34,8 @@ _VERSION = 2
 
 
 def _encode(value: object) -> object:
+    if value is None or type(value) in {str, int, bool}:
+        return value
     if isinstance(value, Enum):
         return value.value
     if is_dataclass(value) and not isinstance(value, type):
@@ -48,8 +50,6 @@ def _encode(value: object) -> object:
         return {key: _encode(item) for key, item in value.items()}
     if isinstance(value, (list, tuple, set)):
         return [_encode(item) for item in (sorted(value) if isinstance(value, set) else value)]
-    if value is None or type(value) in {str, int, bool}:
-        return value
     if isinstance(value, float) and math.isfinite(value):
         return value
     raise ValueError(f"Unsupported snapshot value: {type(value).__name__}")

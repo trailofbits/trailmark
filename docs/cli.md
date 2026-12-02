@@ -19,6 +19,7 @@ in the analysis summary; selecting one language does not cover the others.
 - [`trailmark diagram`](#trailmark-diagram)
 - [`trailmark augment`](#trailmark-augment)
 - [`trailmark binary`](#trailmark-binary)
+- [`trailmark constraints`](#trailmark-constraints)
 - [`trailmark version`](#trailmark-version)
 
 ## Output and exit status
@@ -286,6 +287,60 @@ These options are shared with `augment --binary`:
 Addresses accept decimal or a base prefix such as `0x1040`. Selections must not
 overlap. See [compiled binary evidence](binaries.md) for targets, tool requirements,
 exact slice identities, explicit mappings, inference, and coverage limitations.
+
+## `trailmark constraints`
+
+These commands parse `PATH` and load repeatable `--claims FILE` sidecars into an
+ephemeral graph. No command saves annotations into the source tree. They share
+`--language` (`-l`, default `python`), `--source-root NAME=PATH`, `--include GLOB`,
+`--exclude GLOB`, `--strict`, `--allow-empty`, and `--no-progress` with source analysis.
+`--json` gives agents one structured result on stdout for list, summary and import.
+Export always produces JSON. Progress stays on stderr.
+
+### `trailmark constraints list`
+
+```bash
+trailmark constraints list PATH [--claims FILE]... [--node NAME] [--json]
+```
+
+List retained claims, their source-local freshness, stale reasons and rendered
+predicates. `--node NAME` selects one caller by name or ID. Without it, rows have
+the owning `node_id`. Without sidecars a fresh parse has no claims. Missing nodes
+return an empty list. Text output keeps active or stale status beside each claim.
+
+### `trailmark constraints summary`
+
+```bash
+trailmark constraints summary PATH --node NAME --parameter I [--claims FILE]... [--assume A]... [--max-depth N] [--json]
+```
+
+Summarize a zero-based `--parameter` of `--node`. Each repeated `--assume` is an
+explicit, reviewed assumption; imported claims never supply one automatically.
+`--max-depth` sets the wrapper traversal budget, defaults to 8 and accepts 0–32.
+JSON retains per-site contributions, gaps and proposed `unblock` assumptions.
+Text retains the overall status, predicate, assumptions, gaps and proposals.
+
+### `trailmark constraints import`
+
+```bash
+trailmark constraints import PATH --claims FILE [--claims FILE]... [--json]
+```
+
+Validate and import sidecars, then report imported and duplicate counts, stale
+records and inactive orphan candidates. At least one `--claims` file is required.
+Stale or orphaned records still exit 0; malformed files or invalid sources exit 2
+with empty stdout. Inspect this report before re-exporting attached claims.
+
+### `trailmark constraints export`
+
+```bash
+trailmark constraints export PATH --claims FILE [--claims FILE]... [--output FILE]
+```
+
+Load the supplied sidecars and export attached claims as portable JSON. At least
+one `--claims` file is required. `--output FILE` writes that result to the named
+file and leaves stdout empty; otherwise stdout contains the JSON artifact.
+Orphan candidates remain in import reports and are never activated by export.
 
 ## `trailmark version`
 
