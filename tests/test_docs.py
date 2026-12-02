@@ -93,7 +93,7 @@ def pyproject_data() -> dict[str, object]:
 # ── Pinned contracts ──────────────────────────────────────────────────
 
 PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
-    ("README.md", "Save and reload complete, versioned analysis snapshots"),
+    ("docs/python-api.md", "`to_snapshot()` returns a separate JSON format"),
     ("docs/python-api.md", "Loading does not reparse, import, or execute target source"),
     ("docs/python-api.md", "`verify_sources=True`"),
     ("docs/graph-model.md", "an unavailable or ambiguous Python base never falls back"),
@@ -223,7 +223,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
         "docs/parser-coverage.md",
         "Extra tokens after its macro name also invalidate the definition conservatively.",
     ),
-    ("README.md", "Compiled binary evidence."),
+    ("README.md", "optional `trailmark[binary]` extra"),
     (
         "docs/binaries.md",
         "Native ingestion is explicit; directory parsing does not inspect binaries",
@@ -235,13 +235,12 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/binaries.md", "changed content is rejected"),
     ("docs/binaries.md", "PDB GUID/age must match before symbolization"),
     ("docs/augmenting.md", "`augment_binary()` imports a JSON call graph"),
-    ("README.md", "References stay separate from execution"),
     ("docs/entrypoints.md", "Candidate discovery never promotes a reference to an entrypoint"),
     ("docs/entrypoints.md", "terminal names alone never bind a declaration"),
     ("docs/entrypoints.md", "Registration does not create a call edge to the handler"),
     ("docs/entrypoints.md", "group/guard callback receivers"),
     ("docs/entrypoint-patterns.md", "### Elysia"),
-    ("README.md", "Elysia HTTP registrations"),
+    ("docs/entrypoints.md", "Elysia HTTP registrations"),
     ("docs/entrypoints.md", "contract apply to every supported frontend"),
     ("docs/entrypoints.md", "decorated with `pyramid.view.view_config`"),
     ("docs/parser-coverage.md", "runtime include-path search stay unresolved"),
@@ -309,8 +308,10 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/graph-model.md", "unresolved reference spellings are omitted"),
     ("docs/graph-model.md", "256 individual errors per file plus a summary"),
     # Installation and bundled grammars
-    ("README.md", "CI tests Python 3.12 through 3.15."),
-    ("README.md", "bounded C declaration wrappers can be expanded"),
+    (
+        "docs/parser-coverage.md",
+        "Known declaration wrappers take precedence over type-like arguments",
+    ),
     ("docs/languages.md", "disambiguate a parenthesized cast from an indirect call"),
     ("CONTRIBUTING.md", "tests/release_preflight.py --tag vX.Y.Z --dist dist/release"),
     ("CONTRIBUTING.md", "CI tests Python 3.12 through 3.15."),
@@ -352,7 +353,10 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("CONTRIBUTING.md", "tests.benchmark_analysis /path/to/corpus --language python --repeat 7"),
     ("CONTRIBUTING.md", "complete graph output with `graph_sha256`"),
     ("docs/cli.md", "`--source-root`, `--include`, and `--exclude` options, were added in 0.7.1."),
-    ("README.md", "Python import bindings can link calls across explicitly selected roots."),
+    (
+        "docs/python-api.md",
+        "bindings to uniquely matching Python definitions in other selected roots.",
+    ),
     ("docs/python-api.md", "calls with existing lexical import bindings"),
     ("docs/python-api.md", "Relative imports stay within their root"),
     ("docs/python-api.md", "| 0.7.1 | `SourceRoot`, `SourcePolicy`, `parse_roots`"),
@@ -416,7 +420,6 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("CONTRIBUTING.md", "weekly on Monday at 06:00 UTC"),
     ("CONTRIBUTING.md", "Pull requests run one mutation campaign, using the fast pool"),
     # CLI output streams
-    ("README.md", "Constraint annotations (v0.10.0)"),
     ("docs/python-api.md", "| 0.10.0 | Source call sites"),
     ("docs/skills-compatibility.md", "## Constraint annotations (v0.10.0)"),
     ("docs/constraints.md", "ConstraintClaim.grammar_version"),
@@ -426,21 +429,24 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/python-api.md", "own `claims_version=1`"),
     ("docs/graph-model.md", "immutable `ClaimProvenance` records"),
     ("docs/skills-compatibility.md", "import never activates a candidate"),
-    ("README.md", "Export portable claim files with named-root evidence"),
+    ("docs/constraints.md", "Evidence uses named-root `source_key` pairs"),
     ("docs/constraints.md", "Schema and provenance validation"),
     ("docs/constraints.md", "unsatisfiable_incoming_constraint"),
     ("docs/constraints.md", "semantic contradictions such as `length == 35`"),
     ("docs/constraints.md", "Every feasible incoming alternative must agree"),
     ("docs/constraints.md", "at most 64 conjunctions"),
     ("docs/constraints.md", "Saved policy assumptions are never accepted automatically"),
-    ("README.md", "retain typed preconditions with signature freshness"),
-    ("README.md", "Review sidecars and summaries with `trailmark constraints`"),
+    (
+        "docs/constraints.md",
+        "parameter, predicate, signature digest, semantics profile, assumptions",
+    ),
+    ("docs/constraints.md", "sidecar files named by `--claims`"),
     ("docs/constraints.md", "Display text never replaces the typed predicate"),
     ("docs/constraints.md", "16,384 expressions and 131,072 characters"),
     ("docs/python-api.md", "human-readable `rendered` predicate"),
     ("docs/skills-compatibility.md", "imported claims never grant assumptions"),
     ("docs/cli.md", "Stale or orphaned records still exit 0"),
-    ("README.md", "Inspect caller inventories with incoming confidence"),
+    ("docs/constraints.md", "## Caller inventory"),
     ("docs/constraints.md", "Candidates do not assert a target"),
     ("docs/constraints.md", "Reading an inventory never"),
     ("docs/python-api.md", "Inventories never attest caller completeness"),
@@ -456,7 +462,10 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/constraints.md", "canonical JSON without absolute paths"),
     ("docs/constraints.md", "entrypoint_evidence_unreviewed"),
     ("docs/constraints.md", "Each `SiteContribution` records"),
-    ("README.md", "each incoming route's predicate, assumptions and gaps"),
+    (
+        "docs/graph-model.md",
+        "incoming route's predicate, accepted claims, gaps and proposed `unblock` assumptions.",
+    ),
     ("docs/constraints.md", "Mapping proposals require particular care with receivers"),
     ("docs/python-api.md", "`unblock` proposes explicit assumptions for review and reuse"),
     ("docs/graph-model.md", "immutable `SiteContribution` records"),
@@ -464,7 +473,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/constraints.md", "without hashing the entire graph"),
     ("docs/python-api.md", "omits the former `graph_fingerprint` field"),
     ("docs/python-api.md", "one-based occurrence ordinal"),
-    ("README.md", "Evidence diffs also track annotations, named subgraphs"),
+    ("docs/python-api.md", "Evidence sections compare multisets"),
     ("docs/python-api.md", "strict diff validators must accept"),
     ("docs/cli.md", "counts changes to annotations, call sites, parse diagnostics"),
     ("docs/skills-compatibility.md", "source identities and occurrence ordinals"),
@@ -490,11 +499,10 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/constraints.md", "summary_size_exceeded"),
     ("docs/graph-model.md", "flat `ForwardedSummary` receipts"),
     ("docs/skills-compatibility.md", "retain cycle, depth, semantics and predicate-size gaps"),
-    ("README.md", "separate completeness assumptions for each upstream wrapper"),
     ("docs/cli.md", "`trailmark augment --json`"),
     ("docs/cli.md", "JSON to stdout"),
     ("docs/cli.md", "import summaries to stderr"),
-    ("README.md", "zero matching source files"),
+    ("docs/cli.md", "zero matching source files"),
     ("docs/cli.md", "--allow-empty"),
     ("docs/cli.md", "Both sides must inspect source files"),
     ("docs/python-api.md", "allow_empty=True"),
@@ -531,7 +539,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/languages.md", "Sourcing or `eval` disables local inference"),
     ("docs/languages.md", "Function redirects and non-brace function bodies"),
     # Rust and Verus
-    ("README.md", "`verus!` blocks"),
+    ("docs/languages.md", "`verus!` blocks"),
     ("docs/languages.md", "brace-delimited blocks"),
     ("docs/languages.md", "pub fn` alone is not an external entrypoint"),
     ("docs/languages.md", "Comptime execution, generated/anonymous types"),
@@ -767,7 +775,6 @@ def test_analyze_defaults_match_docs() -> None:
     assert "When stderr is a terminal" in cli_doc
     assert "completed/total file counts for that language in the current source root" in cli_doc
     assert "Progress never appears in stdout" in cli_doc
-    assert "`analyze` shows progress on terminal stderr" in _flat("README.md")
 
 
 def test_snapshot_cli_options_and_exit_status_are_documented() -> None:
@@ -779,7 +786,7 @@ def test_snapshot_cli_options_and_exit_status_are_documented() -> None:
     assert "## Output and exit status" in guide
     assert "3 for incomplete binary evidence" in guide
     assert "Graph-evolution and review-gate workflows use `--preanalysis --snapshot`" in guide
-    assert "Export them from the CLI with `analyze --snapshot`" in _flat("README.md")
+    assert "Complete reloadable analysis as compact JSON" in guide
 
 
 def test_snapshot_diff_inputs_and_source_selection_are_documented() -> None:
@@ -790,7 +797,7 @@ def test_snapshot_diff_inputs_and_source_selection_are_documented() -> None:
     assert "Snapshot inputs preserve historical evidence" in guide
     assert "The command never reparses a snapshot automatically" in guide
     assert "including temporary git worktrees" in guide
-    assert "Compare saved snapshots, directories or git refs" in _flat("README.md")
+    assert "diff snapshots, directories, and git revisions" in _flat("README.md")
 
 
 # ── Python API ─────────────────────────────────────────────────────────
@@ -917,8 +924,10 @@ _HEADER_EXTENSIONS = {"c": {".h"}, "objc": {".h"}}
 
 
 def _language_rows() -> list[list[str]]:
-    section = re.search(r"^## Supported languages\n(.*?)(?=^#)", _raw("README.md"), re.S | re.M)
-    assert section, "Could not find '## Supported languages' in README.md"
+    section = re.search(
+        r"^## Supported languages\n(.*?)(?=^#)", _raw("docs/languages.md"), re.S | re.M
+    )
+    assert section, "Could not find '## Supported languages' in docs/languages.md"
     rows = []
     for line in section.group(1).splitlines():
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
@@ -930,7 +939,7 @@ def _language_rows() -> list[list[str]]:
 
 def test_language_keys_match_registry() -> None:
     keys = [row[2].strip("`") for row in _language_rows()]
-    assert len(keys) == len(set(keys)), "Duplicate --language keys in README table"
+    assert len(keys) == len(set(keys)), "Duplicate --language keys in language guide"
     assert set(keys) == set(supported_languages())
 
 
@@ -939,12 +948,12 @@ def test_language_extensions_match_registry() -> None:
         documented = {item.strip().strip("`") for item in extensions.split(",")}
         language = key.strip("`")
         expected = set(_LANGUAGE_EXTENSIONS[language]) | _HEADER_EXTENSIONS.get(language, set())
-        assert documented == expected, f"README extensions for {language} drifted"
+        assert documented == expected, f"Language-guide extensions for {language} drifted"
 
 
 def test_language_overview_links_to_registry_checked_inventory() -> None:
     assert (
-        "[supported languages](https://github.com/trailofbits/trailmark#supported-languages)"
+        "[language guide](https://github.com/trailofbits/trailmark/blob/main/docs/languages.md#supported-languages)"
         in _raw("README.md")
     )
 
@@ -991,19 +1000,25 @@ def test_unresolved_confidence_varies_by_frontend(
     assert len(calls) == 1
     assert calls[0].confidence == confidence
     guide = _flat("docs/graph-model.md")
-    assert "In the README's Python example" in guide
+    assert "In the [Python example](#example)" in guide
     assert "Confidence varies by frontend" in guide
 
 
 @pytest.mark.mutation_fast
-def test_readme_example_graph(tmp_path: Path) -> None:
-    """The README example's graph, proxy, and prose claims match real output."""
-    (tmp_path / "app.py").write_text(_code_block_after("README.md", "Given `app.py`", "python"))
+def test_documented_example_graph(tmp_path: Path) -> None:
+    """The README and guide diagrams match the guide's executable example."""
+    (tmp_path / "app.py").write_text(
+        _code_block_after("docs/graph-model.md", "Given `app.py`", "python")
+    )
     engine = QueryEngine.from_directory(str(tmp_path))
     graph = json.loads(engine.to_json())
-    mermaid = _code_block_after("README.md", "Trailmark produces this graph", "mermaid")
-    for label in re.findall(r'\["([^"]+)"\]', mermaid):
-        assert label in graph["nodes"], f"README diagram shows {label}, which is not a node"
+    for relative, marker in (
+        ("README.md", "## Example graph"),
+        ("docs/graph-model.md", "Trailmark produces this graph"),
+    ):
+        mermaid = _code_block_after(relative, marker, "mermaid")
+        for label in re.findall(r'\["([^"]+)"\]', mermaid):
+            assert label in graph["nodes"], f"{relative} shows {label}, which is not a node"
     calls = {(e["source"], e["target"]) for e in graph["edges"] if e["kind"] == "calls"}
     assert ("app:handle_request", "proxy.unresolved:auth.verify") in calls
     assert ("app:Auth.verify", "app:Auth._check_sig") in calls
@@ -1484,7 +1499,6 @@ def test_constraint_matrix_matches_every_frontend_profile() -> None:
         "Bash has no modeled formal parameter list",
     ):
         assert phrase in guide
-    assert "conservative signature profiles for nine languages" in _raw("README.md")
     assert "Nine frontends have conservative signature profiles" in _raw("docs/python-api.md")
     assert "Do not derive argument mappings" in _raw("docs/skills-compatibility.md")
     for language in supported_languages():

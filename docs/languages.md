@@ -1,9 +1,74 @@
 # Language notes
 
-The [language table](../README.md#supported-languages) lists what each parser
-extracts. This page covers the languages whose behavior needs more
-explanation. Rules shared by every language, such as node IDs, overloads,
-header handling, and cross-file linking, are in [Graph model](graph-model.md).
+This guide lists the supported frontends, their file extensions and selectors,
+and the behavior specific to each language. Shared rules for node IDs, overloads,
+header handling, and cross-file linking are in [Graph model](graph-model.md).
+
+## Supported languages
+
+| Language | Extensions | `--language` | Extracts |
+| --- | --- | --- | --- |
+| Python | `.py` | `python` | functions, classes, methods |
+| R | `.r` | `r` | named/anonymous functions, closures, defaults, branches, calls, package/source dependencies |
+| JavaScript | `.js`, `.jsx`, `.mjs`, `.cjs` | `javascript` | functions, classes, arrow functions |
+| TypeScript | `.ts`, `.tsx` | `typescript` | functions, classes, interfaces, enums |
+| PHP | `.php`, `.phtml` | `php` | functions, classes, interfaces, traits, script/template bodies, pipe calls and partial callable references |
+| Perl | `.pl`, `.pm` | `perl` | packages, subroutines, signatures/prototypes, anonymous subs, script calls, imports |
+| Ruby | `.rb` | `ruby` | methods, classes, modules |
+| Lua | `.lua` | `lua` | local/global functions, table methods, anonymous functions, chunks, imports, direct calls |
+| C | `.c`, `.h` | `c` | functions, structs, enums |
+| Bash | `.sh`, `.bash` | `bash` | functions, script execution, branches, commands, literal source dependencies |
+| C++ | `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.hxx` | `cpp` | functions, classes, structs, namespaces |
+| C# | `.cs` | `c_sharp` | methods, classes, interfaces, structs, enums, namespaces |
+| PowerShell | `.ps1`, `.psm1` | `powershell` | functions, filters, classes, methods, script blocks, parameters, command calls, imports |
+| Java | `.java` | `java` | methods, classes, interfaces, enums |
+| VB.NET | `.vb` | `vb` | namespaces, modules, types, methods, constructors/accessors, lambdas, overloads, direct calls |
+| Go | `.go` | `go` | functions, methods, structs, interfaces |
+| Rust | `.rs` | `rust` | functions, structs, traits, enums, impl blocks, `verus!` blocks |
+| Solidity | `.sol` | `solidity` | contracts, interfaces, libraries, functions, modifiers, structs, enums, state variables |
+| Aiken | `.ak` | `aiken` | validators, handlers, helper functions, custom types, imports, direct and pipeline calls |
+| Cairo | `.cairo` | `cairo` | functions, traits, structs, enums, impl blocks, StarkNet contracts |
+| Circom | `.circom` | `circom` | templates, functions, signals, components |
+| Haskell | `.hs` | `haskell` | functions, data types, type classes, instances |
+| Lean 4 | `.lean` | `lean` | definitions, theorems, namespaces, structures, classes, inductive types, imports, term applications, explicit symbol and typed field references |
+| Dafny | `.dfy` | `dafny` | modules, classes, datatypes, functions, methods, lemmas, contracts and explicit references |
+| F* | `.fst`, `.fsti` | `fstar` | declarations, interfaces, refinements, module imports, explicit references and computational applications |
+| Rocq/Coq | `.v` | `rocq` | Gallina declarations, modules, assumptions, theorem statements and explicit references; select `rocq` explicitly |
+| WhyML | `.mlw`, `.why` | `whyml` | modules and implicit file modules, programs, arrays, ghost code, contracts and explicit references (partial syntax coverage) |
+| TLA+ | `.tla` | `tlaplus` | modules, state variables, operators, assumptions, theorems and specification references |
+| Tamarin | `.spthy` | `tamarin` | rules, function and fact symbols, macros, predicates, includes, conditionals and specification references |
+| ProVerif | `.pv`, `.pvl` | `proverif` | typed pi-calculus functions, events, processes, queries and symbolic references |
+| Julia | `.jl` | `julia` | modules, types, long/short functions, closures, signatures, branches, imports, conservative local calls |
+| Erlang | `.erl` | `erlang` | functions, records, behaviours, modules |
+| Miden Assembly | `.masm` | `masm` | procedures, entrypoints, constants, invocations |
+| Swift | `.swift` | `swift` | functions, classes, structs, enums, protocols, extensions |
+| Objective-C | `.m`, `.mm`, `.h` | `objc` | C functions, classes, methods (selector-based naming) |
+| Kotlin | `.kt`, `.kts` | `kotlin` | functions, classes, interfaces, data classes, objects, methods |
+| Dart | `.dart` | `dart` | functions, classes, abstract classes, methods, constructors |
+| Move | `.move` | `move` | modules, functions, imports, direct calls |
+| Tact | `.tact` | `tact` | contracts, structs, receivers, functions |
+| Func | `.fc`, `.func` | `func` | functions, includes, direct calls |
+| Sway | `.sw` | `sway` | ABI interfaces, structs, impl methods, functions |
+| Zig | `.zig` | `zig` | Functions, named structs/enums/unions, container methods, imports, direct calls |
+| Rego | `.rego` | `rego` | packages, imports, policy rules, rule calls |
+| Proto | `.proto` | `proto` | services, RPCs, messages, fields, enums |
+| Thrift | `.thrift` | `thrift` | services, functions, structs, fields, enums |
+| GraphQL | `.graphql`, `.gql`, `.graphqls` | `graphql` | object types, root operations, fields, enums |
+| SQL | `.sql` | `sql` | schemas, tables, views, functions, procedures |
+
+Pass `--language auto` to detect languages, or a comma-separated list such as
+`--language python,rust`. [Language notes](languages.md)
+covers Rust and Verus scoping, Solidity storage access, header handling, and
+other per-language behavior.
+
+C, C++, and Objective-C directory node IDs always retain escaped filename
+extensions, and C++ qualified declaration IDs use `.`; see the
+[ID migration notes](graph-model.md#node-ids).
+For macro-heavy C/C++ code, follow the
+[preprocessing workarounds](parser-coverage.md#c-family-preprocessing-limitations)
+before treating a graph as complete.
+
+## Language details
 
 - [Lean 4](#lean-4)
 - [Dafny](#dafny)

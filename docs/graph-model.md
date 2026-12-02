@@ -191,6 +191,59 @@ Python directory parsing records imports from module and callable scopes to
 inspected modules, including inspected parent packages initialized by a dotted
 import. These edges describe static import sites, including conditional imports.
 
+## Example
+
+Given `app.py`:
+
+```python
+class Auth:
+    def verify(self, token):
+        return self._check_sig(token)
+
+    def _check_sig(self, token): ...
+
+
+def handle_request(req):
+    auth = Auth()
+    if auth.verify(req.token):
+        return process(req)
+    return deny()
+
+
+def process(req): ...
+def deny(): ...
+```
+
+Trailmark produces this graph (module containment edges omitted):
+
+```mermaid
+graph TD
+    HR["app:handle_request"] -->|calls| A["app:Auth"]
+    HR -->|calls| PV["proxy.unresolved:auth.verify"]
+    HR -->|calls| P["app:process"]
+    HR -->|calls| D["app:deny"]
+    AV["app:Auth.verify"] -->|calls| CS["app:Auth._check_sig"]
+    A -->|contains| AV
+    A -->|contains| CS
+
+    classDef fn fill:#007bff26,stroke:#007bff,color:#007bff
+    classDef cls fill:#6f42c126,stroke:#6f42c1,color:#6f42c1
+    classDef proxy fill:#dc354526,stroke:#dc3545,color:#dc3545
+
+    class HR,P,D fn
+    class A,AV,CS cls
+    class PV proxy
+```
+
+`self._check_sig(...)` resolves because `self` names the enclosing class.
+`auth.verify(...)` does not, because Trailmark does not infer that the local
+variable `auth` holds an `Auth`. The call is kept as a proxy node rather than
+dropped. As a result, `engine.ancestors_of("Auth._check_sig")` returns only
+`app:Auth.verify`, and `engine.unresolved_calls("handle_request")` shows the
+exact call site where the path was lost.
+
+See [Call resolution](call-resolution.md) for working with proxies.
+
 ## Edge confidence
 
 | Confidence | Meaning |
@@ -200,7 +253,7 @@ import. These edges describe static import sites, including conditional imports.
 | `uncertain` | Dynamic dispatch, an ambiguous target, or an overload that needs argument types |
 
 Confidence records how the parser bound an edge, not whether its target was
-found. In the README's Python example, the unresolved receiver call
+found. In the [Python example](#example), the unresolved receiver call
 `auth.verify()` is `inferred`; an unresolved bare call such as `deny()` is
 `certain`. Confidence varies by frontend: unresolved qualified calls in Rego,
 Sway, and Tact are `uncertain`. To find unresolved calls, look for edges to

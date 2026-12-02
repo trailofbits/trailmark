@@ -2,7 +2,7 @@
 
 Every subcommand that reads source code takes `--language` (`-l`). The default
 is `python`. Pass a key from the
-[language table](../README.md#supported-languages), a comma-separated list such
+[language table](languages.md#supported-languages), a comma-separated list such
 as `python,rust`, or `auto` to detect and merge every supported language found
 in the tree.
 

@@ -353,7 +353,7 @@ lives in `docs/`:
 
 `tests/test_docs.py` keeps these files in sync with the code. It checks that
 every CLI subcommand, public `QueryEngine` method, language, and enum value is
-documented, runs the README example, verifies relative links and anchors, and
+documented, runs the guide examples, verifies relative links and anchors, and
 pins specific statements of behavior to the guide that documents them. When
 behavior changes, update the guide and the matching test in the same change.
 
