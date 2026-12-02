@@ -18,9 +18,11 @@ through a command-line tool and a Python API. Trailmark was built for security
 review: every edge records whether it came straight from syntax or from a
 heuristic, and calls it could not resolve stay in the graph.
 
-The long-term vision is to combine this graph with mutation testing and
-coverage-guided fuzzing to identify gaps between assumptions and test coverage
-that are reachable from user input.
+Trailmark's long-term vision is to provide a stronger foundation for agentic
+skills. Its graph and APIs give those skills reusable structural evidence for
+security analysis, code review, and test generation.
+[Genotoxic](https://github.com/trailofbits/skills/blob/main/plugins/trailmark/skills/genotoxic/SKILL.md)
+uses this foundation to triage mutation testing results and prioritize fuzzing.
 
 ## Features
 
