@@ -473,10 +473,10 @@ class GraphStore:
 
     def _build_index(self) -> None:
         """Populate the rustworkx digraph from the CodeGraph."""
-        for node_id in self._graph.nodes:
-            idx = self._digraph.add_node(node_id)
-            self._id_to_idx[node_id] = idx
-            self._idx_to_id[idx] = node_id
+        nodes = self._graph.nodes
+        indices = self._digraph.add_nodes_from(nodes)
+        self._id_to_idx = dict(zip(nodes, indices, strict=True))
+        self._idx_to_id = dict(zip(indices, nodes, strict=True))
 
         for edge in self._graph.edges:
             src_idx = self._id_to_idx.get(edge.source_id)
@@ -501,21 +501,28 @@ class GraphStore:
         # Traversals return node paths; repeated call sites share one adjacency.
         # Keep their individual edges in the raw graph and the full index.
         # Projection payloads are last-site records, not aggregate evidence.
-        digraph: rx.PyDiGraph[str, CodeEdge] = rx.PyDiGraph(multigraph=False)
-        id_to_idx: dict[str, int] = {}
-        idx_to_id: dict[int, str] = {}
-        for node_id in self._graph.nodes:
-            idx = digraph.add_node(node_id)
-            id_to_idx[node_id] = idx
-            idx_to_id[idx] = node_id
+        # A simple PyDiGraph searches the adjacency list on each insertion.
+        # Deduplicate with a hash table first to keep high-degree hubs linear.
+        digraph: rx.PyDiGraph[str, CodeEdge] = rx.PyDiGraph()
+        nodes = self._graph.nodes
+        indices = digraph.add_nodes_from(nodes)
+        if not self._projection_cache:
+            # rebuild_index creates the default projection immediately after
+            # populating the full digraph from the same node order.
+            id_to_idx, idx_to_id = self._id_to_idx, self._idx_to_id
+        else:
+            id_to_idx = dict(zip(nodes, indices, strict=True))
+            idx_to_id = dict(zip(indices, nodes, strict=True))
 
+        unique: dict[tuple[int, int], CodeEdge] = {}
         for edge in self._graph.edges:
             if edge.kind not in key:
                 continue
             src_idx = id_to_idx.get(edge.source_id)
             tgt_idx = id_to_idx.get(edge.target_id)
             if src_idx is not None and tgt_idx is not None:
-                digraph.add_edge(src_idx, tgt_idx, edge)
+                unique[src_idx, tgt_idx] = edge
+        digraph.add_edges_from((start, end, edge) for (start, end), edge in unique.items())
 
         result = (digraph, id_to_idx, idx_to_id)
         self._projection_cache[key] = result
