@@ -29,6 +29,7 @@ PUBLIC_GUIDES = {
     "docs/links.md",
     "docs/python-api.md",
     "docs/parser-coverage.md",
+    "docs/plugins.md",
     "docs/roadmap.md",
     "docs/skills-compatibility.md",
 }
