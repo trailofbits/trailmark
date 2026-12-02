@@ -92,6 +92,9 @@ or adopts saved assumptions. Imported review attestations become `asserted`
 claims with preserved producer provenance.
 Inspect each summary's `sites` and review its proposed `unblock` assumptions;
 the engine never adopts those assumptions automatically.
+Binding capability is partial for nine frontends. Inspect each source profile;
+unmodeled formals, unresolved method targets and value conversions retain gaps.
+Do not derive argument mappings merely from a call's argument count or receiver.
 Feature-detect `constraint_entails()`, `annotate_precondition()`, and
 `check_preconditions()` before using typed policies. Preserve `summary_status`,
 `gaps`, assumptions and per-site decisions beside every `yes` or `no` result.

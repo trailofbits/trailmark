@@ -1465,6 +1465,18 @@ def test_constraint_matrix_matches_every_frontend_profile() -> None:
     from trailmark.models.constraint_support import constraint_support_for
 
     guide = _raw("docs/constraints.md")
+    for phrase in (
+        "Reviewed signature profiles cover Python, PHP, C, Go,",
+        "valid call arity",
+        "Unmodeled formals revoke the entire profile",
+        "including\ninherited handlers",
+        "PowerShell parameter tokens",
+        "Bash has no modeled formal parameter list",
+    ):
+        assert phrase in guide
+    assert "conservative signature profiles for nine languages" in _raw("README.md")
+    assert "Nine frontends have conservative signature profiles" in _raw("docs/python-api.md")
+    assert "Do not derive argument mappings" in _raw("docs/skills-compatibility.md")
     for language in supported_languages():
         profile = constraint_support_for(language)
         assert (

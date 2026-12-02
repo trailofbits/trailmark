@@ -481,7 +481,9 @@ def _visibility_attributes(node: Node, kind: NodeKind) -> tuple[tuple[str, str],
     modifier = next(
         (child for child in node.named_children if child.type == "visibility_modifier"), None
     )
-    return (("php_visibility", node_text(modifier) if modifier is not None else "public"),)
+    return (
+        ("php_visibility", node_text(modifier).casefold() if modifier is not None else "public"),
+    )
 
 
 def _nested_functions(

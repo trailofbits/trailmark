@@ -111,7 +111,7 @@ def test_unconstrained_site_remains_visible_beside_a_constrained_site(tmp_path: 
             "int target(int value) { return value; }\n"
             "int caller(int value) { return target(value); }\n",
             False,
-            {"accept_asserted_constraints", "argument_mapping"},
+            {"accept_asserted_constraints", "argument_mapping", "identity_parameter_value"},
         ),
         (
             "php",

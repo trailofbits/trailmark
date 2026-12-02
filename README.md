@@ -68,6 +68,8 @@ uses this foundation to triage mutation testing results and prioritize fuzzing.
   traversal and separate completeness assumptions for each upstream wrapper.
   Inspect caller inventories with incoming confidence, unresolved candidates and
   declared visibility before choosing completeness assumptions.
+  Use conservative signature profiles for nine languages, with separate arity,
+  receiver, dispatch and value-conversion checks.
   See [constraint annotations](https://github.com/trailofbits/trailmark/blob/main/docs/constraints.md).
 - **Exception evidence.** Inspect source-located throws, rethrows, handlers and
   cleanup syntax with `exception_events()`; unknown thrown operands remain

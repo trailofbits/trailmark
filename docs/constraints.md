@@ -165,13 +165,39 @@ The caller supplies these named assumptions only after checking their meaning:
 
 Each claim can require additional named assumptions, such as unshadowed builtins
 or a deployment configuration. The summary includes a claim only when its
-assumptions were supplied. Python and PHP retain source signature binding modes.
-Methods, decorated Python functions, and other binding profiles require explicit
-mapping assumptions because receivers and wrappers can change value binding. Unpacking,
-implicit inputs, defaults without a supplied operand, recovered syntax, and missing
-call evidence retain explicit gaps.
+assumptions were supplied. Reviewed signature profiles cover Python, PHP, C, Go,
+Rust, Java, Solidity, JavaScript, and TypeScript. A profile requires every formal
+to match the unit's parameters in order, supported labels, and valid call arity.
+Profiles do not resolve runtime dispatch: calls that still target proxies remain
+unknown. Receivers remain separate from the declared formal slots.
+
+Python methods and decorated functions still need explicit mapping assumptions.
+Unmodeled formals revoke the entire profile, including unnamed C or Solidity
+parameters, Java varargs, Rust `self` or destructuring, and JavaScript/TypeScript
+destructuring or rest parameters. PHP method profiles require public visibility;
+nonpublic methods and magic `__call`/`__callStatic` dispatch retain gaps, including
+inherited handlers. Unknown visibility does not establish a binding.
+
+Slot matching and value preservation are separate checks. C conversions require
+an identity attestation. Go integer, Boolean and string slots, Rust integer,
+Boolean and character slots, Java `String` slots, and Solidity integer, Boolean
+and address slots have narrow value profiles. Other typed slots retain conversion
+gaps. JavaScript/TypeScript defaults and typed PHP parameters also retain conversion
+gaps. An identity assumption must cover the actual conversion at that call.
+These profiles describe the reviewed source; they do not replace a language type checker.
+Unpacking, implicit inputs, defaults without a supplied operand, recovered syntax,
+and missing call evidence retain explicit gaps.
 Receiver claims are retained at their source sites; parameter summaries currently
 project supplied argument operands only.
+
+Operand regressions cover all runtime frontends, including the thirteen added
+language rows. R commas and PowerShell spacing are separators, Lua member calls
+retain their receiver, and Lean application chains retain each explicit argument.
+Named Aiken, Lean and Julia operands keep their labels. PowerShell parameter tokens
+such as `-Label` remain `implicit`: syntax alone cannot distinguish a switch from a
+value-taking parameter, so the following expression is not silently paired with it.
+Bash has no modeled formal parameter list; its source claims remain queryable,
+but a parameter summary cannot invent slots for its implicit positional inputs.
 
 When source operands contain non-UTF-8 bytes, `expression` and `syntax` use escaped
 display text. Their `expression_bytes` and `syntax_bytes` fields retain the original
@@ -546,7 +572,7 @@ unsupported for invocation frontends and not applicable to declarative inputs.
 | --- | --- | --- | --- |
 | aiken | partial | partial | unsupported |
 | bash | partial | partial | unsupported |
-| c | partial | partial | unsupported |
+| c | partial | partial | partial |
 | c_sharp | partial | partial | unsupported |
 | cairo | partial | partial | unsupported |
 | circom | partial | partial | unsupported |
@@ -556,11 +582,11 @@ unsupported for invocation frontends and not applicable to declarative inputs.
 | erlang | partial | partial | unsupported |
 | fstar | partial | partial | unsupported |
 | func | partial | partial | unsupported |
-| go | partial | partial | unsupported |
+| go | partial | partial | partial |
 | graphql | not_applicable | not_applicable | not_applicable |
 | haskell | partial | partial | unsupported |
-| java | partial | partial | unsupported |
-| javascript | partial | partial | unsupported |
+| java | partial | partial | partial |
+| javascript | partial | partial | partial |
 | julia | partial | partial | unsupported |
 | kotlin | partial | partial | unsupported |
 | lean | partial | partial | unsupported |
@@ -578,8 +604,8 @@ unsupported for invocation frontends and not applicable to declarative inputs.
 | rego | partial | partial | unsupported |
 | rocq | not_applicable | not_applicable | not_applicable |
 | ruby | partial | partial | unsupported |
-| rust | partial | partial | unsupported |
-| solidity | partial | partial | unsupported |
+| rust | partial | partial | partial |
+| solidity | partial | partial | partial |
 | sql | unsupported | unsupported | unsupported |
 | sway | partial | partial | unsupported |
 | swift | partial | partial | unsupported |
@@ -587,7 +613,7 @@ unsupported for invocation frontends and not applicable to declarative inputs.
 | tamarin | not_applicable | not_applicable | not_applicable |
 | thrift | not_applicable | not_applicable | not_applicable |
 | tlaplus | not_applicable | not_applicable | not_applicable |
-| typescript | partial | partial | unsupported |
+| typescript | partial | partial | partial |
 | vb | partial | partial | unsupported |
 | whyml | partial | partial | unsupported |
 | zig | partial | partial | unsupported |

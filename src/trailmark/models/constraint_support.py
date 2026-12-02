@@ -99,7 +99,10 @@ def constraint_support_for(language: str) -> ConstraintSupport:
         language,
         "partial",
         "unsupported" if language == "masm" else "partial",
-        "partial" if language in {"python", "php"} else "unsupported",
+        "partial"
+        if language
+        in {"python", "php", "c", "go", "rust", "java", "solidity", "javascript", "typescript"}
+        else "unsupported",
         "unsupported",
         "Located syntax and explicit operands only; implicit operands, recovery, unpacking, "
         "and unknown bindings retain gaps.",

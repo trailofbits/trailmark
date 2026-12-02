@@ -9,11 +9,12 @@ from typing import Literal, NamedTuple
 
 from tree_sitter import Node
 
-from trailmark.models.constraints import CallArgument, CallSite, ParameterBinding
+from trailmark.models.constraints import CallArgument, CallSite
 from trailmark.models.edges import CodeEdge, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import CodeUnit, NodeKind, SourceLocation
 from trailmark.parsers._common import make_location, source_path_key
+from trailmark.parsers._signatures import binding_profile, supports_binding
 
 _LISTS = frozenset(
     {
@@ -55,7 +56,9 @@ _UNPACKED = frozenset(
         "variadic_argument",
     }
 )
-_LABELLED = frozenset({"keyword_argument", "named_argument", "value_argument", "argument"})
+_LABELLED = frozenset(
+    {"keyword_argument", "named_argument", "value_argument", "argument", "call_argument"}
+)
 _IMPLICIT = frozenset(
     {
         "masm",
@@ -157,7 +160,11 @@ def _container_operands(node: Node, container: Node) -> list[Node]:
         "tensor_expression",
     }
     if grouped or container.type in _LISTS:
-        return [child for child in container.named_children if "comment" not in child.type]
+        return [
+            child
+            for child in container.named_children
+            if "comment" not in child.type and child.type not in {"comma", "command_argument_sep"}
+        ]
     return [
         child
         for field in ("arguments", "args", "func_arguments")
@@ -167,9 +174,10 @@ def _container_operands(node: Node, container: Node) -> list[Node]:
 
 def _curried_operands(node: Node) -> list[Node]:
     arguments = []
-    while node.type == "apply":
-        arguments[0:0] = node.children_by_field_name("argument")
-        node = node.children_by_field_name("function")[0]
+    while node.type in {"apply", "app"}:
+        argument, function = ("arg", "fn") if node.type == "app" else ("argument", "function")
+        arguments[0:0] = node.children_by_field_name(argument)
+        node = node.children_by_field_name(function)[0]
     return arguments
 
 
@@ -190,13 +198,11 @@ def _parenthesized_operands(node: Node) -> tuple[Node, list[Node], bool]:
 
 
 def _direct_operands(node: Node) -> tuple[Node, list[Node], bool]:
-    if node.type == "apply":
+    if node.type in {"apply", "app"}:
         return node, _curried_operands(node), True
     arguments = list(node.children_by_field_name("argument"))
     if arguments:
         return node, arguments, True
-    if node.type in _APPLICATIONS and len(node.named_children) >= 2:
-        return node, list(node.named_children)[1:], True
     return _parenthesized_operands(node)
 
 
@@ -274,25 +280,44 @@ def _labelled_argument(node: Node) -> tuple[Node | None, Node | None]:
     return label, operand
 
 
-def _argument_label(node: Node) -> tuple[Node | None, Node | None]:
+def _julia_keyword(node: Node) -> tuple[Node, Node] | None:
+    # Compound assignments have their own node type; destructuring is not a label.
+    children = node.named_children
+    if len(children) != 3:
+        return None
+    label, _, value = children
+    return (label, value) if label.type == "identifier" else None
+
+
+def _argument_label(node: Node) -> tuple[Node, Node] | None:
+    if node.type == "assignment":
+        return _julia_keyword(node)
     if node.type in _LABELLED:
-        return _labelled_argument(node)
-    if node.type == "pair":
-        key = node.child_by_field_name("key")
-        if key is not None and key.type == "hash_key_symbol":
-            return key, node.child_by_field_name("value")
-    return None, None
+        label, value = _labelled_argument(node)
+    elif node.type == "paren":
+        label, value = node.child_by_field_name("arg_name"), node.child_by_field_name("arg_value")
+    elif node.type == "pair":
+        label, value = node.child_by_field_name("key"), node.child_by_field_name("value")
+        if label is None or label.type != "hash_key_symbol":
+            return None
+    else:
+        return None
+    return (label, value) if label is not None and value is not None else None
 
 
 def _argument(node: Node, index: int, path: str, data: bytes) -> CallArgument:
-    kind: Literal["positional", "named", "unpacked"] = "positional"
+    kind: Literal["positional", "named", "unpacked", "implicit"] = "positional"
     name = None
     value = node
-    if node.type in _UNPACKED or any(child.type in _UNPACKED for child in node.named_children):
+    if node.type == "command_parameter":
+        # PowerShell syntax cannot distinguish a switch from a value-taking parameter.
+        kind = "implicit"
+    elif node.type in _UNPACKED or any(child.type in _UNPACKED for child in node.named_children):
         kind = "unpacked"
     else:
-        label, operand = _argument_label(node)
-        if label is not None and operand is not None:
+        labelled = _argument_label(node)
+        if labelled is not None:
+            label, operand = labelled
             kind, name, value = (
                 "named",
                 _source_text(data[label.start_byte : label.end_byte])[0],
@@ -302,6 +327,30 @@ def _argument(node: Node, index: int, path: str, data: bytes) -> CallArgument:
     return CallArgument(index, expression, make_location(value, path), kind, name, raw)
 
 
+def _callee_receiver(callee: Node) -> Node | None:
+    while callee.type == "expression":
+        if len(callee.named_children) != 1:
+            return None
+        callee = callee.named_children[0]
+    fields = {
+        "member_access_expression": "expression",
+        "selector_expression": "operand",
+        "field_expression": "argument",
+        "navigation_expression": "target",
+        "method_index_expression": "table",
+        "dot_index_expression": "table",
+        "bracket_index_expression": "table",
+    }
+    receiver = (
+        callee.child_by_field_name("object")
+        or callee.child_by_field_name("value")
+        or callee.child_by_field_name(fields.get(callee.type, "object"))
+    )
+    if receiver is None and callee.type == "navigation_expression":
+        receiver = callee.named_children[0]
+    return receiver
+
+
 def _receiver(node: Node, path: str, data: bytes) -> CallArgument | None:
     receiver = (
         node.child_by_field_name("object")
@@ -309,25 +358,13 @@ def _receiver(node: Node, path: str, data: bytes) -> CallArgument | None:
         or node.child_by_field_name("invocant")
     )
     if receiver is None:
-        callee = node.child_by_field_name("function")
+        callee = node.child_by_field_name("function") or node.child_by_field_name("name")
         if callee is None and node.named_children:
             first = node.named_children[0]
             if first.type == "navigation_expression":
                 callee = first
         if callee is not None:
-            fields = {
-                "member_access_expression": "expression",
-                "selector_expression": "operand",
-                "field_expression": "argument",
-                "navigation_expression": "target",
-            }
-            receiver = (
-                callee.child_by_field_name("object")
-                or callee.child_by_field_name("value")
-                or callee.child_by_field_name(fields.get(callee.type, "object"))
-            )
-            if receiver is None and callee.type == "navigation_expression":
-                receiver = callee.named_children[0]
+            receiver = _callee_receiver(callee)
     return _argument(receiver, 0, path, data) if receiver is not None else None
 
 
@@ -370,74 +407,6 @@ def _dart_prefix(node: Node, path: str, data: bytes) -> tuple[int, CallArgument 
     return prefix[0].start_byte, receiver
 
 
-def _parameter_name(parameter: Node) -> Node | None:
-    if parameter.type == "identifier":
-        return parameter
-    return parameter.child_by_field_name("name") or next(
-        (
-            child
-            for child in parameter.named_children
-            if child.type
-            in {"identifier", "variable_name", "list_splat_pattern", "dictionary_splat_pattern"}
-        ),
-        None,
-    )
-
-
-def _parameter_binding(
-    parameter: Node, unit: CodeUnit, data: bytes, language: str, *, keyword_only: bool
-) -> ParameterBinding | None:
-    name = _parameter_name(parameter)
-    if name is None:
-        return None
-    raw_name = data[name.start_byte : name.end_byte].decode().lstrip("*$")
-    formal = next((slot for slot in unit.parameters if slot.name == raw_name), None)
-    if formal is None:
-        return None
-    raw = data[parameter.start_byte : parameter.end_byte].lstrip()
-    if raw.startswith(b"**"):
-        mode = "var_keyword"
-    elif raw.startswith(b"*") or parameter.type == "variadic_parameter":
-        mode = "var_positional"
-    else:
-        mode = "keyword_only" if keyword_only else "positional_or_keyword"
-    preserving = mode not in {"var_positional", "var_keyword"} and (
-        language == "python" or formal.type_ref is None or formal.type_ref.name == "mixed"
-    )
-    return ParameterBinding(raw_name, mode, preserving)
-
-
-def _decorated_binding(slot: ParameterBinding) -> ParameterBinding:
-    mode = slot.kind if slot.kind in {"var_positional", "var_keyword"} else "unknown"
-    return replace(slot, kind=mode, value_preserving=False)
-
-
-def _signature(
-    node: Node, unit: CodeUnit, data: bytes, language: str
-) -> tuple[ParameterBinding, ...] | None:
-    parameters = node.child_by_field_name("parameters")
-    if parameters is None:
-        return None
-    slots = []
-    keyword_only = False
-    decorated = node.parent is not None and node.parent.type == "decorated_definition"
-    for parameter in parameters.named_children:
-        if parameter.type == "positional_separator":
-            slots = [replace(slot, kind="positional_only") for slot in slots]
-        elif parameter.type == "keyword_separator":
-            keyword_only = True
-        elif (
-            slot := _parameter_binding(parameter, unit, data, language, keyword_only=keyword_only)
-        ) is not None:
-            keyword_only = keyword_only or slot.kind == "var_positional"
-            slots.append(_decorated_binding(slot) if decorated else slot)
-    return (
-        tuple(slots)
-        if tuple(slot.name for slot in slots) == tuple(slot.name for slot in unit.parameters)
-        else None
-    )
-
-
 type _Position = tuple[int, int | None, int, int | None]
 
 
@@ -469,7 +438,7 @@ def _source_edges(graph: CodeGraph, path: str) -> list[CodeEdge]:
 
 
 def _signature_declarations(graph: CodeGraph, path: str) -> dict[_Position, CodeUnit]:
-    if graph.language not in {"python", "php"}:
+    if not supports_binding(graph.language):
         return {}
     return {
         _position(unit.location): unit
@@ -493,14 +462,14 @@ def _collect_syntax(
         position = start.row, start.column, end.row, end.column
         if position in declarations:
             unit = declarations[position]
-            profile = _signature(node, unit, data, graph.language)
+            profile = binding_profile(node, unit, data, graph.language)
             if profile is not None:
                 graph.parameter_bindings[unit.id] = profile
-        if position in wanted and (
-            position not in syntax
-            or len(node.named_children) > len(syntax[position].named_children)
-        ):
-            syntax[position] = node
+        if position in wanted:
+            syntax[position] = max(
+                (syntax.get(position, node), node),
+                key=lambda candidate: candidate.named_child_count,
+            )
         pending.extend(node.named_children)
     return syntax
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from itertools import groupby
 from typing import TYPE_CHECKING
 
 from trailmark.analysis.constraint_entailment import satisfiable
@@ -22,7 +23,7 @@ from trailmark.models.constraints import (
     SiteContribution,
     validate_summary_options,
 )
-from trailmark.models.nodes import NodeKind, SourceLocation
+from trailmark.models.nodes import CodeUnit, SourceLocation
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -178,7 +179,11 @@ def _inferred_argument(
     profile: tuple[ParameterBinding, ...], site: CallSite, parameter: int
 ) -> int | None:
     slot = profile[parameter]
-    named = [argument.index for argument in site.arguments if argument.name == slot.name]
+    named = [
+        argument.index
+        for argument in site.arguments
+        if argument.name == slot.name and slot.kind != "positional_only"
+    ]
     positional_slots = [
         index
         for index, binding in enumerate(profile)
@@ -193,15 +198,50 @@ def _inferred_argument(
         if ordinal is not None and ordinal < len(positional_arguments)
         else None
     )
-    if len(named) > 1 or (named and (positional is not None or slot.kind == "positional_only")):
-        return None
     return named[0] if named else positional
 
 
-def _unsupported_binding(graph: CodeGraph, node_id: str, site: CallSite) -> bool:
-    return graph.nodes[node_id].kind == NodeKind.METHOD or any(
-        argument.kind in {"unpacked", "implicit"} for argument in site.arguments
-    )
+def _named_slots(
+    profile: tuple[ParameterBinding, ...], site: CallSite, supplied: set[int]
+) -> set[int] | None:
+    names = [argument.name for argument in site.arguments if argument.kind == "named"]
+    slots = {
+        slot.name: index
+        for index, slot in enumerate(profile)
+        if slot.kind in {"positional_or_keyword", "keyword_only"}
+    }
+    if len(names) != len(set(names)):
+        return None
+    if set(names) - slots.keys() and not any(slot.kind == "var_keyword" for slot in profile):
+        return None
+    mapped = {slots[name] for name in names if name in slots}
+    if mapped & supplied:
+        return None
+    return supplied | mapped
+
+
+def _check_arity(unit: CodeUnit, profile: tuple[ParameterBinding, ...], site: CallSite) -> None:
+    order = tuple(kind for kind, _ in groupby(argument.kind for argument in site.arguments))
+    if order not in {(), ("positional",), ("named",), ("positional", "named")}:
+        raise ValueError("Unsupported source argument order")
+    positional = [
+        index
+        for index, slot in enumerate(profile)
+        if slot.kind in {"positional_only", "positional_or_keyword"}
+    ]
+    actual = [argument.index for argument in site.arguments if argument.kind == "positional"]
+    if len(actual) > len(positional) and not any(slot.kind == "var_positional" for slot in profile):
+        raise ValueError("Too many positional arguments")
+    supplied = _named_slots(profile, site, set(positional[: len(actual)]))
+    if supplied is None:
+        raise ValueError("Unsupported named argument mapping")
+    if not all(
+        index in supplied
+        or parameter.default is not None
+        or profile[index].kind in {"var_positional", "var_keyword"}
+        for index, parameter in enumerate(unit.parameters)
+    ):
+        raise ValueError("Missing required argument")
 
 
 def _bound_argument(
@@ -218,7 +258,11 @@ def _bound_argument(
     mappings = [value[len(prefix) :] for value in assumptions if value.startswith(prefix)]
     if mappings:
         return _explicit_mapping(site, mappings)
-    if profile is None or _unsupported_binding(graph, node_id, site):
+    if profile is None:
+        return None
+    try:
+        _check_arity(graph.nodes[node_id], profile, site)
+    except ValueError:
         return None
     slot = profile[parameter]
     if (
