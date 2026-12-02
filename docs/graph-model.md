@@ -399,7 +399,7 @@ than rebinding raw type names globally. Syntax diagnostics coalesce nested error
 and report at most 256 individual errors per file plus a summary. Declaration nesting
 beyond 128 levels produces a coverage diagnostic.
 
-## Constraint evidence (unreleased)
+## Constraint evidence (v0.10.0)
 
 `CodeGraph.call_sites` holds immutable `CallSite` records with source spans,
 SHA-256 fingerprints, raw operands, receivers, and execution gaps. Their IDs

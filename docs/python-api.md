@@ -275,7 +275,7 @@ Annotation kinds are `assumption`, `precondition`, `postcondition`,
 `finding`, `audit_note`, and the structured `constraint` kind. The import and preanalysis methods are described in
 [Findings and preanalysis](augmenting.md).
 
-### Constraint evidence (unreleased)
+### Constraint evidence (v0.10.0)
 
 `call_sites(name)` returns source occurrences, operand expressions and labels,
 current target bindings, and explicit gaps. `annotate_constraint(...)` saves a
@@ -294,7 +294,7 @@ parameter. Each upstream wrapper requires `complete_callers:NODE_ID`;
 `sites[*].forwarded` contains flat `ForwardedSummary` receipts. The shared
 `max_depth` range is 0 through 32, with explicit depth, cycle and predicate-size
 gaps. Caller declaration changes invalidate dependent forwarding claims.
-The unreleased summary shape omits the former `graph_fingerprint` field; claims
+The v0.10.0 summary shape omits the former `graph_fingerprint` field; claims
 retain their own local dependency digests.
 The obsolete `GraphStore.graph_fingerprint()` helper is removed; use claim
 dependencies to assess freshness.
@@ -465,7 +465,7 @@ graph. Native call edges retain call-site addresses in edge attributes.
 
 ## Reloadable analysis snapshots
 
-The unreleased constraint API uses snapshot format 2. It adds source call sites,
+The v0.10.0 constraint API uses snapshot format 2. It adds source call sites,
 parameter binding modes, and typed constraint payloads. Format-1 snapshots must
 be rebuilt; see [constraint persistence](constraints.md#identity-and-persistence).
 
@@ -533,6 +533,7 @@ with older releases can check `trailmark.__version__` or probe with `hasattr()`.
 | 0.8.0 | `augment_binary_file`, `binary_artifacts`, `binary_ranges`, `source_at_address`, `disassemble_binary`; `BinaryImportOptions`, `BinaryLimits`, and `BinarySelection` |
 | 0.9.0 | `edge_kinds` on `reachable_from`, `ancestors_of`, and `paths_between` |
 | 0.9.1 | Reloadable `to_snapshot()` and `from_snapshot()` on `CodeGraph`, `GraphStore`, and `QueryEngine` |
+| 0.10.0 | Source call sites, constraint annotations and summaries, entailment, preconditions, wrapper forwarding, caller inventories, and portable claim import/export; evidence-aware diffs and snapshot format 2 |
 
 ## Source analysis diagnostics
 

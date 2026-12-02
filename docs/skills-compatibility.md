@@ -1,4 +1,4 @@
-# v0.7 integration and skills compatibility
+# Agent integration and skills compatibility
 
 Check the installed Trailmark version (`trailmark --version` or
 `trailmark.__version__`) separately from the skills/plugin package version.
@@ -70,7 +70,7 @@ Selected dependency roots and effective exclusions are exposed by
   the owner as a caller and `summary()["call_edges"]` counts deferred edges. Consumers
   needing to exclude them must inspect raw graph edges before traversal.
 
-## Constraint annotations (unreleased)
+## Constraint annotations (v0.10.0)
 
 Feature-detect all five methods before enabling this workflow: `call_sites()`,
 `annotate_constraint()`, `constraints_of()`, `constraint_summary()`, and

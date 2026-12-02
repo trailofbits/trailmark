@@ -54,7 +54,7 @@ uses this foundation to triage mutation testing results and prioritize fuzzing.
   coarse taint) that store their results as annotations and named subgraphs.
 - **Visible gaps.** Calls that cannot be resolved become proxy nodes instead of
   disappearing, and `trailmark analyze --resolution` counts them.
-- **Constraint annotations (unreleased).** Retain source-located call arguments,
+- **Constraint annotations (v0.10.0).** Retain source-located call arguments,
   save typed input claims, and query conditional callee summaries with explicit
   assumptions. Preserve claims across unrelated file edits and inspect specific
   stale reasons for changed source, bindings or signatures. Summaries retain
@@ -107,7 +107,7 @@ Most grammars are downloaded and cached on first use. Bundled grammars are
 compiled on first use, which needs a C compiler. See [Installation](https://github.com/trailofbits/trailmark/blob/main/docs/installation.md)
 for offline machines, TLS-inspecting proxies, and building from a checkout.
 
-Skills integrators: see [v0.7 compatibility](https://github.com/trailofbits/trailmark/blob/main/docs/skills-compatibility.md)
+Skills integrators: see [skills compatibility](https://github.com/trailofbits/trailmark/blob/main/docs/skills-compatibility.md)
 for schema, identity, state, and reachability checks.
 
 ## Quick start

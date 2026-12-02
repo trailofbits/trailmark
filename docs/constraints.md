@@ -3,7 +3,7 @@
 Constraint annotations let an agent save a claim about an argument at one source
 call site. They preserve the argument expression, source fingerprints, evidence,
 assumptions, and the producer's justification. They do not infer constraints or
-prove that a claim follows from the source. This API is unreleased.
+prove that a claim follows from the source. This API was added in v0.10.0.
 
 Use `call_sites(name)` to inspect operands and current target bindings,
 `annotate_constraint(...)` to save a claim, `constraints_of(name)` to check its
@@ -400,13 +400,13 @@ digests for call syntax, receiver, operands, execution and gaps; target bindings
 confidence and deferred status; and caller plus target kinds, parameters and binding profiles.
 The digests use canonical JSON without absolute paths. Unrelated file edits and
 other graph metadata changes preserve claims whose local evidence is unchanged.
-The unreleased signature receipt now includes the caller; regenerate receipts
-produced by earlier development versions before reusing them.
+Signature receipts include the caller; regenerate receipts produced by
+earlier development versions before reusing them in v0.10.0.
 Freshness compares saved source receipts. Use
 `QueryEngine.from_snapshot(snapshot, verify_sources=True)` when claims must match
 current source files. Historical snapshots remain usable without those files.
 
-Summaries use current local evidence without hashing the entire graph. The unreleased
+Summaries use current local evidence without hashing the entire graph. The v0.10.0
 summary format no longer includes `graph_fingerprint`; persisted claims carry their
 own dependency digests. After directly editing nodes or edges, call
 `GraphStore.rebuild_index()` to refresh topology and call-site binding indexes.
