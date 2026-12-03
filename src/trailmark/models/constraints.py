@@ -410,6 +410,7 @@ def _site_id_parts(
 ) -> tuple[bytes, bytes]:
     # Serialize the invariant fields once for adjacent calls in the same function.
     # The location is the sole array inserted between these JSON fragments.
+    # Keep keys in canonical sorted order so existing call-site IDs remain stable.
     template = json.dumps(
         {
             "caller": caller,
@@ -418,7 +419,6 @@ def _site_id_parts(
             "source_key": source_key,
             "source_sha256": digest,
         },
-        sort_keys=True,
     ).encode()
     before, _, after = template.partition(b', "location": [], ')
     return before + b', "location": ', b", " + after
