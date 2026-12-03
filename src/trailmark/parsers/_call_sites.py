@@ -447,6 +447,30 @@ def _signature_declarations(graph: CodeGraph, path: str) -> dict[_Position, Code
     }
 
 
+def _located_syntax(root: Node, wanted: set[_Position]) -> dict[_Position, Node] | None:
+    """Resolve positive-width spans directly, preserving the full walk's tie break."""
+    syntax = {}
+    for position in wanted:
+        row, column, end_row, end_column = position
+        if column is None or end_column is None:
+            continue
+        start, end = (row, column), (end_row, end_column)
+        if start >= end:
+            # Multiple zero-width siblings may occupy one insertion point.
+            return None
+        node = root.named_descendant_for_point_range(start, end)
+        best = None
+        while node is not None and node.start_point == start and node.end_point == end:
+            if best is None or node.named_child_count >= best.named_child_count:
+                best = node
+            if node == root:
+                break
+            node = node.parent
+        if best is not None:
+            syntax[position] = best
+    return syntax
+
+
 def _collect_syntax(
     root: Node,
     graph: CodeGraph,
@@ -454,6 +478,8 @@ def _collect_syntax(
     wanted: set[_Position],
     data: bytes,
 ) -> dict[_Position, Node]:
+    if not declarations and (located := _located_syntax(root, wanted)) is not None:
+        return located
     syntax: dict[_Position, Node] = {}
     pending = [root]
     while pending:
