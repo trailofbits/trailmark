@@ -69,6 +69,50 @@
   },
   "exceptions": [
     {
+      "fingerprint": "d78bc9fcec95e4922ca625088351466809bb9cb1822023fc525ac4264bcbec02",
+      "function": "GraphStore._build_index",
+      "line": 478,
+      "mutated": "False",
+      "operator": "boolean",
+      "original": "True",
+      "path": "src/trailmark/storage/graph_store.py",
+      "source_hash": "d2ca2c56be3ec207648fd86b7c0b65bc91d01295a779bf943b4f388a7b980691",
+      "reason": "PyDiGraph.add_nodes_from(nodes) returns exactly one index per input node. The node dictionary is unchanged between insertion and map construction, so both zip inputs have equal lengths and strictness cannot affect the resulting mapping."
+    },
+    {
+      "fingerprint": "c48a8b23ab4d6139e3fc870cec484facee1079c6549935fdffaf32737218bbe2",
+      "function": "GraphStore._build_index",
+      "line": 479,
+      "mutated": "False",
+      "operator": "boolean",
+      "original": "True",
+      "path": "src/trailmark/storage/graph_store.py",
+      "source_hash": "d2ca2c56be3ec207648fd86b7c0b65bc91d01295a779bf943b4f388a7b980691",
+      "reason": "PyDiGraph.add_nodes_from(nodes) returns exactly one index per input node. The node dictionary is unchanged between insertion and map construction, so both zip inputs have equal lengths and strictness cannot affect the resulting mapping."
+    },
+    {
+      "fingerprint": "11f4449f6be0f5bf50f77cdb34d478964acaed473f0ae3dbca623ffa59e5719f",
+      "function": "GraphStore._projection_for",
+      "line": 514,
+      "mutated": "False",
+      "operator": "boolean",
+      "original": "True",
+      "path": "src/trailmark/storage/graph_store.py",
+      "source_hash": "be1638837d5c97ce435618a79f81c39ca797d3498282e613d6c3a201f54fd7cb",
+      "reason": "PyDiGraph.add_nodes_from(nodes) returns exactly one index per input node. The node dictionary is unchanged between insertion and map construction, so both zip inputs have equal lengths and strictness cannot affect the resulting mapping."
+    },
+    {
+      "fingerprint": "46dd434b40405a14c4ee355cd77625b6c67e14fa194b14b02ebcba5ea33ed76f",
+      "function": "GraphStore._projection_for",
+      "line": 515,
+      "mutated": "False",
+      "operator": "boolean",
+      "original": "True",
+      "path": "src/trailmark/storage/graph_store.py",
+      "source_hash": "be1638837d5c97ce435618a79f81c39ca797d3498282e613d6c3a201f54fd7cb",
+      "reason": "PyDiGraph.add_nodes_from(nodes) returns exactly one index per input node. The node dictionary is unchanged between insertion and map construction, so both zip inputs have equal lengths and strictness cannot affect the resulting mapping."
+    },
+    {
       "fingerprint": "1e4836526a62471ca1ff81350297b62d87418dfe5641268ec992aedb162559e4",
       "function": "_extract_impl_type_name",
       "line": 558,
@@ -276,50 +320,6 @@
       "original": "language == 'dart' and invocation.type == 'selector'",
       "mutated": "language == 'dart' or invocation.type == 'selector'",
       "reason": "Equivalent producer invariant: current Dart call occurrences normalize to selector nodes, and other registered frontends do not supply selector invocation nodes to this branch. Both operands therefore have the same truth value for admitted occurrences. Missing syntax is handled before this branch, with an unknown execution/gap. Re-review if a frontend begins emitting a different Dart call shape or uses selector as its invocation kind. Re-reviewed for PR #220 review fixes: helper extraction and fingerprint caching preserve this equivalence and its stated producer invariants."
-    },
-    {
-      "fingerprint": "d78bc9fcec95e4922ca625088351466809bb9cb1822023fc525ac4264bcbec02",
-      "function": "GraphStore._build_index",
-      "line": 478,
-      "mutated": "False",
-      "operator": "boolean",
-      "original": "True",
-      "path": "src/trailmark/storage/graph_store.py",
-      "source_hash": "d2ca2c56be3ec207648fd86b7c0b65bc91d01295a779bf943b4f388a7b980691",
-      "reason": "PyDiGraph.add_nodes_from(nodes) returns exactly one index per input node. The node dictionary is unchanged between insertion and map construction, so both zip inputs have equal lengths and strictness cannot affect the resulting mapping."
-    },
-    {
-      "fingerprint": "c48a8b23ab4d6139e3fc870cec484facee1079c6549935fdffaf32737218bbe2",
-      "function": "GraphStore._build_index",
-      "line": 479,
-      "mutated": "False",
-      "operator": "boolean",
-      "original": "True",
-      "path": "src/trailmark/storage/graph_store.py",
-      "source_hash": "d2ca2c56be3ec207648fd86b7c0b65bc91d01295a779bf943b4f388a7b980691",
-      "reason": "PyDiGraph.add_nodes_from(nodes) returns exactly one index per input node. The node dictionary is unchanged between insertion and map construction, so both zip inputs have equal lengths and strictness cannot affect the resulting mapping."
-    },
-    {
-      "fingerprint": "11f4449f6be0f5bf50f77cdb34d478964acaed473f0ae3dbca623ffa59e5719f",
-      "function": "GraphStore._projection_for",
-      "line": 514,
-      "mutated": "False",
-      "operator": "boolean",
-      "original": "True",
-      "path": "src/trailmark/storage/graph_store.py",
-      "source_hash": "be1638837d5c97ce435618a79f81c39ca797d3498282e613d6c3a201f54fd7cb",
-      "reason": "PyDiGraph.add_nodes_from(nodes) returns exactly one index per input node. The node dictionary is unchanged between insertion and map construction, so both zip inputs have equal lengths and strictness cannot affect the resulting mapping."
-    },
-    {
-      "fingerprint": "46dd434b40405a14c4ee355cd77625b6c67e14fa194b14b02ebcba5ea33ed76f",
-      "function": "GraphStore._projection_for",
-      "line": 515,
-      "mutated": "False",
-      "operator": "boolean",
-      "original": "True",
-      "path": "src/trailmark/storage/graph_store.py",
-      "source_hash": "be1638837d5c97ce435618a79f81c39ca797d3498282e613d6c3a201f54fd7cb",
-      "reason": "PyDiGraph.add_nodes_from(nodes) returns exactly one index per input node. The node dictionary is unchanged between insertion and map construction, so both zip inputs have equal lengths and strictness cannot affect the resulting mapping."
     }
   ]
 }
