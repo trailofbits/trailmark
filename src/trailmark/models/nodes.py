@@ -77,6 +77,24 @@ class SourceLocation:
     start_col: int | None = None
     end_col: int | None = None
 
+    def _init_fields(
+        self,
+        file_path: str,
+        start_line: int,
+        end_line: int,
+        start_col: int | None,
+        end_col: int | None,
+    ) -> None:
+        self.__dict__.update(
+            {
+                "file_path": file_path,
+                "start_line": start_line,
+                "end_line": end_line,
+                "start_col": start_col,
+                "end_col": end_col,
+            }
+        )
+
 
 @fast_init
 @dataclass(frozen=True)
@@ -86,6 +104,11 @@ class TypeRef:
     name: str
     module: str | None = None
     generic_args: tuple[TypeRef, ...] = ()
+
+    def _init_fields(
+        self, name: str, module: str | None, generic_args: tuple[TypeRef, ...]
+    ) -> None:
+        self.__dict__.update({"name": name, "module": module, "generic_args": generic_args})
 
 
 @fast_init
@@ -98,6 +121,17 @@ class TypeParameter:
     default: TypeRef | None = None
     variance: str | None = None
 
+    def _init_fields(
+        self,
+        name: str,
+        constraints: tuple[TypeRef, ...],
+        default: TypeRef | None,
+        variance: str | None,
+    ) -> None:
+        self.__dict__.update(
+            {"name": name, "constraints": constraints, "default": default, "variance": variance}
+        )
+
 
 @fast_init
 @dataclass(frozen=True)
@@ -108,6 +142,9 @@ class Parameter:
     type_ref: TypeRef | None = None
     default: str | None = None
 
+    def _init_fields(self, name: str, type_ref: TypeRef | None, default: str | None) -> None:
+        self.__dict__.update({"name": name, "type_ref": type_ref, "default": default})
+
 
 @fast_init
 @dataclass(frozen=True)
@@ -117,6 +154,17 @@ class BranchInfo:
     location: SourceLocation
     condition: str
     complexity_contribution: int = 1
+
+    def _init_fields(
+        self, location: SourceLocation, condition: str, complexity_contribution: int
+    ) -> None:
+        self.__dict__.update(
+            {
+                "location": location,
+                "condition": condition,
+                "complexity_contribution": complexity_contribution,
+            }
+        )
 
 
 @fast_init
@@ -138,3 +186,39 @@ class CodeUnit:
     origin: NodeOrigin = NodeOrigin.SOURCE
     attributes: tuple[Attribute, ...] = ()
     exception_events: tuple[ExceptionEvent, ...] = ()
+
+    def _init_fields(
+        self,
+        id: str,
+        name: str,
+        kind: NodeKind,
+        location: SourceLocation,
+        parameters: tuple[Parameter, ...],
+        return_type: TypeRef | None,
+        exception_types: tuple[TypeRef, ...],
+        type_parameters: tuple[TypeParameter, ...],
+        cyclomatic_complexity: int | None,
+        branches: tuple[BranchInfo, ...],
+        docstring: str | None,
+        origin: NodeOrigin,
+        attributes: tuple[Attribute, ...],
+        exception_events: tuple[ExceptionEvent, ...],
+    ) -> None:
+        self.__dict__.update(
+            {
+                "id": id,
+                "name": name,
+                "kind": kind,
+                "location": location,
+                "parameters": parameters,
+                "return_type": return_type,
+                "exception_types": exception_types,
+                "type_parameters": type_parameters,
+                "cyclomatic_complexity": cyclomatic_complexity,
+                "branches": branches,
+                "docstring": docstring,
+                "origin": origin,
+                "attributes": attributes,
+                "exception_events": exception_events,
+            }
+        )
