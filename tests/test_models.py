@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError, replace
+from dataclasses import FrozenInstanceError, fields, replace
+from inspect import signature, unwrap
+from typing import Any
 
 import pytest
 
@@ -30,6 +32,22 @@ from trailmark.models import (
     TypeRef,
 )
 from trailmark.models.entrypoints import EntrypointEvidence
+
+
+@pytest.mark.parametrize(
+    "cls", [CodeEdge, SourceLocation, CodeUnit, TypeRef, TypeParameter, Parameter, BranchInfo]
+)
+def test_bulk_constructors_match_dataclass_field_order_defaults_and_keyword_binding(
+    cls: Any,
+) -> None:
+    generated = unwrap(cls.__init__)
+    assert generated is not cls.__init__
+    assert signature(cls.__init__, follow_wrapped=False) == signature(generated)
+    values = {f.name: object() for f in fields(cls)}
+    expected = cls.__new__(cls)
+    generated(expected, **values)
+    assert list(vars(cls(*values.values())).items()) == list(vars(expected).items())
+    assert vars(cls(**dict(reversed(values.items())))) == vars(expected)
 
 
 def _make_location(

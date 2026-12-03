@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
+from trailmark.models._fast_init import fast_init
 from trailmark.models.nodes import Attribute, SourceLocation
 
 
@@ -33,6 +34,7 @@ class EdgeConfidence(Enum):
     UNCERTAIN = "uncertain"
 
 
+@fast_init
 @dataclass(frozen=True)
 class CodeEdge:
     """A directed edge in the code graph."""
@@ -43,3 +45,23 @@ class CodeEdge:
     confidence: EdgeConfidence = EdgeConfidence.CERTAIN
     location: SourceLocation | None = None
     attributes: tuple[Attribute, ...] = ()
+
+    def _init_fields(
+        self,
+        source_id: str,
+        target_id: str,
+        kind: EdgeKind,
+        confidence: EdgeConfidence,
+        location: SourceLocation | None,
+        attributes: tuple[Attribute, ...],
+    ) -> None:
+        self.__dict__.update(
+            {
+                "source_id": source_id,
+                "target_id": target_id,
+                "kind": kind,
+                "confidence": confidence,
+                "location": location,
+                "attributes": attributes,
+            }
+        )
