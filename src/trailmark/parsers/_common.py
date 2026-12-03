@@ -400,6 +400,23 @@ def _parse_with_diagnostics(
         return graph
 
 
+_BODY_BOUNDARIES: ContextVar[list[Node] | None] = ContextVar("body_boundaries", default=None)
+
+
+def with_body_boundaries[**P, R](func: Callable[P, R]) -> Callable[P, tuple[R, list[Node]]]:
+    """Return skipped named nodes alongside the result of a function body scan."""
+
+    def capture(*args: P.args, **kwargs: P.kwargs) -> tuple[R, list[Node]]:
+        boundaries: list[Node] = []
+        token = _BODY_BOUNDARIES.set(boundaries)
+        try:
+            return func(*args, **kwargs), boundaries
+        finally:
+            _BODY_BOUNDARIES.reset(token)
+
+    return capture
+
+
 def collect_body_info(
     body: Node,
     file_path: str,
@@ -412,7 +429,6 @@ def collect_body_info(
     *,
     skip_types: frozenset[str] = frozenset(),
     named_types: bool = False,
-    boundaries: list[Node] | None = None,
 ) -> None:
     """Collect branches, exceptions, and calls from a function body.
 
@@ -424,6 +440,7 @@ def collect_body_info(
     if named_types:
         from trailmark.parsers._walk import owned_syntax
 
+        boundaries = _BODY_BOUNDARIES.get()
         selected = (branch_types | throw_types | {call_type}) - skip_types
         if boundaries is not None:
             selected |= skip_types
@@ -446,8 +463,6 @@ def collect_body_info(
     while stack:
         node = stack.pop()
         if node.type in skip_types:
-            if boundaries is not None:
-                boundaries.append(node)
             continue
         _collect_body_node(
             node, file_path, branch_types, call_type, throw_types, branches, exception_types, calls

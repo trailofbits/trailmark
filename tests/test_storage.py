@@ -383,6 +383,17 @@ class TestGraphStorePaths:
         assert store.paths_between("mod", "b") == []
         assert store.paths_between("a", "b") == [["a", "b"]]
 
+    @pytest.mark.mutation_fast
+    def test_lazy_projection_indexes_nodes_added_after_store_construction(self) -> None:
+        graph, store = _build_graph()
+        graph.nodes["new"] = _make_node("new", "new")
+        graph.edges.append(CodeEdge("a", "new", EdgeKind.REFERENCES))
+
+        assert store.paths_between("a", "new", edge_kinds=frozenset({EdgeKind.REFERENCES})) == [
+            ["a", "new"]
+        ]
+        assert store.paths_between("a", "new") == []
+
     def test_paths_can_use_explicit_projection(self) -> None:
         nodes = {
             "src": _make_node("src", "src"),

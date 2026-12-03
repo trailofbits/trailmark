@@ -7,7 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 
 import pytest
-from tree_sitter import Range
+from tree_sitter import Node, Range
 from tree_sitter_language_pack import get_parser
 
 from trailmark.models._parsing import CHeaderFacts
@@ -23,6 +23,7 @@ from trailmark.models.nodes import (
 )
 from trailmark.parsers._common import (
     _DIRECTORY_SOURCES,
+    _allows_cross_file_lookup,
     _CrossFileTargets,
     _generic_parameter_block,
     _parse_type_parameter,
@@ -36,6 +37,7 @@ from trailmark.parsers._common import (
     module_id_from_path,
     parse_directory,
     walk_source_files,
+    with_body_boundaries,
 )
 
 
@@ -141,6 +143,32 @@ def test_included_ranges_keep_full_fingerprints_and_relative_comment_offsets(
     add_module_node(root, str(path), "fragment", graph)
     assert graph.source_digests == {str(path): sha256(source).hexdigest()}
     assert bool(graph.parse_diagnostics) is has_diagnostics
+
+
+@pytest.mark.mutation_fast
+def test_body_scan_returns_nested_callables_separately_from_outer_calls() -> None:
+    root = get_parser("cpp").parse(b"void outer(){ before(); []{ nested(); }; after(); }").root_node
+
+    @with_body_boundaries
+    def scan() -> list[str]:
+        calls: list[tuple[str, Node]] = []
+        collect_body_info(
+            root,
+            "outer.cpp",
+            frozenset(),
+            "call_expression",
+            frozenset(),
+            [],
+            [],
+            calls,
+            skip_types=frozenset({"lambda_expression"}),
+            named_types=True,
+        )
+        return [name for name, _ in calls]
+
+    names, boundaries = scan()
+    assert names == ["before", "after"]
+    assert [node.text for node in boundaries] == [b"[]{ nested(); }"]
 
 
 @pytest.mark.mutation_fast
@@ -601,6 +629,14 @@ def _cross_file_parse(file_path: str) -> CodeGraph:
         )
 
     return CodeGraph(nodes=nodes, edges=edges, language="test", root_path=file_path)
+
+
+@pytest.mark.mutation_fast
+def test_erlang_disallows_cross_file_lookup_for_unqualified_calls() -> None:
+    edge = CodeEdge("caller:run", "helper", EdgeKind.CALLS)
+
+    assert _allows_cross_file_lookup(edge, "erlang") is False
+    assert _allows_cross_file_lookup(edge, "c") is True
 
 
 @pytest.mark.mutation_fast

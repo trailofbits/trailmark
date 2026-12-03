@@ -140,6 +140,25 @@ def _body_intervals(original: Tree, parser: Parser) -> list[tuple[int, int]]:
     return [(start, next(maximums)) for start, _ in spans]
 
 
+def _annotation_tokens(view: bytearray, bodies: list[tuple[int, int]]) -> list[_Token]:
+    from trailmark.parsers.cpp._block_macros import _TOKEN, _Token
+
+    # Keep both braces so adjacent declaration tokens see their exact neighbors.
+    # Missing braces and unusual recovery spans retain their complete token stream.
+    tokens = []
+    offset = 0
+    for start, end in bodies:
+        if start < offset or end - start < 3 or view[start] != 123 or view[end - 1] != 125:
+            continue
+        tokens.extend(
+            _Token(m[0], m.start(), m.end()) for m in _TOKEN.finditer(view, offset, start + 1)
+        )
+        tokens.append(_Token(b"", start + 1, end - 1))
+        offset = end - 1
+    tokens.extend(_Token(m[0], m.start(), m.end()) for m in _TOKEN.finditer(view, offset))
+    return tokens
+
+
 def _candidates(source: bytes, original: Tree, parser: Parser) -> list[DeclarationMarker]:
     from trailmark.parsers.cpp._block_macros import _TOKEN, _Token, masked_tokens
 
@@ -154,25 +173,14 @@ def _candidates(source: bytes, original: Tree, parser: Parser) -> list[Declarati
     for match in _POSSIBLE_PAIR.finditer(view):
         marker = match.start(1)
         body = bisect_right(starts, marker) - 1
-        if body < 0 or marker >= bodies[body][1]:
+        if not bodies or marker not in range(*bodies[body]):
             break
     else:
         return []
     revoked = _revoked(directives)
 
-    # Keep both braces so adjacent declaration tokens see their exact neighbors.
-    # Missing braces and unusual recovery spans retain their complete token stream.
-    tokens = list(directives)
-    offset = 0
-    for start, end in bodies:
-        if start < offset or end - start < 3 or view[start] != 123 or view[end - 1] != 125:
-            continue
-        tokens.extend(
-            _Token(m[0], m.start(), m.end()) for m in _TOKEN.finditer(view, offset, start + 1)
-        )
-        tokens.append(_Token(b"", start + 1, end - 1))
-        offset = end - 1
-    tokens.extend(_Token(m[0], m.start(), m.end()) for m in _TOKEN.finditer(view, offset))
+    tokens = _annotation_tokens(view, bodies)
+    tokens.extend(directives)
     tokens.sort(key=lambda token: token.start)
     try:
         return _select(tokens, bodies, revoked)
@@ -192,8 +200,8 @@ def _select(
     while index + 1 < len(tokens):
         token, previous = tokens[index], tokens[index - 1].text
         body = bisect_right(starts, token.start) - 1
-        if body >= 0 and token.start < bodies[body][1]:
-            index = bisect_left(tokens, bodies[body][1], lo=index + 1, key=lambda item: item.start)
+        if bodies and token.start in range(*bodies[body]):
+            index = bisect_left(tokens, bodies[body][1], key=lambda item: item.start)
             continue
         eligible = (
             token.text not in revoked
