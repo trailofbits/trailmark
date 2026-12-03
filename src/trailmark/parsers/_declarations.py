@@ -388,14 +388,18 @@ def resolve_local_method_calls(graph: CodeGraph) -> None:
     for unit in graph.nodes.values():
         if unit.kind == NodeKind.METHOD and unit.id in owners:
             methods.setdefault((owners[unit.id], unit.name), []).append(unit.id)
+    if not methods:
+        return  # No candidate can match; every edge would be kept as is.
     edges = []
     for edge in graph.edges:
+        if edge.kind != EdgeKind.CALLS:
+            edges.append(edge)
+            continue
         owner = owners.get(edge.source_id)
         module = edge.source_id.split(":", 1)[0]
         prefix = module + ":"
         if (
-            edge.kind == EdgeKind.CALLS
-            and owner is not None
+            owner is not None
             and edge.target_id.startswith(prefix)
             and not dict(edge.attributes).get("binding_blocked")
         ):
@@ -414,38 +418,39 @@ def resolve_local_method_calls(graph: CodeGraph) -> None:
 def bind_lexical_calls(graph: CodeGraph) -> None:
     """Bind explicitly marked bare calls within their nearest extracted owner."""
     owners = {e.target_id: e.source_id for e in graph.edges if e.kind == EdgeKind.CONTAINS}
-    declarations: dict[tuple[str, str], list[str]] = {}
+    by_name: dict[str, dict[str, list[str]]] = {}
     for unit in graph.nodes.values():
         if unit.kind in {NodeKind.FUNCTION, NodeKind.METHOD} and unit.id in owners:
-            declarations.setdefault((owners[unit.id], unit.name), []).append(unit.id)
-    edges = []
-    for edge in graph.edges:
+            by_name.setdefault(unit.name, {}).setdefault(owners[unit.id], []).append(unit.id)
+    if not by_name:
+        return
+    updates = []
+    for index, edge in enumerate(graph.edges):
+        if edge.kind != EdgeKind.CALLS or not edge.attributes:
+            continue
         attributes = dict(edge.attributes)
         name = attributes.get("bare_name")
-        if (
-            edge.kind == EdgeKind.CALLS
-            and isinstance(name, str)
-            and not attributes.get("binding_blocked")
-        ):
-            owner = edge.source_id
-            seen = set()
-            while owner and owner not in seen:
-                seen.add(owner)
-                candidates = declarations.get((owner, name), [])
-                if candidates:
-                    edge = replace(
-                        edge,
-                        target_id=candidates[0]
-                        if len(candidates) == 1
-                        else f"{owner}.{name}@overload",
-                        confidence=EdgeConfidence.CERTAIN
-                        if len(candidates) == 1
-                        else EdgeConfidence.UNCERTAIN,
-                    )
-                    break
-                owner = owners.get(owner, "")
-        edges.append(edge)
-    graph.edges[:] = edges
+        if not isinstance(name, str) or attributes.get("binding_blocked"):
+            continue
+        declarations = by_name.get(name)
+        if declarations is None:
+            continue
+        owner = edge.source_id
+        seen = set()
+        while owner and owner not in seen:
+            candidates = declarations.get(owner)
+            if candidates:
+                target = candidates[0] if len(candidates) == 1 else f"{owner}.{name}@overload"
+                confidence = (
+                    EdgeConfidence.CERTAIN if len(candidates) == 1 else EdgeConfidence.UNCERTAIN
+                )
+                if target != edge.target_id or edge.confidence != confidence:
+                    updates.append((index, replace(edge, target_id=target, confidence=confidence)))
+                break
+            seen.add(owner)
+            owner = owners.get(owner, "")
+    for index, edge in updates:
+        graph.edges[index] = edge
 
 
 def repair_body_edges(graph: CodeGraph) -> None:
