@@ -145,6 +145,8 @@ def _recover_syntax(
         recovered, more_bodies = recover_block_bodies(parser, source, recovered)
         bodies = (*bodies, *more_bodies)
     recovered, trailing = recover_trailing_annotations(parser, source, recovered)
+    if recovered is not original:
+        index_tree(recovered.root_node, _INDEXED_SYNTAX, (REFERENCE_CANDIDATES,))
     return recovered, markers, (*declarations, *trailing), bodies
 
 
@@ -176,8 +178,6 @@ class CppParser:
         recovered, markers, declaration_markers, bodies = _recover_syntax(
             self._parser, source, tree
         )
-        if recovered is not tree:
-            index_tree(recovered.root_node, _INDEXED_SYNTAX, (REFERENCE_CANDIDATES,))
         if markers or declaration_markers or bodies:
             # Keep diagnostics from the unmodified parse, including unrelated errors.
             add_module_node(tree.root_node, file_path, module_id, graph)

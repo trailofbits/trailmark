@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from tree_sitter import Parser, Tree
@@ -14,7 +15,11 @@ from tree_sitter_language_pack import get_language
 from trailmark.models import EdgeKind, NodeKind
 from trailmark.parse import parse_file
 from trailmark.parsers import cpp
-from trailmark.parsers._c_trailing_annotations import recover_trailing_annotations
+from trailmark.parsers._c_trailing_annotations import (
+    _annotation_tokens,
+    _candidates,
+    recover_trailing_annotations,
+)
 from trailmark.query.api import QueryEngine
 
 pytestmark = pytest.mark.mutation_fast
@@ -314,3 +319,59 @@ def test_revealed_template_class_gets_a_final_body_recovery_pass(tmp_path: Path)
     calls = [edge for edge in graph.edges if edge.kind == EdgeKind.CALLS]
     assert {edge.source_id for edge in calls} == {constructor.id}
     assert {graph.nodes[edge.target_id].name for edge in calls} == {"a", "b", "c"}
+
+
+@pytest.mark.parametrize(
+    ("source", "bodies", "expected"),
+    [
+        (b"{x}", [(0, 3)], [(b"{", 0, 1), (b"", 1, 2), (b"}", 2, 3)]),
+        (b"f{}", [(1, 3)], [(b"f", 0, 1), (b"{", 1, 2), (b"}", 2, 3)]),
+        (b"(x}", [(0, 3)], [(b"(", 0, 1), (b"x", 1, 2), (b"}", 2, 3)]),
+        (b"{x;", [(0, 3)], [(b"{", 0, 1), (b"x", 1, 2), (b";", 2, 3)]),
+        (b"{{x}}", [(0, 5), (1, 4)], [(b"{", 0, 1), (b"", 1, 4), (b"}", 4, 5)]),
+    ],
+)
+def test_annotation_scan_preserves_braces_and_elides_only_complete_nonempty_interiors(
+    source: bytes, bodies: list[tuple[int, int]], expected: list[tuple[bytes, int, int]]
+) -> None:
+    assert _annotation_tokens(bytearray(source), bodies) == expected
+
+
+def test_annotation_inside_function_body_is_ignored() -> None:
+    parser = Parser(get_language("cpp"))
+    source = b"void f(){ g() INNER; }"
+    assert _candidates(source, parser.parse(source), parser) == []
+
+
+def test_annotation_accepts_lambda_argument_without_losing_its_source_span() -> None:
+    parser = Parser(get_language("cpp"))
+    source = b"int f() MARK([]{return 1;}()); void g() NEXT;"
+    markers = _candidates(source, parser.parse(source), parser)
+    assert [source[m.start_byte : m.end_byte] for m in markers] == [
+        b"MARK([]{return 1;}())",
+        b"NEXT",
+    ]
+
+
+@pytest.mark.parametrize("source", [b"int f() MARK", b"int f() MARK(x)"])
+def test_annotation_at_eof_needs_a_following_declaration_token(source: bytes) -> None:
+    parser = Parser(get_language("cpp"))
+    assert _candidates(source, parser.parse(source), parser) == []
+
+
+@pytest.mark.parametrize("annotation", [b"", b" MARK(mu)"])
+def test_cpp_reindexes_only_a_recovered_syntax_tree(annotation: bytes) -> None:
+    from trailmark.parsers.cpp import parser as cpp_parser
+
+    parser = Parser(get_language("cpp"))
+    source = b"int f()" + annotation + b" { return 1; }"
+    original = parser.parse(source)
+    with patch.object(cpp_parser, "index_tree", wraps=cpp_parser.index_tree) as index_tree:
+        recovered, *_ = cpp_parser._recover_syntax(parser, source, original)
+    if annotation:
+        assert recovered is not original
+        assert index_tree.call_count == 1
+        assert index_tree.call_args.args[0] == recovered.root_node
+    else:
+        assert recovered is original
+        index_tree.assert_not_called()

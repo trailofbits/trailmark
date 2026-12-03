@@ -23,6 +23,7 @@ from trailmark.models.nodes import (
 )
 from trailmark.parsers._common import (
     _DIRECTORY_SOURCES,
+    _allows_cross_file_lookup,
     _CrossFileTargets,
     _generic_parameter_block,
     _parse_type_parameter,
@@ -601,6 +602,14 @@ def _cross_file_parse(file_path: str) -> CodeGraph:
         )
 
     return CodeGraph(nodes=nodes, edges=edges, language="test", root_path=file_path)
+
+
+@pytest.mark.mutation_fast
+def test_erlang_disallows_cross_file_lookup_for_unqualified_calls() -> None:
+    edge = CodeEdge("caller:run", "helper", EdgeKind.CALLS)
+
+    assert _allows_cross_file_lookup(edge, "erlang") is False
+    assert _allows_cross_file_lookup(edge, "c") is True
 
 
 @pytest.mark.mutation_fast
