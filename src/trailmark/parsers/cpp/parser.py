@@ -37,6 +37,7 @@ from trailmark.parsers._common import (
     module_id_from_path,
     node_text,
     parse_directory,
+    with_body_boundaries,
 )
 from trailmark.parsers._declarations import (
     add_callable,
@@ -676,19 +677,9 @@ def _extract_function(
         func_id = _owned_id(container_id, func_name.replace("::", "."))
         kind = NodeKind.FUNCTION
 
-    boundaries: list[Node] = []
-    unit, calls = _function_unit(
-        node,
-        file_path,
-        func_id=func_id,
-        func_name=func_name,
-        kind=kind,
-        generic_node=generic_node,
-        boundaries=boundaries,
+    (unit, calls), boundaries = _function_with_boundaries(
+        node, file_path, func_id=func_id, func_name=func_name, kind=kind, generic_node=generic_node
     )
-    declarator = node.child_by_field_name("declarator")
-    if declarator is not None and _missing_qualifier(declarator):
-        unit = replace(unit, attributes=(*unit.attributes, ("cpp_declarator_recovered", True)))
     body = node.child_by_field_name("body")
     func_id = add_callable(graph, unit)
     add_contains_edge(graph, container_id, func_id)
@@ -946,7 +937,6 @@ def _function_unit(
     func_name: str,
     kind: NodeKind,
     generic_node: Node | None,
-    boundaries: list[Node],
 ) -> tuple[CodeUnit, list[tuple[str, Node]]]:
     body = node.child_by_field_name("body")
 
@@ -964,9 +954,10 @@ def _function_unit(
             branches,
             exception_types,
             calls,
-            skip_types=_DEFERRED_BOUNDARIES,
+            skip_types=frozenset(
+                {"lambda_expression", "class_specifier", "struct_specifier", "function_definition"}
+            ),
             named_types=True,
-            boundaries=boundaries,
         )
 
     complexity = compute_complexity(branches)
@@ -987,6 +978,9 @@ def _function_unit(
         docstring=docstring,
         attributes=(("internal_linkage", _internal_linkage(node, func_id)),),
     )
+    declarator = node.child_by_field_name("declarator")
+    if declarator is not None and _missing_qualifier(declarator):
+        unit = replace(unit, attributes=(*unit.attributes, ("cpp_declarator_recovered", True)))
     return unit, calls
 
 
@@ -996,6 +990,9 @@ _TYPE_EXTRACTORS = {
     "struct_specifier": _extract_struct,
     "enum_specifier": _extract_enum,
 }
+
+
+_function_with_boundaries = with_body_boundaries(_function_unit)
 
 
 def _internal_linkage(node: Node, func_id: str) -> bool:
