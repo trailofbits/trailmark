@@ -115,12 +115,12 @@ def test_runtime_taxonomies_retain_nonempty_operands(language: str, basename: st
 
 def test_direct_and_full_call_span_lookup_choose_the_same_outer_node_on_a_tie() -> None:
     source = b"x"
-    root = get_parser("javascript").parse(source).root_node
-    statement = root.named_children[0]
-    assert root.start_point == statement.start_point and root.end_point == statement.end_point
-    assert root.named_child_count == statement.named_child_count
-    graph = CodeGraph(language="javascript")
-    declarations = _signature_declarations(graph, "sample.js")
+    root = get_parser("bash").parse(source).root_node
+    command = root.named_children[0]
+    assert root.start_point == command.start_point and root.end_point == command.end_point
+    assert root.named_child_count == command.named_child_count
+    graph = CodeGraph(language="bash")
+    declarations = _signature_declarations(graph, "sample.sh")
     assert declarations == {}
     span = (0, 0, 0, 1)
     assert _located_syntax(root, {span}) == {span: root}
