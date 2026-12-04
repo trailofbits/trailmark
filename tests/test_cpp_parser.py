@@ -5,12 +5,14 @@ from __future__ import annotations
 import os
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from trailmark.models.edges import EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import NodeKind
+from trailmark.parsers.cpp import parser as cpp_parser
 from trailmark.parsers.cpp.parser import CppParser
 from trailmark.query.api import QueryEngine
 
@@ -94,6 +96,20 @@ def _parse_sample() -> tuple[CppParser, CodeGraph]:
         graph = parser.parse_file(f.name)
     os.unlink(f.name)
     return parser, graph
+
+
+@pytest.mark.mutation_fast
+def test_body_without_nested_callables_skips_deferred_extraction(tmp_path: Path) -> None:
+    path = tmp_path / "sample.cpp"
+    path.write_text("void run() { target(); }")
+    with patch.object(
+        cpp_parser, "_extract_deferred_callables", wraps=cpp_parser._extract_deferred_callables
+    ) as extract_deferred:
+        graph = CppParser().parse_file(str(path))
+    extract_deferred.assert_not_called()
+    assert any(
+        edge.source_id == "sample:run" and edge.kind == EdgeKind.CALLS for edge in graph.edges
+    )
 
 
 class TestCppParserNodes:
