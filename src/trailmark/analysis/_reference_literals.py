@@ -16,9 +16,10 @@ import tomllib
 from bisect import bisect_right
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
-from tree_sitter import Node, Parser
+from tree_sitter import Language, Node, Parser, Query, QueryCursor
 from tree_sitter_language_pack import get_language
 
 from trailmark.models.nodes import SourceLocation
@@ -79,9 +80,31 @@ def scan_reference_literals(path: str) -> LiteralScan:
     if source is None:
         return LiteralScan(issues=("unreadable_or_over_8_mib",))
     parsed = mask_graphql_escapes(source) if language == "graphql" else source
-    root = Parser(get_language(language)).parse(parsed).root_node
+    grammar = get_language(language)
+    root = Parser(grammar).parse(parsed).root_node
     if root.has_error:
         return LiteralScan(issues=("invalid_or_unsupported_syntax",))
+    if language == "json":
+        cursor = QueryCursor(_json_values(grammar))
+        captures = cursor.captures(root)
+        if not cursor.did_exceed_match_limit:
+            values = sorted(captures.get("value", ()), key=lambda node: node.start_byte)
+            return LiteralScan(
+                tuple(
+                    LiteralReference(
+                        value,
+                        SourceLocation(
+                            path,
+                            node.start_point.row + 1,
+                            node.end_point.row + 1,
+                            node.start_point.column,
+                            node.end_point.column,
+                        ),
+                    )
+                    for node in values
+                    if (value := _json_string(_text(source, *_span(node)), strict=True))
+                )
+            )
     keep, decode = _SYNTAX[language]
     lines = _LineIndex(source)
     return LiteralScan(
@@ -155,6 +178,13 @@ def _keep_all(child: Node, field: str | None, parent: Node) -> bool:
 
 
 # --- JSON -----------------------------------------------------------------
+
+
+@lru_cache(maxsize=4)
+def _json_values(grammar: Language) -> Query:
+    return Query(
+        grammar, "(document (string) @value) (array (string) @value) (pair value: (string) @value)"
+    )
 
 
 def _keep_json(child: Node, field: str | None, parent: Node) -> bool:

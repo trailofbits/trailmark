@@ -31,7 +31,7 @@ def discover_entrypoint_candidates(graph: CodeGraph) -> None:
     from trailmark.analysis._pyramid_includes import discover_pyramid_includes
     from trailmark.analysis._reference_literals import scan_reference_literals
 
-    for unit in list(graph.nodes.values()):
+    for unit in graph.nodes.values():
         if unit.name in {"<script>", "<template>"} and unit.kind == NodeKind.FUNCTION:
             graph.add_entrypoint_evidence(
                 EntrypointEvidence(
@@ -47,9 +47,7 @@ def discover_entrypoint_candidates(graph: CodeGraph) -> None:
     index = _ReferenceIndex(graph)
     # Hashing every edge is needed only once a declarative literal resolves.
     edges: set[CodeEdge] | None = None
-    owners: dict[str, list[CodeUnit]] = {}
-    for unit in graph.nodes.values():
-        owners.setdefault(unit.location.file_path, []).append(unit)
+    owners: dict[str, list[CodeUnit]] | None = None
     for path in _declarative_files(graph):
         scan = scan_reference_literals(path)
         if scan.issues:
@@ -82,6 +80,10 @@ def discover_entrypoint_candidates(graph: CodeGraph) -> None:
                     )
                 )
                 continue
+            if owners is None:
+                owners = {}
+                for unit in graph.nodes.values():
+                    owners.setdefault(unit.location.file_path, []).append(unit)
             owner = _literal_owner(graph, literal.location, owners)
             for target in targets:
                 ambiguous = len(targets) > 1 or not exact
@@ -146,25 +148,25 @@ class _ReferenceIndex:
         from trailmark.parse import _LANGUAGE_EXTENSIONS
 
         self.extensions = {ext for exts in _LANGUAGE_EXTENSIONS.values() for ext in exts}
-        self.symbols: dict[str, set[str]] = {}
-        self.files: dict[str, dict[str, set[str]]] = {}
+        # Synthetic data nodes may be added during resolution. Index only the
+        # nodes present at the start, and only for literal kinds encountered.
+        self.units = tuple(graph.nodes.values())
+        self.symbols: dict[str, set[str]] | None = None
+        self.files: dict[str, dict[str, set[str]]] | None = None
         self.canonical_files: dict[Path, set[str]] = {}
-        roots = [
-            root
+        self.prefixes = tuple(
+            str(root["name"]) + "::"
             for manifest in source_manifests(graph)
             for root in cast(list[dict[str, object]], manifest.get("roots", []))
-        ]
-        prefixes = tuple(str(root["name"]) + "::" for root in roots)
-        for unit in graph.nodes.values():
-            if unit.kind == NodeKind.PROXY:
-                continue
-            if unit.kind == NodeKind.MODULE:
-                path = Path(unit.location.file_path)
-                self.files.setdefault(path.name, {}).setdefault(path.as_posix(), set()).add(unit.id)
-                self.canonical_files.setdefault(path.resolve(), set()).add(unit.id)
+        )
+
+    def _index_symbols(self) -> dict[str, set[str]]:
+        by_name: dict[str, set[str]] = {}
+        for unit in self.units:
+            if unit.kind in {NodeKind.PROXY, NodeKind.MODULE}:
                 continue
             identifier = unit.id
-            for prefix in prefixes:
+            for prefix in self.prefixes:
                 if identifier.startswith(prefix):
                     identifier = identifier[len(prefix) :]
                     break
@@ -172,7 +174,17 @@ class _ReferenceIndex:
             for name in (module + "." + symbol, symbol):
                 normalized = _normalized(name)
                 if "." in normalized:
-                    self.symbols.setdefault(normalized, set()).add(unit.id)
+                    by_name.setdefault(normalized, set()).add(unit.id)
+        return by_name
+
+    def _index_files(self) -> dict[str, dict[str, set[str]]]:
+        files: dict[str, dict[str, set[str]]] = {}
+        for unit in self.units:
+            if unit.kind == NodeKind.MODULE:
+                path = Path(unit.location.file_path)
+                files.setdefault(path.name, {}).setdefault(path.as_posix(), set()).add(unit.id)
+                self.canonical_files.setdefault(path.resolve(), set()).add(unit.id)
+        return files
 
     def resolve(self, value: str, location: SourceLocation) -> tuple[list[str], bool] | None:
         """Return possible targets and whether their qualifier/base is exact."""
@@ -183,6 +195,8 @@ class _ReferenceIndex:
             anchored = Path(normalized_path)
             if not anchored.is_absolute():
                 anchored = Path(location.file_path).parent / anchored
+            if self.files is None:
+                self.files = self._index_files()
             direct = self.canonical_files.get(anchored.resolve(), set())
             if "::" not in value and (direct or normalized_path.startswith(("/", "./", "../"))):
                 return sorted(direct), True
@@ -196,6 +210,8 @@ class _ReferenceIndex:
                 }
             ), False
         if _QUALIFIED.fullmatch(value):
+            if self.symbols is None:
+                self.symbols = self._index_symbols()
             return sorted(self.symbols.get(_normalized(value), set())), True
         return None
 
