@@ -6,6 +6,7 @@ import json
 import re
 from bisect import bisect_right
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from tree_sitter import Language, Node, Parser, Range, Tree
 
@@ -26,12 +27,18 @@ _OPAQUE = frozenset(
     }
 )
 _TOKEN = re.compile(rb"[A-Za-z_]\w*|\.\.\.|[^\s]")
+_UNSAFE_TOKEN = re.compile(rb"""//|/\*|["'\\#]""")
+_MASK = bytes(10 if byte == 10 else 32 for byte in range(256))
 _MARKER = re.compile(rb"[A-Z][A-Z0-9_]*\Z")
+# A maskable block header always has this spelling once opaque regions and
+# directives are blanked. Exact brace and directive checks follow for matches.
+_BLOCK_HEADER = re.compile(rb"[{};:]\s*[A-Z][A-Z0-9_]*\s*(?:\(\s*(?:\.\.\.\s*)?\)\s*)?\{")
+_DIRECTIVE = re.compile(rb"#")
+_LINE_END = re.compile(rb"\r\n?|\n")
 _CONDITIONAL = re.compile(rb"\s*#\s*(if|ifdef|ifndef|else|elif|endif)\b")
 
 
-@dataclass(frozen=True)
-class _Token:
+class _Token(NamedTuple):
     text: bytes
     start: int
     end: int
@@ -74,41 +81,57 @@ def _inside_opaque(node: Node) -> bool:
     return False
 
 
-def _tokens(source: bytes, tree: Tree, language: Language | None) -> list[_Token] | None:
+def masked_tokens(
+    source: bytes, tree: Tree, language: Language | None
+) -> tuple[bytearray, list[_Token]] | None:
     opaque = _opaque_spans(tree, language)
     opaque.sort()
     opaque_starts = [start for start, _ in opaque]
     directives = []
-    lines = source.splitlines(keepends=True)
-    offset, index = 0, 0
-    while index < len(lines):
-        line = lines[index]
-        marker = offset + len(line) - len(line.lstrip())
+    consumed = 0
+    for match in _DIRECTIVE.finditer(source):
+        marker = match.start()
+        if marker < consumed:
+            continue
+        start = marker
+        while start and source[start - 1] in b" \t\v\f":
+            start -= 1
+        if start and source[start - 1] not in b"\r\n":
+            continue
         previous = bisect_right(opaque_starts, marker) - 1
-        inside_literal = previous >= 0 and marker < opaque[previous][1]
-        if line.lstrip().startswith(b"#") and not inside_literal:
-            start, text = offset, line
-            offset += len(line)
-            index += 1
-            while text.rstrip(b"\r\n").endswith(b"\\") and index < len(lines):
-                line = lines[index]
-                text += line
-                offset += len(line)
-                index += 1
-            opaque.append((start, offset))
-            directives.append(_Token(text, start, offset))
+        if previous >= 0 and marker < opaque[previous][1]:
+            continue
+        cursor = match.end()
+        while (ending := _LINE_END.search(source, cursor)) is not None:
+            consumed = ending.end()
+            # rstrip(CR/LF) on the accumulated directive also skips
+            # empty physical lines immediately following a continuation.
+            empty_continuation = ending.start() == cursor and cursor != match.end()
+            if not empty_continuation and source[ending.start() - 1] != ord("\\"):
+                break
+            cursor = consumed
         else:
-            offset += len(line)
-            index += 1
+            consumed = len(source)
+        opaque.append((start, consumed))
+        directives.append(_Token(source[start:consumed], start, consumed))
     view = bytearray(source)
     for start, end in opaque:
-        view[start:end] = bytes(10 if byte == 10 else 32 for byte in source[start:end])
-    if b"/*" in view or b"//" in view:
+        view[start:end] = source[start:end].translate(_MASK)
+    if _UNSAFE_TOKEN.search(view):
+        return None
+    return view, directives
+
+
+def _tokens(
+    source: bytes, tree: Tree, language: Language | None, *, require_block_header: bool = False
+) -> list[_Token] | None:
+    masked = masked_tokens(source, tree, language)
+    if masked is None:
+        return None
+    view, directives = masked
+    if require_block_header and not _BLOCK_HEADER.search(view):
         return None
     tokens = [_Token(m[0], m.start(), m.end()) for m in _TOKEN.finditer(view)]
-    # Unrecognized literal/comment recovery and line-spliced code cannot prove braces.
-    if any(t.text in {b'"', b"'", b"\\", b"#"} for t in tokens):
-        return None
     return sorted((*tokens, *directives), key=lambda token: token.start)
 
 
@@ -209,7 +232,7 @@ def recover_block_bodies(
     # Tokenizing the whole file is needed only for a definition with a broken body.
     if not possible:
         return original, ()
-    tokens = _tokens(source, original, language)
+    tokens = _tokens(source, original, language, require_block_header=True)
     if tokens is None:
         return original, ()
     positions = {token.start: index for index, token in enumerate(tokens)}
@@ -256,7 +279,7 @@ def recover_block_bodies(
             ranges.append(Range(point(start), point(limit), start, limit))
     bounded = Parser(parser.language)
     bounded.included_ranges = ranges
-    tree = bounded.parse(source)
+    tree = bounded.parse(source, original)
     verified = set()
     for node in _captures(tree.root_node, language, frozenset({"function_definition"})):
         declarator = node.child_by_field_name("declarator")

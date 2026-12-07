@@ -223,7 +223,7 @@ def _exclude(parser: Parser, tree: Tree, source: bytes, markers: list[Declaratio
             ranges.append(Range(point(left), point(end), left, end))
     bounded = Parser(parser.language)
     bounded.included_ranges = ranges
-    return bounded.parse(source)
+    return bounded.parse(source, tree)
 
 
 def recover_declaration_markers(

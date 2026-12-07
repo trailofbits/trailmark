@@ -117,6 +117,17 @@ _DEFERRED_BOUNDARIES = _DEFERRED_TYPES | {"function_definition"}
 _INDEXED_SYNTAX = (
     CALLABLE_NODES
     | {"class_specifier", "type_identifier", "call_expression"}
+    | {
+        "compound_statement",
+        "comment",
+        "string_literal",
+        "char_literal",
+        "raw_string_literal",
+        "number_literal",
+        "system_lib_string",
+        "preproc_def",
+        "preproc_function_def",
+    }
     | _BRANCH_NODE_TYPES
     | _THROW_TYPES
     | _DEFERRED_BOUNDARIES
@@ -146,6 +157,8 @@ def _recover_syntax(
         recovered, more_bodies = recover_block_bodies(parser, source, recovered)
         bodies = (*bodies, *more_bodies)
     recovered, trailing = recover_trailing_annotations(parser, source, recovered)
+    if recovered is not original:
+        index_tree(recovered.root_node, _INDEXED_SYNTAX, (REFERENCE_CANDIDATES,))
     return recovered, markers, (*declarations, *trailing), bodies
 
 
