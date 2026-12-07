@@ -144,6 +144,7 @@ Do not enable `TRAILMARK_UPDATE_SNAPSHOTS` during CI or mutation testing.
   changing user-facing API.
 
 The `mutation_fast` pool is the default; use `--test-group=full` for the full pool.
-Pull requests run one mutation campaign, using the fast pool. Weekly and manual
-audits compare it with the unfiltered full pool. See CONTRIBUTING.md for comparisons
-and release audits.
+Pull requests always run one mutation campaign with the fast pool, coverage-driven
+selection, and reviewed source scope, including changes to mutation infrastructure
+or dependencies. Weekly, release-tag, and manual audits compare it with the
+unfiltered full pool. See CONTRIBUTING.md for comparisons and release audits.

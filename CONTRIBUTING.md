@@ -144,8 +144,10 @@ requires a reason and a fingerprint of the function and mutation; changing
 that function requires reviewing its exceptions again.
 Source hashes and mutation fingerprints use a canonical AST representation so
 reviews remain valid across supported Python versions.
-PRs that change the mutation runner, its controls, the mutation workflow, or
-Python dependency configuration run the full campaign before merging.
+Runner and dependency changes do not expand pull-request mutation scope. Every PR
+uses the fast pool with coverage-driven selection over the reviewed source files.
+Scheduled, release-tag, and manual audits compare the full and fast pools across
+the entire repository.
 
 **How the runner works.** The runner pins pytest-gremlins 1.14.3 and uses its
 pytest subprocesses and import handling, including fixtures, parametrized tests,
@@ -257,7 +259,8 @@ equivalent-mutant exceptions or narrow the mutated application to repair parity.
 Timing measurements belong in the benchmark, never in correctness assertions.
 
 Pull requests run one mutation campaign, using the fast pool.
-`mutation-audit.yml` runs weekly on Monday at 06:00 UTC and on its manual trigger.
+`mutation-audit.yml` runs weekly on Monday at 06:00 UTC, on `v*` release tags,
+and on its manual trigger.
 Each audit compares the fast pool with an unfiltered full-pool reference. Run that
 manual audit against each release candidate as well. Each pool uses 32 mutation
 shards and its own matching baseline. The full reference runs component tests

@@ -39,7 +39,9 @@
   evidence require review.
 - Allow tree-sitter 0.27.
 - Use the focused test pool by default for mutation campaigns, with full-pool
-  comparison audits. See [mutation testing](CONTRIBUTING.md#mutation-testing).
+  comparison audits on the weekly schedule, `v*` release tags, and manual runs.
+  PRs keep the fast pool and reviewed source scope even when mutation infrastructure
+  or dependencies change. See [mutation testing](CONTRIBUTING.md#mutation-testing).
 
 ### Fixed
 

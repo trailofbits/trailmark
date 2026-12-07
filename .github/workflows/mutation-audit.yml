@@ -3,6 +3,8 @@ name: Mutation pool audit
 on:
   schedule:
     - cron: '0 6 * * 1'
+  push:
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -16,14 +18,12 @@ jobs:
       test-group: full
       test-selection: full
       test-order: component
-      full-source: true
   fast_pool:
     name: Fast pool
     uses: $/.github/workflows/mutation.yml
     with:
       test-group: fast
       test-selection: coverage
-      full-source: true
   compare:
     name: Compare full and fast pools
     needs: [full_pool, fast_pool]
