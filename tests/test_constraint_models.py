@@ -244,6 +244,7 @@ def test_boolean_grammar_has_no_implicit_arity_or_truth_conversion(changes: dict
         {"end_line": 1.0},
         {"start_col": -1},
         {"end_col": -1},
+        {"end_line": 2, "end_col": -1},
         {"start_col": False},
         {"end_col": False},
         {"start_col": 7},

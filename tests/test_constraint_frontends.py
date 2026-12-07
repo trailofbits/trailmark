@@ -6,12 +6,15 @@ import hashlib
 from pathlib import Path
 
 import pytest
+from tree_sitter_language_pack import get_parser
 
 from tests.kat_runner import fixture_pair
 from tests.test_kat_parsers import PARSER_FIXTURES
 from trailmark.models.constraint_support import constraint_support_for
 from trailmark.models.edges import EdgeKind
+from trailmark.models.graph import CodeGraph
 from trailmark.parse import parse_file, supported_languages
+from trailmark.parsers._call_sites import _collect_syntax, _located_syntax, _signature_declarations
 
 pytestmark = pytest.mark.mutation_fast
 
@@ -125,3 +128,32 @@ def test_runtime_taxonomies_retain_nonempty_operands(language: str, basename: st
     path, _ = fixture_pair(language, basename)
     graph = parse_file(str(path), language)
     assert any(site.arguments for site in graph.call_sites.values())
+
+
+def test_direct_and_full_call_span_lookup_choose_the_same_outer_node_on_a_tie() -> None:
+    source = b"x"
+    root = get_parser("bash").parse(source).root_node
+    command = root.named_children[0]
+    assert root.start_point == command.start_point and root.end_point == command.end_point
+    assert root.named_child_count == command.named_child_count
+    graph = CodeGraph(language="bash")
+    declarations = _signature_declarations(graph, "sample.sh")
+    assert declarations == {}
+    span = (0, 0, 0, 1)
+    assert _located_syntax(root, {span}) == {span: root}
+    # A zero-width request forces the full walk for the same positive-width span.
+    assert _collect_syntax(root, graph, declarations, {span, (0, 0, 0, 0)}, source) == {span: root}
+
+
+@pytest.mark.parametrize(("start", "end"), [(None, 1), (0, None)])
+def test_direct_lookup_skips_spans_missing_either_column(
+    start: int | None, end: int | None
+) -> None:
+    root = get_parser("javascript").parse(b"x").root_node
+    assert _located_syntax(root, {(0, start, 0, end)}) == {}
+
+
+@pytest.mark.parametrize(("start", "end"), [(0, 0), (1, 0)])
+def test_direct_lookup_defers_nonpositive_spans_to_the_full_walk(start: int, end: int) -> None:
+    root = get_parser("javascript").parse(b"x").root_node
+    assert _located_syntax(root, {(0, start, 0, end)}) is None
