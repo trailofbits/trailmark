@@ -32,6 +32,7 @@
     "src/trailmark/models/snapshot.py": "*",
     "src/trailmark/_path_glob.py": "*",
     "src/trailmark/models/binary.py": "*",
+    "src/trailmark/models/_binary_validation.py": "*",
     "src/trailmark/query/api.py": "*",
     "src/trailmark/models/constraints.py": "*",
     "src/trailmark/models/constraint_support.py": "*",

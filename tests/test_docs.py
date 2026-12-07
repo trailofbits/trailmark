@@ -95,6 +95,11 @@ def pyproject_data() -> dict[str, object]:
 # ── Pinned contracts ──────────────────────────────────────────────────
 
 PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
+    ("CONTRIBUTING.md", "publication workflow uses the same staging action"),
+    (
+        "CONTRIBUTING.md",
+        "retaining every test as fallback and validating each complete neutral order",
+    ),
     ("docs/python-api.md", "`to_snapshot()` returns a separate JSON format"),
     ("docs/python-api.md", "Loading does not reparse, import, or execute target source"),
     ("docs/python-api.md", "`verify_sources=True`"),
@@ -231,6 +236,10 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
         "Native ingestion is explicit; directory parsing does not inspect binaries",
     ),
     ("docs/binaries.md", "All ranges are half-open"),
+    (
+        "docs/binaries.md",
+        "Snapshot reloads and binary imports apply the same structural evidence checks",
+    ),
     ("docs/binaries.md", "Ambiguous candidates remain unmatched"),
     ("docs/binaries.md", "Default traversal still follows only `calls`"),
     ("docs/binaries.md", "Strict mode rejects incomplete imports atomically"),
@@ -432,6 +441,9 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/graph-model.md", "immutable `ClaimProvenance` records"),
     ("docs/skills-compatibility.md", "import never activates a candidate"),
     ("docs/constraints.md", "Evidence uses named-root `source_key` pairs"),
+    ("docs/constraints.md", "Merged graphs retain each component's named roots"),
+    ("docs/constraints.md", "Each candidate includes its current call-site `id`"),
+    ("docs/constraints.md", "validation also applies to orphaned records"),
     ("docs/constraints.md", "Schema and provenance validation"),
     ("docs/constraints.md", "unsatisfiable_incoming_constraint"),
     ("docs/constraints.md", "semantic contradictions such as `length == 35`"),
@@ -476,6 +488,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/python-api.md", "omits the former `graph_fingerprint` field"),
     ("docs/python-api.md", "one-based occurrence ordinal"),
     ("docs/python-api.md", "Evidence sections compare multisets"),
+    ("docs/python-api.md", "Shared proxy targets use their full scoped identities"),
     ("docs/python-api.md", "strict diff validators must accept"),
     ("docs/cli.md", "counts changes to annotations, call sites, parse diagnostics"),
     ("docs/skills-compatibility.md", "source identities and occurrence ordinals"),

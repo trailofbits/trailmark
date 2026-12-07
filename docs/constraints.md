@@ -455,6 +455,8 @@ absolute checkout paths may change. Files with the same relative name in differe
 roots remain distinct. Unknown roots, traversal paths and conflicting file
 ownership raise `ValueError`. Evidence outside the recorded roots cannot be
 exported as a portable artifact.
+Merged graphs retain each component's named roots, including after snapshot
+reload. A root name must identify the same path throughout the merged graph.
 
 ```python
 import json
@@ -473,6 +475,9 @@ with their specific `stale_reasons`, and `orphaned` records with at most five
 candidate call sites. Imported counts include attached stale records; those
 remain inactive. Re-importing the same claim is idempotent, including duplicates
 within one artifact. Independent producer attribution remains distinct.
+Each candidate includes its current call-site `id` for review. Root and ownership
+validation also applies to orphaned records; an invalid record rejects the entire
+import before any claims are attached.
 
 Imported claims are always `asserted`. `ConstraintClaim.provenance` retains the
 original producer and justification, including a previous review attestation.

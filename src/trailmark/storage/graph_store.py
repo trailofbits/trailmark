@@ -7,6 +7,7 @@ from dataclasses import fields, replace
 
 import rustworkx as rx
 
+from trailmark.models._binary_validation import validate_binary_evidence
 from trailmark.models.annotations import (
     Annotation,
     AnnotationKind,
@@ -305,12 +306,6 @@ class GraphStore:
             ):
                 raise ValueError(f"Binary node collides with an existing node: {key}")
         for key, artifact in incoming.binary_artifacts.items():
-            if (
-                key != artifact.id
-                or len(artifact.sha256) != 64
-                or any(c not in "0123456789abcdef" for c in artifact.sha256)
-            ):
-                raise ValueError("Malformed binary artifact identity")
             previous = staged.binary_artifacts.get(key)
             if previous is not None:
                 diagnostics = tuple(dict.fromkeys(previous.diagnostics + artifact.diagnostics))
@@ -334,38 +329,7 @@ class GraphStore:
             dict.fromkeys(edge for edge in incoming.edges if edge not in existing)
         )
         staged.merge(incoming)
-        for key, row in staged.binary_ranges.items():
-            artifact = staged.binary_artifacts.get(row.artifact_id)
-            node = staged.nodes.get(row.node_id)
-            if (
-                key != row.id
-                or artifact is None
-                or node is None
-                or node.origin != NodeOrigin.BINARY
-                or node.kind not in (NodeKind.FUNCTION, NodeKind.BINARY_REGION)
-                or row.start < artifact.image_base
-                or row.end <= row.start
-                or row.rva != row.start - artifact.image_base
-                or row.file_offset < artifact.slice_offset
-                or row.file_offset + row.end - row.start
-                > artifact.slice_offset + artifact.slice_size
-            ):
-                raise ValueError(f"Invalid binary range: {key}")
-        for key, mapping in staged.binary_source_mappings.items():
-            row = staged.binary_ranges.get(mapping.range_id)
-            source = staged.nodes.get(mapping.source_node_id) if mapping.source_node_id else None
-            if (
-                key != mapping.id
-                or row is None
-                or not row.start <= mapping.start < mapping.end <= row.end
-                or (
-                    mapping.source_node_id is not None
-                    and (source is None or source.origin != NodeOrigin.SOURCE)
-                )
-                or mapping.method not in ("debug", "symbol", "explicit")
-                or (mapping.line is not None and mapping.line <= 0)
-            ):
-                raise ValueError(f"Invalid binary source mapping: {key}")
+        validate_binary_evidence(staged)
         if any(
             edge.source_id not in staged.nodes or edge.target_id not in staged.nodes
             for edge in incoming.edges

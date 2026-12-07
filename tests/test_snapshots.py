@@ -114,14 +114,22 @@ def _graph_with_binary_evidence(tmp_path: Path) -> CodeGraph:
         scanned_ranges=((4096, 4100),),
         diagnostics=(BinaryDiagnostic("partial", "coverage unknown"),),
     )
-    graph.binary_ranges["range"] = BinaryRange("range", "image", "app:helper", 4096, 4100, 0, 0)
+    binary = CodeUnit(
+        "bin.image:helper",
+        "helper",
+        NodeKind.FUNCTION,
+        SourceLocation("missing-image", 0, 0),
+        origin=NodeOrigin.BINARY,
+    )
+    graph.nodes[binary.id] = binary
+    graph.binary_ranges["range"] = BinaryRange("range", "image", binary.id, 4096, 4100, 0, 0)
     graph.binary_source_mappings["mapping"] = BinarySourceMapping(
         "mapping",
         "range",
         "app:helper",
         4096,
         4100,
-        "debug_line",
+        "debug",
         line=1,
     )
     return graph

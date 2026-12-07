@@ -43,6 +43,18 @@
 
 ### Fixed
 
+- Preserve named source roots through merged graphs and snapshot reloads when
+  importing or exporting portable claims. Validate orphaned records before
+  attaching claims, and include current call-site IDs in orphan candidates.
+- Keep shared proxy identities stable in evidence diffs when an earlier caller
+  is added, while retaining module, root, and proxy-category distinctions.
+- Validate binary evidence consistently during snapshot reloads and imports,
+  including artifact hashes, range ownership and bounds, and source mappings.
+- Stage matching parser assets for the dependencies installed by the publication
+  smoke test, using the same step as wheel and sdist CI.
+- Run bounded component tests first in full-pool mutation audits and allow more
+  time for concurrent neutral controls, retaining the full test pool and rejecting
+  inconclusive outcomes.
 - Recover C-family functions hidden by annotation macros, object-like signatures,
   and split conditional braces. Recovered calls retain uncertainty and diagnostics.
 - Correct C++ call ownership through forward declarations and anonymous namespaces,
@@ -53,6 +65,8 @@
 
 ### Performance
 
+- Index source ownership once per evidence diff or claim import/export operation
+  instead of repeatedly scanning the source manifest.
 - Reduce repeated C++ parsing and body traversal, narrow callable and entrypoint
   lookups, and speed up proxy construction, graph records, and graph indexing.
 - Set `TRAILMARK_JOBS` to a worker count or `auto` to enable parallel C++ parsing;

@@ -25,6 +25,7 @@ from typing import (
 )
 
 from trailmark import __version__
+from trailmark.models._binary_validation import validate_binary_evidence
 from trailmark.models.exceptions import ExceptionEvent
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import CodeUnit, NodeOrigin, SourceLocation
@@ -322,7 +323,7 @@ def _validate_graph(graph: CodeGraph) -> None:
             node is not None and node not in graph.nodes for node in (fact.node_id, fact.source_id)
         ):
             raise ValueError("Invalid entrypoint evidence identity or endpoint")
-    _validate_binary(graph)
+    validate_binary_evidence(graph)
 
 
 def _validate_source_digests(graph: CodeGraph) -> None:
@@ -363,21 +364,3 @@ def _validate_annotations(graph: CodeGraph) -> None:
                 validate_claim(graph, node_id, annotation.constraint, require_current=False)
             if annotation.requirement is not None:
                 validate_requirement(graph, node_id, annotation.requirement, require_current=False)
-
-
-def _validate_binary(graph: CodeGraph) -> None:
-    for name in ("binary_artifacts", "binary_ranges", "binary_source_mappings"):
-        if any(key != value.id for key, value in getattr(graph, name).items()):
-            raise ValueError(f"Invalid {name} identity")
-    for item in graph.binary_ranges.values():
-        if (
-            item.artifact_id not in graph.binary_artifacts
-            or item.node_id not in graph.nodes
-            or not 0 <= item.start < item.end
-        ):
-            raise ValueError("Invalid binary range or endpoint")
-    for item in graph.binary_source_mappings.values():
-        if item.range_id not in graph.binary_ranges or (
-            item.source_node_id is not None and item.source_node_id not in graph.nodes
-        ):
-            raise ValueError("Invalid binary source mapping endpoint")

@@ -22,16 +22,16 @@ from trailmark.models.claim_files import (
 from trailmark.models.constraints import ClaimProvenance, ConstraintClaim, ConstraintEvidence
 from trailmark.models.edges import EdgeKind
 from trailmark.models.snapshot import _decode, _encode
-from trailmark.models.source_paths import source_path_key, source_roots
+from trailmark.models.source_paths import SourcePathIndex
 
 if TYPE_CHECKING:
     from trailmark.models.graph import CodeGraph
 
 
-def _portable_evidence(graph: CodeGraph, evidence: ConstraintEvidence) -> ClaimEvidence:
+def _portable_evidence(paths: SourcePathIndex, evidence: ConstraintEvidence) -> ClaimEvidence:
     location = evidence.location
     return ClaimEvidence(
-        source_path_key(graph, location.file_path),
+        paths.key(location.file_path),
         location.start_line,
         location.end_line,
         evidence.source_sha256,
@@ -40,13 +40,13 @@ def _portable_evidence(graph: CodeGraph, evidence: ConstraintEvidence) -> ClaimE
     )
 
 
-def _site_hint(graph: CodeGraph, caller: str, claim: ConstraintClaim) -> ClaimSiteHint:
+def _site_hint(
+    graph: CodeGraph, paths: SourcePathIndex, caller: str, claim: ConstraintClaim
+) -> ClaimSiteHint:
     site = graph.call_sites.get(claim.call_site_id)
     if site is None:
         location = graph.nodes[caller].location
-        return ClaimSiteHint(
-            caller, source_path_key(graph, location.file_path), location.start_line, ""
-        )
+        return ClaimSiteHint(caller, paths.key(location.file_path), location.start_line, "")
     callees = tuple(
         sorted(
             {
@@ -70,6 +70,7 @@ def _site_hint(graph: CodeGraph, caller: str, claim: ConstraintClaim) -> ClaimSi
 
 def export_claims(graph: CodeGraph) -> ConstraintClaims:
     """Retain root names and historical digests without snapshot version coupling."""
+    paths = SourcePathIndex(graph)
     records = []
     for caller, node_annotations in sorted(graph.annotations.items()):
         for annotation in node_annotations:
@@ -82,7 +83,7 @@ def export_claims(graph: CodeGraph) -> ConstraintClaims:
                 claim.predicate,
                 claim.dependencies,
                 claim.semantics,
-                tuple(_portable_evidence(graph, item) for item in claim.evidence),
+                tuple(_portable_evidence(paths, item) for item in claim.evidence),
                 assumptions=claim.assumptions,
                 justification=claim.justification,
                 grammar_version=claim.grammar_version,
@@ -94,7 +95,7 @@ def export_claims(graph: CodeGraph) -> ConstraintClaims:
                     annotation.description,
                     annotation.source,
                     payload,
-                    _site_hint(graph, caller, claim),
+                    _site_hint(graph, paths, caller, claim),
                 )
             )
     return ConstraintClaims(tuple(records))
@@ -123,30 +124,18 @@ def read_claims(records: object) -> ConstraintClaims:
 
 def claims_to_dict(claims: ConstraintClaims | ClaimImportReport) -> dict[str, Any]:
     """Encode the artifact or report using only JSON data."""
-    return cast(dict[str, Any], _encode(claims))
+    result = cast(dict[str, Any], _encode(claims))
+    if isinstance(claims, ClaimImportReport):
+        for index, orphan in enumerate(claims.orphaned):
+            candidates = result["orphaned"][index]["candidates"]
+            for candidate_index, site in enumerate(orphan.candidates):
+                candidates[candidate_index]["id"] = site.id
+    return result
 
 
-def _evidence_path(graph: CodeGraph, key: tuple[str, str]) -> str:
-    observed = next(
-        (path for path in graph.source_digests if source_path_key(graph, path) == key), None
-    )
-    if observed is not None:
-        return observed
-    roots = dict(source_roots(graph))
-    if key[0] not in roots:
-        raise ValueError(f"Unknown claim evidence root: {key[0]}")
-    root = roots[key[0]]
-    path = str(root / key[1])
-    if path in graph.source_digests:
-        raise ValueError("Claim evidence source ownership differs from its named root")
-    return path
-
-
-def _imported_annotation(graph: CodeGraph, record: ClaimRecord) -> Annotation:
+def _imported_annotation(paths: SourcePathIndex, record: ClaimRecord) -> Annotation:
     claim = record.claim.with_evidence(
-        tuple(
-            item.at_path(_evidence_path(graph, item.source_key)) for item in record.claim.evidence
-        )
+        tuple(item.at_path(paths.path(item.source_key)) for item in record.claim.evidence)
     )
     attestation = ClaimProvenance(record.source, claim.justification)
     provenance = claim.provenance
@@ -181,6 +170,7 @@ def _orphan(graph: CodeGraph, record: ClaimRecord) -> OrphanedClaim:
 
 def _stage_claim(
     graph: CodeGraph,
+    paths: SourcePathIndex,
     record: ClaimRecord,
     identities: set[str],
     attached: list[tuple[str, Annotation]],
@@ -190,7 +180,7 @@ def _stage_claim(
     site = graph.call_sites[record.claim.call_site_id]
     if site.source_key != record.site.source_key:
         raise ValueError("Claim site source key does not match its occurrence")
-    annotation = _imported_annotation(graph, record)
+    annotation = _imported_annotation(paths, record)
     claim = cast(ConstraintClaim, annotation.constraint)
     validate_claim(graph, record.caller, claim, require_current=False)
     identity = _identity(record.caller, annotation)
@@ -206,6 +196,7 @@ def _stage_claim(
 
 def import_claims(graph: CodeGraph, records: ConstraintClaims) -> ClaimImportReport:
     """Attach exact occurrences atomically; candidates remain inactive review hints."""
+    paths = SourcePathIndex(graph)
     identities = {
         _identity(caller, annotation)
         for caller, annotations in graph.annotations.items()
@@ -218,10 +209,13 @@ def import_claims(graph: CodeGraph, records: ConstraintClaims) -> ClaimImportRep
     duplicates = 0
     for record in records.claims:
         _validate_operands(None, record.claim.predicate)
+        paths.path(record.site.source_key)
+        for evidence in record.claim.evidence:
+            paths.path(evidence.source_key)
         if record.claim.call_site_id not in graph.call_sites:
             orphaned.append(_orphan(graph, record))
         else:
-            duplicates += _stage_claim(graph, record, identities, attached, stale)
+            duplicates += _stage_claim(graph, paths, record, identities, attached, stale)
     for caller, annotation in attached:
         graph.annotations.setdefault(caller, []).append(annotation)
     return ClaimImportReport(len(attached), duplicates, tuple(stale), tuple(orphaned))

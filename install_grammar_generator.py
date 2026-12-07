@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import tomllib
+from importlib.metadata import version as installed_version
 from pathlib import Path
 
 _ASSETS = {
@@ -135,6 +136,11 @@ def configure_parsers(root: Path, *, version: str | None = None) -> None:
     manifest = install_parsers(root, version=version)
     with Path(os.environ["GITHUB_ENV"]).open("a") as environment:
         environment.write(f"TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL={manifest.as_uri()}\n")
+
+
+def configure_installed_parsers(root: Path) -> None:
+    """Stage assets for the dependency resolved in this artifact's environment."""
+    configure_parsers(root, version=installed_version("tree-sitter-language-pack"))
 
 
 if __name__ == "__main__":

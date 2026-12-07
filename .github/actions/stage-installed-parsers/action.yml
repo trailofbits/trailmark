@@ -1,0 +1,19 @@
+name: Stage installed parser assets
+description: Verify and stage parsers matching an installed artifact's dependency
+inputs:
+  python:
+    description: Python interpreter in the installed artifact environment
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        TRAILMARK_PARSER_PYTHON: ${{ inputs.python }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        "$TRAILMARK_PARSER_PYTHON" - <<'PY'
+        from pathlib import Path
+        from install_grammar_generator import configure_installed_parsers
+        configure_installed_parsers(Path.cwd())
+        PY
