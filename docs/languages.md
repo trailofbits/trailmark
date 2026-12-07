@@ -57,9 +57,9 @@ header handling, and cross-file linking are in [Graph model](graph-model.md).
 | SQL | `.sql` | `sql` | schemas, tables, views, functions, procedures |
 
 Pass `--language auto` to detect languages, or a comma-separated list such as
-`--language python,rust`. [Language notes](languages.md)
-covers Rust and Verus scoping, Solidity storage access, header handling, and
-other per-language behavior.
+`--language python,rust`. See [Language details](#language-details) for Rust and
+Verus scoping, Solidity storage access, header handling, and other per-language
+behavior.
 
 C, C++, and Objective-C directory node IDs always retain escaped filename
 extensions, and C++ qualified declaration IDs use `.`; see the

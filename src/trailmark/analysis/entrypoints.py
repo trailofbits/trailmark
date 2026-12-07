@@ -1,46 +1,17 @@
-"""Automatic entrypoint detection.
+"""Detect entrypoint tags and retain evidence for their source occurrences.
 
-Returns tags for ``CodeGraph.entrypoints`` so that ``attack_surface()``, taint
-propagation, entrypoint enumeration, and privilege-boundary crossing
-produce meaningful results.
+Later detection layers override earlier tags for the same node:
 
-Detection layers (later layers override earlier ones):
+1. Generic executable functions or methods named ``main``.
+2. Language and framework patterns, using declaration and binding facts
+   where available.
+3. Explicit CLI targets from ``pyproject.toml`` ``[project.scripts]``.
+4. Authoritative overrides from ``.trailmark/entrypoints.toml``.
 
-1. **Generic ``main`` heuristic** — any function named ``main`` in any
-   language. Tagged ``user_input`` / ``trusted_internal`` / ``low``.
-2. **Framework-aware scan** — decorator/attribute patterns per language:
-
-   - Python: Flask / FastAPI / aiohttp (``@app.route``, ``@router.get``);
-     Click / Typer (``@click.command``, ``@app.command``); Celery
-     (``@app.task``, ``@shared_task``).
-   - JavaScript / TypeScript: NestJS decorators (``@Get``, ``@Post``,
-     etc.), Elysia HTTP registrations, Next.js route handlers (App Router ``route.ts`` + HTTP-verb
-     exports, Pages API ``pages/api/**``), AWS Lambda handlers.
-   - Java: Spring (``@GetMapping``, ``@PostMapping``, ...), JAX-RS
-     (``@GET``, ``@POST``), Kafka ``@KafkaListener``, servlet
-     ``doGet``/``doPost``/... methods.
-   - C#: ASP.NET Core ``[HttpGet]`` / ``[Route]`` attributes, Azure
-     Functions ``[Function]`` / ``[FunctionName]``.
-   - PHP: Symfony ``#[Route(...)]`` attributes and old-style
-     ``@Route(...)`` annotations.
-   - Rust: actix-web / rocket handler attributes (``#[get("/")]``, etc.),
-     FFI exports (``#[no_mangle]``, ``pub extern "C"``),
-     ``#[tokio::main]`` / ``#[actix_web::main]`` on ``main``.
-   - Solidity: ``external``/``public`` function visibility, special
-     ``fallback()`` / ``receive()``.
-   - Cairo / StarkNet: ``#[external]``, ``#[view]``, ``#[l1_handler]``,
-     ``#[constructor]`` attributes.
-   - Circom: files declaring ``component main = ...``.
-   - Miden Assembly: ``export.<name>`` directives.
-   - Haskell: top-level ``main ::`` / ``main =`` bindings.
-   - Erlang: functions listed in ``-export([...])``.
-3. **pyproject.toml [project.scripts]** — explicitly declared CLI targets.
-4. **Repo-local override file** — ``.trailmark/entrypoints.toml`` at the
-   repository root. Always the authoritative source.
-
-See ``docs/entrypoint-patterns.md`` for the full reference, including
-frameworks not yet implemented (Express / Koa / Fastify, Laravel,
-WordPress, Rails, Cobra, axum, warp, clap, etc.).
+Tags feed attack-surface queries and preanalysis. Evidence retains unresolved
+runtime activation; detecting a source declaration does not prove invocation.
+See ``docs/entrypoints.md`` for current framework coverage and
+``docs/entrypoint-patterns.md`` for detector examples and proposed extensions.
 """
 
 from __future__ import annotations

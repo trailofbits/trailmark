@@ -245,12 +245,12 @@ def _check_diagnostics(graph: CodeGraph, *, strict: bool) -> None:
 
 
 def detect_languages(path: str) -> list[str]:
-    """Return the sorted languages with at least one file under ``path``.
+    """Return detected languages in registry order.
 
     Detection walks the directory once, classifies each file by extension,
     and returns the languages that have at least one match. Order is the
-    order languages are registered in ``_LANGUAGE_EXTENSIONS``, which
-    roughly corresponds to popularity and keeps deterministic behavior.
+    order languages are registered in ``_LANGUAGE_EXTENSIONS``, so repeated
+    detection uses a deterministic order rather than sorting alphabetically.
     """
     root = Path(path)
     if not root.is_dir():

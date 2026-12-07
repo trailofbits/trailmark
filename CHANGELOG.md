@@ -1,9 +1,11 @@
 # Changelog
 
-## 0.10.0 (2026-12-02)
+## 0.10.0 (2026-12-07)
 
 ### Added
 
+- Select optional parser backends per language with `--parser` or the Python API.
+  Installed plugins remain inactive until selected. See [parser plugins](docs/plugins.md).
 - Manage portable claims with `trailmark constraints`. Inspect per-call gaps,
   summarize wrappers, and check explicit preconditions. See [constraint annotations](docs/constraints.md).
 - Save full snapshots with `analyze --snapshot`, then diff snapshots, source trees,

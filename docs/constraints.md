@@ -71,8 +71,6 @@ The first summary is conditional. The optional argument remains unconstrained.
 Changing the check to `strlen($bar)` removes the basis for the length-35 claim
 about `$string`. Keep that distinction; do not repair source typos while reasoning.
 PHP's [`strlen`](https://www.php.net/manual/en/function.strlen.php) measures bytes.
-The compact regex description is an explanation, not the stored representation
-or an additional proof.
 
 ## Grammar version 1
 
@@ -262,7 +260,9 @@ def entry(value):
         wrapper(value)
 ```
 
-After reviewing this path and the builtin bindings, save the two distinct claims:
+After reviewing this path and the builtin bindings, save the two distinct claims.
+Use `wrapper_engine` for this example; later PHP examples continue to use `engine`
+and `summary` from the first example.
 
 ```python
 from trailmark.models import (
@@ -271,27 +271,31 @@ from trailmark.models import (
 )
 from trailmark.query.api import QueryEngine
 
-engine = QueryEngine.from_directory("wrappers", language="python")
+wrapper_engine = QueryEngine.from_directory("wrappers", language="python")
 prefix = ConstraintPredicate(ArgumentRef(0), "prefix",
                              (ConstraintLiteral("text", "safe:"),), "codepoints")
 for caller, callee, predicate in (
     ("entry", "wrapper", prefix),
     ("wrapper", "sink", ParameterForward(ArgumentRef(0), 0)),
 ):
-    site = next(site for site in engine.call_sites(caller)
-                if any(binding["target_id"].endswith(f":{callee}")
-                       for binding in site["bindings"]))
-    engine.annotate_constraint(caller, site["id"], predicate,
+    wrapper_site = next(site for site in wrapper_engine.call_sites(caller)
+                        if any(binding["target_id"].endswith(f":{callee}")
+                               for binding in site["bindings"]))
+    wrapper_engine.annotate_constraint(caller, wrapper_site["id"], predicate,
         semantics="python:text", reviewed=True, assumptions=("python_string_builtins",),
-        evidence=(ConstraintEvidence(SourceLocation(**site["location"]),
-                                     site["source_sha256"]),))
-assumptions = ("complete_callers", "complete_callers:app:wrapper", "python_string_builtins")
-summary = engine.constraint_summary("sink", 0, assumptions=assumptions, max_depth=8)
-query = ConstraintPredicate(ParameterRef(0), "prefix",
-                            (ConstraintLiteral("text", "safe:"),), "codepoints")
-assert engine.constraint_entails("sink", 0, query,
-    assumptions=assumptions)["result"] == "yes"
-assert summary["status"] == "conditional" and not summary["gaps"]
+        evidence=(ConstraintEvidence(SourceLocation(**wrapper_site["location"]),
+                                     wrapper_site["source_sha256"]),))
+wrapper_assumptions = (
+    "complete_callers", "complete_callers:app:wrapper", "python_string_builtins",
+)
+wrapper_summary = wrapper_engine.constraint_summary(
+    "sink", 0, assumptions=wrapper_assumptions, max_depth=8,
+)
+wrapper_query = ConstraintPredicate(ParameterRef(0), "prefix",
+                                    (ConstraintLiteral("text", "safe:"),), "codepoints")
+assert wrapper_engine.constraint_entails("sink", 0, wrapper_query,
+    assumptions=wrapper_assumptions)["result"] == "yes"
+assert wrapper_summary["status"] == "conditional" and not wrapper_summary["gaps"]
 ```
 
 Every upstream wrapper needs its own scoped `complete_callers:NODE_ID` assumption.

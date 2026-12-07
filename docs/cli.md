@@ -7,7 +7,7 @@ the `constraints` subcommands. Built-in parsers remain the default. See
 [parser plugins](plugins.md) for installation, examples, and the backend contract.
 
 Every subcommand that reads source code takes `--language` (`-l`). The default
-is `python`. Pass a key from the
+is `python`, except for `binary`, which defaults to `auto`. Pass a key from the
 [language table](languages.md#supported-languages), a comma-separated list such
 as `python,rust`, or `auto` to detect and merge every supported language found
 in the tree.
@@ -18,6 +18,21 @@ input, such as a diff against a snapshot before its first source file was added.
 The option still requires an existing directory. Empty or comment-only source
 files are valid inputs. Inspect the selected languages and source-file counts
 in the analysis summary; selecting one language does not cover the others.
+Use `--strict` to reject source grammar errors and explicitly unsupported constructs;
+an empty diagnostic list does not establish complete language coverage.
+
+Both `analyze` and `entrypoints` accept repeatable `--source-root NAME=PATH`,
+`--include GLOB`, and `--exclude GLOB` options. The positional directory is the
+`root` source root; additional roots retain their supplied names. Globs are
+relative to each root, includes override exclusions, and canonical files are
+parsed once. A deliberately selected dependency root bypasses its parents'
+exclusions. Full graph JSON includes the effective source policy and decisions.
+
+```bash
+trailmark entrypoints --language auto --candidates \
+  --source-root plugin=project/vendor/selected \
+  --exclude 'generated/**' project
+```
 
 - [`trailmark analyze`](#trailmark-analyze)
 - [`trailmark entrypoints`](#trailmark-entrypoints)
@@ -116,19 +131,6 @@ entrypoints in `.trailmark/entrypoints.toml`. See [Entrypoints](entrypoints.md).
 ```bash
 trailmark entrypoints path/to/project
 trailmark entrypoints --language solidity --json contracts/
-```
-
-Both `analyze` and `entrypoints` accept repeatable `--source-root NAME=PATH`,
-`--include GLOB`, and `--exclude GLOB` options. The positional directory is the
-`root` source root; additional roots retain their supplied names. Globs are
-relative to each root, includes override exclusions, and canonical files are
-parsed once. A deliberately selected dependency root bypasses its parents'
-exclusions. Full graph JSON includes the effective source policy and decisions.
-
-```bash
-trailmark entrypoints --language auto --candidates \
-  --source-root plugin=project/vendor/selected \
-  --exclude 'generated/**' project
 ```
 
 ## `trailmark diff`
@@ -246,7 +248,7 @@ trailmark augment --sarif results.sarif --json path/to/project > graph.json
 ```
 
 Repeatable `--binary ARTIFACT` additionally ingests linked native images. It
-accepts the binary tool/range options below. `--binary-strict` rejects incomplete
+accepts the [binary tool/range options below](#trailmark-binary). `--binary-strict` rejects incomplete
 binary imports; `--strict` continues to control source parsing. An explicit
 `--debug-file` requires exactly one `--binary` image. Incomplete evidence produces
 exit status 3 after printing the graph; invalid input produces status 2.

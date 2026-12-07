@@ -324,7 +324,7 @@ in separate packages; built-in parsers remain the default.
 2. Register the parser in `_PARSER_MAP` and its file extensions in
    `_LANGUAGE_EXTENSIONS`, both in `src/trailmark/parse.py`.
 3. Add tests in `tests/test_<lang>_parser.py`.
-4. Add a row to the language table in `README.md`, including the
+4. Add a row to the supported-language table in `docs/languages.md`, including the
    `--language` key.
 5. If the language has entrypoint conventions, add a detector in
    `src/trailmark/analysis/entrypoints.py` and a row to the framework table in

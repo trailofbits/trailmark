@@ -44,14 +44,17 @@ Rego uses a bundled grammar that accepts compound reference indices.
 
 Grammar downloads use the platform certificate store and honor `HTTPS_PROXY`.
 If the target machine cannot download grammars, populate the cache on a
-machine with the same platform and copy it over:
+machine with the same platform and language-pack version, then copy it over.
+Run these commands with the Python executable from Trailmark's environment;
+`uv tool install` keeps that environment separate from your system Python.
 
 ```bash
-python -c "import tree_sitter_language_pack as p; p.download_all()"
+python -c "import tree_sitter_language_pack as p; p.download_all(); print(p.cache_dir())"
 ```
 
-Then copy the resulting `tree-sitter-language-pack` cache directory to the same
-location on the target machine.
+Copy the printed cache directory to the target machine's effective cache location.
+Find that location there with
+`python -c "import tree_sitter_language_pack as p; print(p.cache_dir())"`.
 
 ## Bundled grammars
 
