@@ -360,13 +360,27 @@ def _concrete_text_guard(predicate: ConstraintPredicate, value: str) -> bool:
 
 def _concrete(expression: ConstraintExpr, value: str | int) -> bool:
     if isinstance(expression, ConstraintBoolean):
+        if expression.operation in {"true", "false"}:
+            return expression.operation == "true"
         if expression.operation == "not":
             return not _concrete(expression.terms[0], value)
-        return all(_concrete(term, value) for term in expression.terms)
+        terms = (_concrete(term, value) for term in expression.terms)
+        return all(terms) if expression.operation == "and" else any(terms)
     assert isinstance(expression, ConstraintPredicate)
     if expression.operation in {"equals", "one_of", "length", "range"}:
         return _concrete_value_guard(expression, value)
     return _concrete_text_guard(expression, cast(str, value))
+
+
+@pytest.mark.parametrize(("left", "right"), list(product((False, True), repeat=2)))
+def test_concrete_interpreter_matches_boolean_truth_tables(left: bool, right: bool) -> None:
+    first = _text("equals", "a" if left else "b")
+    second = _text("equals", "a" if right else "b")
+    assert _concrete(ConstraintBoolean("true"), "a") is True
+    assert _concrete(ConstraintBoolean("false"), "a") is False
+    assert _concrete(_and(first, second), "a") is (left and right)
+    assert _concrete(_or(first, second), "a") is (left or right)
+    assert _concrete(_not(first), "a") is (not left)
 
 
 def _assert_sound_answers(
@@ -419,3 +433,27 @@ def test_numeric_proofs_agree_with_a_complete_small_integer_domain() -> None:
     for left, right in combinations(facts, 2):
         expression = _and(_number("range", -2, 2), left, right)
         _assert_sound_answers(expression, facts, universe)
+
+
+def test_nested_boolean_proofs_agree_with_a_bounded_concrete_interpreter() -> None:
+    universe: list[str | int] = [
+        "".join(chars) for size in range(4) for chars in product("ab", repeat=size)
+    ]
+    exact, prefix, suffix = _text("equals", "ab"), _text("prefix", "a"), _text("suffix", "b")
+    facts: list[ConstraintExpr] = [
+        ConstraintBoolean("true"),
+        ConstraintBoolean("false"),
+        exact,
+        prefix,
+        suffix,
+        _length(0, 2),
+    ]
+    queries = [*facts, _or(exact, prefix), _not(_and(prefix, suffix))]
+    for left, right in combinations(facts, 2):
+        for expression in (
+            _or(left, right),
+            _not(_or(left, right)),
+            _and(left, _or(right, _not(left))),
+            _or(_and(left, right), _not(right)),
+        ):
+            _assert_sound_answers(expression, queries, universe)

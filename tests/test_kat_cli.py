@@ -6,7 +6,6 @@ exact stdout. Snapshots can be regenerated with TRAILMARK_UPDATE_SNAPSHOTS=1.
 
 from __future__ import annotations
 
-import contextlib
 import io
 import os
 import re
@@ -43,15 +42,19 @@ def _normalize(text: str) -> str:
     return text
 
 
-def _run_cli(argv: list[str]) -> str:
-    """Invoke trailmark with ``argv``, capture stdout, return normalized text."""
+def _run_cli(argv: list[str], *, expected_exit: int = 0) -> str:
+    """Capture normalized stdout only after checking the command's exit status."""
     buf = io.StringIO()
+    status: int | str = 0
     with (
         redirect_stdout(buf),
         patch.object(sys, "argv", ["trailmark", *argv]),
-        contextlib.suppress(SystemExit),
     ):
-        main()
+        try:
+            main()
+        except SystemExit as error:
+            status = error.code if error.code is not None else 0
+    assert status == expected_exit, f"CLI {argv!r} exited {status!r}; expected {expected_exit}"
     return _normalize(buf.getvalue())
 
 
@@ -68,12 +71,22 @@ def _assert_or_update(name: str, actual: str) -> None:
         raise AssertionError(msg)
 
     expected = snapshot.read_text()
-    if actual != expected:
-        msg = (
-            f"CLI snapshot mismatch for {name}.\n"
-            f"Run with {UPDATE_ENV}=1 to regenerate {snapshot.name}."
-        )
-        raise AssertionError(msg)
+    assert actual == expected, (
+        f"CLI snapshot mismatch for {name}.\nRun with {UPDATE_ENV}=1 to regenerate {snapshot.name}."
+    )
+
+
+@pytest.mark.parametrize("status", [1, 2, 3])
+def test_snapshot_helper_rejects_errors_even_after_printing_a_result(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    def failed_command() -> None:
+        print("command result")
+        raise SystemExit(status)
+
+    monkeypatch.setattr(sys.modules[__name__], "main", failed_command)
+    with pytest.raises(AssertionError, match=f"exited {status}; expected 0"):
+        _run_cli(["version"])
 
 
 def test_version_subcommand_snapshot() -> None:
@@ -118,5 +131,5 @@ def test_top_level_version_snapshot(flag: str) -> None:
 
 
 def test_no_command_prints_help_snapshot() -> None:
-    out = _run_cli([])
+    out = _run_cli([], expected_exit=1)
     _assert_or_update("no_command_help", out)

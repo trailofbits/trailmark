@@ -6,9 +6,8 @@ parsers for existing language keys and return ordinary `CodeGraph` objects.
 Storage, queries, entrypoint detection, augmentation, snapshots, and diagrams
 then use the same graph pipeline. This implements [issue #269](https://github.com/trailofbits/trailmark/issues/269).
 
-The interface requires a Trailmark build containing the plugin change; it is
-not part of earlier releases. The initial interface replaces parsers for
-existing languages. It does not register new language keys or file extensions.
+The interface was added in Trailmark **v0.10.0**. It replaces parsers for
+existing languages; it does not register new language keys or file extensions.
 
 ## Selecting a backend
 
@@ -68,6 +67,7 @@ example = "your_package:plugin"
 ```
 
 ```python
+from hashlib import sha256
 from pathlib import Path
 
 from trailmark.models.graph import CodeGraph
@@ -77,7 +77,9 @@ from trailmark.plugins import ParseRequest, ParserPlugin
 def extract(request: ParseRequest) -> CodeGraph:
     graph = CodeGraph(language=request.language, root_path=request.root_path)
     for source in request.files:
-        lines = len(Path(source.path).read_bytes().splitlines())
+        data = Path(source.path).read_bytes()
+        graph.source_digests[source.path] = sha256(data).hexdigest()
+        lines = len(data.splitlines())
         graph.nodes[source.module_id] = CodeUnit(
             id=source.module_id,
             name=Path(source.path).name,
@@ -89,6 +91,9 @@ def extract(request: ParseRequest) -> CodeGraph:
 
 plugin = ParserPlugin(languages=("c", "cpp"), parse=extract, api_version=1)
 ```
+
+This example retains modules and source fingerprints; it does not extract
+functions or call-site evidence.
 
 `PARSER_API_VERSION` is currently **1**. Incrementing this version denotes an
 incompatible interface change. Pin the Trailmark package versions your plugin
@@ -140,6 +145,22 @@ construct diagnostics in `graph.parse_diagnostics`; `strict=True` rejects
 them through the normal public API. Raise an exception when the backend cannot
 run at all. Do not convert initialization failures into a successful empty graph.
 
+For source-verified snapshots, populate `graph.source_digests` with SHA-256
+digests of the exact bytes the backend parsed, keyed by the supplied source paths.
+Capture these bytes during extraction rather than rereading files during export.
+Snapshots without those digests still reload normally, but
+`QueryEngine.from_snapshot(..., verify_sources=True)` rejects unfingerprinted
+source nodes. Digests cover selected inputs, not compiler configuration or
+unselected include files.
+
+To expose operand evidence, populate `graph.call_sites` with public `CallSite`
+records. Populate `graph.parameter_bindings` with `ParameterBinding` records
+only for signatures whose binding rules the backend supports. These models live
+in `trailmark.models.constraints`; see [constraint evidence](graph-model.md#constraint-evidence-v0100).
+Core does not infer these records from plugin call edges. Without call-site
+records, caller inventories retain the edges with missing site fields, constraint
+summaries retain evidence gaps, and diffs cannot compare the omitted operands.
+
 Leave unresolved calls as call edges with absent targets, or use explicit proxy
 nodes. Trailmark materializes absent call targets as proxies after merging.
 For compiler results that must not undergo heuristic cross-file lookup, set
@@ -154,6 +175,7 @@ profiles do not establish plugin capabilities: languages with plugin source
 nodes report **unverified** exception support, including when merged with a
 built-in parse of that language. A plugin must document its extraction limits
 and retain evidence gaps even when its compiler accepts the input.
+Built-in constraint capability profiles likewise do not certify plugin output.
 
 Run plugin integration tests through the installed entry point as well as the
 extractor. Check source exclusions, shared headers, stable identities, unresolved

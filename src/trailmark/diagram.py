@@ -542,7 +542,8 @@ def add_diagram_arguments(parser: argparse.ArgumentParser) -> None:
     """Register the diagram CLI options on a parser or subparser.
 
     Shared by the standalone ``trailmark.diagram`` entry point and the
-    ``trailmark diagram`` subcommand so both expose an identical interface.
+    ``trailmark diagram`` subcommand. The main CLI adds parser-backend
+    options separately; the standalone command uses built-in parsers.
     """
     parser.add_argument("--target", "-t", required=True, help="Directory to analyze")
     parser.add_argument("--language", "-l", default="python", help="Source language")

@@ -505,8 +505,8 @@ The snapshot records `snapshot_version`, `trailmark_version`, source and tool Gi
 revisions when available, selected-source digests, and a digest of the installed
 Trailmark Python code. Pass `source_revision=` and `tool_revision=` to `to_snapshot()`
 when revision identifiers come from another system. Digests distinguish modified
-working trees sharing a commit. Snapshot version 1 requires the same Trailmark
-package version when loading. These checks establish compatibility and identity,
+working trees sharing a commit. Loading requires an exact Trailmark package
+version match. These checks establish compatibility and identity,
 not authenticity.
 
 `CodeGraph.to_snapshot()` and `GraphStore.to_snapshot()` return detached dictionaries;

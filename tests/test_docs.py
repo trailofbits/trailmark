@@ -16,6 +16,7 @@ a test.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import inspect
 import json
 import re
@@ -28,7 +29,7 @@ from typing import cast
 import pytest
 
 import trailmark
-from trailmark.cli import build_parser
+from trailmark.cli import _add_binary_options, build_parser
 from trailmark.models.annotations import AnnotationKind, AssetValue, EntrypointKind, TrustLevel
 from trailmark.models.edges import EdgeConfidence, EdgeKind
 from trailmark.models.nodes import NodeKind, NodeOrigin
@@ -752,14 +753,53 @@ def test_every_subcommand_is_documented() -> None:
         assert f"## `trailmark {command}`" in _raw("docs/cli.md"), f"`{command}` lacks a section"
 
 
+def _documented_cli_options(text: str) -> dict[str, set[str]]:
+    sections = re.split(r"^#{2,3} `trailmark ([^`]+)`\s*$", text, flags=re.MULTILINE)
+    introduction = sections[0]
+    commands = dict(zip(sections[1::2], sections[2::2], strict=True))
+    result = {}
+    for command, section in commands.items():
+        words = command.split()
+        parents = (commands[" ".join(words[:count])] for count in range(1, len(words)))
+        scope = "\n".join((introduction, *parents, section))
+        result[command] = set(
+            re.findall(r"(?<![\w-])(?:--[A-Za-z][\w-]*|-[A-Za-z])(?![\w-])", scope)
+        )
+    if {"augment", "binary"} <= result.keys():
+        # Both commands deliberately share the binary tool/range option table.
+        shared = argparse.ArgumentParser(add_help=False)
+        _add_binary_options(shared)
+        flags = {flag for action in shared._actions for flag in action.option_strings}
+        result["augment"].update(result["binary"] & flags)
+    return result
+
+
+def test_cli_option_inventory_distinguishes_tokens_and_command_sections() -> None:
+    options = _documented_cli_options(
+        "# CLI\nShared `--parser-options`.\n"
+        "## `trailmark diff`\nUse `--repo`.\n"
+        "## `trailmark constraints`\nShared `--claims`.\n"
+        "### `trailmark constraints list`\nUse `--node`.\n"
+        "### `trailmark constraints summary`\nUse `--parameter`.\n"
+        "## `trailmark augment`\nUse `--binary`.\n"
+        "## `trailmark binary`\nUse `--backend` and `--disassemble`.\n"
+    )
+    assert "--parser" not in options["diff"]
+    assert "--repo" not in options["constraints list"]
+    assert "--node" not in options["constraints summary"]
+    assert options["constraints summary"] == {"--parser-options", "--claims", "--parameter"}
+    assert "--backend" in options["augment"]
+    assert "--disassemble" not in options["augment"]
+
+
 def test_every_cli_option_is_documented() -> None:
-    cli_doc = _raw("docs/cli.md")
+    documented = _documented_cli_options(_raw("docs/cli.md"))
     for command, parser in _subparsers(build_parser()).items():
         for action in parser._actions:  # noqa: SLF001
             for flag in action.option_strings:
                 if flag in {"-h", "--help"}:
                     continue
-                assert f"`{flag}" in cli_doc or f" {flag} " in cli_doc, (
+                assert flag in documented.get(command, set()), (
                     f"`trailmark {command} {flag}` is not documented in docs/cli.md"
                 )
 
@@ -822,18 +862,18 @@ def test_every_public_query_method_is_documented() -> None:
 def test_exception_evidence_contract_is_documented() -> None:
     from trailmark.models import ExceptionEventKind
 
-    guide = _raw("docs/graph-model.md")
+    guide = _flat("docs/graph-model.md")
     for kind in ExceptionEventKind:
         assert f"`{kind.value}`" in guide
     assert "does not mean a function cannot fail" in guide
     assert "Events do not establish runtime handler matching" in guide
     assert "Unknown operands remain visible" in guide
     assert "`exception_events(name)`" in guide
-    assert "`exception_events`" in _raw("docs/python-api.md")
-    assert "`exception_support()`" in _raw("docs/python-api.md")
+    assert "`exception_events`" in _flat("docs/python-api.md")
+    assert "`exception_support()`" in _flat("docs/python-api.md")
     for document in ("docs/cli.md", "docs/python-api.md"):
-        assert "`exception_support` for identified frontend languages" in _raw(document)
-        assert "nonempty node `exception_events`" in _raw(document)
+        assert "`exception_support` for identified frontend languages" in _flat(document)
+        assert "nonempty node `exception_events`" in _flat(document)
     from trailmark.models.exception_support import exception_support_for
 
     audit = _raw("docs/exceptions.md")
@@ -857,12 +897,13 @@ def test_exception_evidence_contract_is_documented() -> None:
             + " |"
         )
         assert row in audit
-    assert "ordinary calls alone do not recover exceptional control flow" in audit
-    assert "2009 interruption research" in audit
-    assert "vulnerability claims about current runtimes" in audit
-    assert "PHP 8.5.12" in audit
-    assert "Cross-language review seeds" in audit
-    binaries = _raw("docs/binaries.md")
+    prose = _flatten(audit)
+    assert "ordinary calls alone do not recover exceptional control flow" in prose
+    assert "2009 interruption research" in prose
+    assert "vulnerability claims about current runtimes" in prose
+    assert "PHP 8.5.12" in prose
+    assert "Cross-language review seeds" in prose
+    binaries = _flat("docs/binaries.md")
     assert "`complete=true` does not certify exceptional control-flow completeness" in binaries
     assert "handler dispatch and implicit unwind cleanup are not reconstructed" in binaries
 
@@ -1332,14 +1373,14 @@ def test_cpp_h_directory_discovery_contract() -> None:
 
 
 def test_objc_conditional_implementation_contract() -> None:
-    guide = (DOCS / "languages.md").read_text()
+    guide = _flat("docs/languages.md")
     assert "Objective-C parser retains recognized method definitions inside conditional" in guide
     assert "without evaluating the" in guide
     assert "preprocessor conditions" in guide
 
 
 def test_cpp_out_of_line_method_contract() -> None:
-    guide = (DOCS / "call-resolution.md").read_text()
+    guide = _flat("docs/call-resolution.md")
     assert "Simple qualified definitions such as `Stream::flush` and `Stream::~Stream`" in guide
     assert "Forward declarations do" in guide
     assert "not compete with definitions" in guide
@@ -1393,28 +1434,28 @@ def test_dart_constructor_resolution_contract() -> None:
 
 
 def test_dart_explicit_receiver_contract() -> None:
-    guide = (DOCS / "call-resolution.md").read_text()
+    guide = _flat("docs/call-resolution.md")
     assert "An explicit `this.method(...)` call can navigate to a unique method" in guide
     assert "`super.method(...)` retain their source sites without guessing inheritance" in guide
 
 
 def test_dart_declared_factory_result_contract() -> None:
-    guide = (DOCS / "call-resolution.md").read_text()
+    guide = _flat("docs/call-resolution.md")
     assert "A direct `final value = factory(...)` initializer can provide a receiver type" in guide
-    assert "callable\ngetters, generic parameters, type aliases" in guide
+    assert "callable getters, generic parameters, type aliases" in guide
     assert "infer a factory's return type from its implementation" in guide
 
 
 def test_csharp_qualified_static_call_contract() -> None:
-    guide = (DOCS / "call-resolution.md").read_text()
+    guide = _flat("docs/call-resolution.md")
     assert "An explicit `Type.Method(...)` call can navigate to a unique declared static" in guide
-    assert "Matching partial class\ndeclarations are considered together" in guide
+    assert "Matching partial class declarations are considered together" in guide
     assert "later declarations can retract a per-file candidate" in guide
 
 
 def test_csharp_optional_default_tie_contract() -> None:
-    guide = (DOCS / "call-resolution.md").read_text()
-    assert "a unique declaration with every parameter\nsupplied wins" in guide
+    guide = _flat("docs/call-resolution.md")
+    assert "a unique declaration with every parameter supplied wins" in guide
     assert "families spread across declaration contexts remain uncertain" in guide
     assert "can retract an earlier per-file selection" in guide
 
@@ -1458,14 +1499,23 @@ def test_constraint_guide_example_saves_only_conditional_evidence(
     assert namespace["summary"]["status"] == "conditional"
     assert len(namespace["summary"]["predicate"]["terms"]) == 3
     assert namespace["optional_summary"]["status"] == "unknown"
-    portable = _code_block_after("docs/constraints.md", "## Portable claim files", "python")
-    exec(compile(portable, "portable-claim-guide", "exec"), namespace)  # noqa: S102
-    assert namespace["report"]["imported"] == 1
+    php_engine, php_summary = namespace["engine"], namespace["summary"]
+    wrappers = tmp_path / "wrappers"
+    wrappers.mkdir()
+    (wrappers / "app.py").write_text(
+        _code_block_after("docs/constraints.md", "For a wrapper example", "python")
+    )
+    wrapper = _code_block_after("docs/constraints.md", "After reviewing this path", "python")
+    exec(compile(wrapper, "wrapper-constraint-guide", "exec"), namespace)  # noqa: S102
+    assert namespace["engine"] is php_engine and namespace["summary"] is php_summary
     entailment = _code_block_after(
         "docs/constraints.md", "reviewed assumptions have been supplied", "python"
     )
     exec(compile(entailment, "constraint-entailment-guide", "exec"), namespace)  # noqa: S102
     assert namespace["decision"]["result"] == "yes"
+    portable = _code_block_after("docs/constraints.md", "## Portable claim files", "python")
+    exec(compile(portable, "portable-claim-guide", "exec"), namespace)  # noqa: S102
+    assert namespace["report"]["imported"] == 1
 
 
 @pytest.mark.mutation_fast
@@ -1481,27 +1531,27 @@ def test_wrapper_guide_requires_scoped_completeness(
     namespace: dict = {}
     snippet = _code_block_after("docs/constraints.md", "After reviewing this path", "python")
     exec(compile(snippet, "wrapper-constraint-guide", "exec"), namespace)  # noqa: S102
-    assert namespace["summary"]["status"] == "conditional"
-    assert namespace["summary"]["gaps"] == ()
-    assert namespace["summary"]["sites"][0]["forwarded"][0]["node_id"] == "app:wrapper"
+    assert namespace["wrapper_summary"]["status"] == "conditional"
+    assert namespace["wrapper_summary"]["gaps"] == ()
+    assert namespace["wrapper_summary"]["sites"][0]["forwarded"][0]["node_id"] == "app:wrapper"
 
 
 @pytest.mark.mutation_fast
 def test_constraint_matrix_matches_every_frontend_profile() -> None:
     from trailmark.models.constraint_support import constraint_support_for
 
-    guide = _raw("docs/constraints.md")
+    guide = _flat("docs/constraints.md")
     for phrase in (
         "Reviewed signature profiles cover Python, PHP, C, Go,",
         "valid call arity",
         "Unmodeled formals revoke the entire profile",
-        "including\ninherited handlers",
+        "including inherited handlers",
         "PowerShell parameter tokens",
         "Bash has no modeled formal parameter list",
     ):
-        assert phrase in guide
-    assert "Nine frontends have conservative signature profiles" in _raw("docs/python-api.md")
-    assert "Do not derive argument mappings" in _raw("docs/skills-compatibility.md")
+        assert _flatten(phrase) in guide
+    assert "Nine frontends have conservative signature profiles" in _flat("docs/python-api.md")
+    assert "Do not derive argument mappings" in _flat("docs/skills-compatibility.md")
     for language in supported_languages():
         profile = constraint_support_for(language)
         assert (
@@ -1532,3 +1582,5 @@ def test_parser_plugin_contract_and_example(tmp_path: Path) -> None:
     assert module.kind == NodeKind.MODULE
     assert module.location.file_path == str(source)
     assert module.location.start_line == module.location.end_line == 1
+    assert graph.source_digests == {str(source): hashlib.sha256(source.read_bytes()).hexdigest()}
+    QueryEngine.from_snapshot(QueryEngine.from_graph(graph).to_snapshot(), verify_sources=True)

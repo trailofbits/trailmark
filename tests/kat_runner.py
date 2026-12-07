@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+from difflib import unified_diff
 from pathlib import Path
 from typing import Any
 
@@ -82,10 +83,18 @@ def assert_snapshot_matches(fixture: Path, snapshot: Path, language: str | None 
 
     expected_text = snapshot.read_text()
     if actual_text != expected_text:
+        difference = "".join(
+            unified_diff(
+                expected_text.splitlines(keepends=True),
+                actual_text.splitlines(keepends=True),
+                fromfile=str(snapshot),
+                tofile="actual",
+            )
+        )
         msg = (
             f"Snapshot mismatch for {fixture.name}.\n"
             f"Run with {UPDATE_ENV}=1 to regenerate {snapshot.name}, "
-            f"then review the diff before committing."
+            f"then review the diff before committing.\n{difference}"
         )
         raise AssertionError(msg)
 
