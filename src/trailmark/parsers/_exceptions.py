@@ -357,6 +357,12 @@ class _Owners:
         )
 
 
+def _selected(language: str) -> frozenset[str]:
+    """Node types the collector classifies for ``language``."""
+    calls = _CALL_NODES if _CALLS.get(language, {}) else frozenset()
+    return frozenset(_KINDS.get(language, {})) | calls | _EXTRA_SYNTAX.get(language, frozenset())
+
+
 def exception_syntax(language: str) -> frozenset[str]:
     """Every node type the collector may select for ``language``."""
     return (
@@ -368,9 +374,14 @@ def collect_exception_events(root: Node, file_path: str, graph: CodeGraph) -> No
     """Attach ordered, source-located evidence to already extracted owners."""
     if graph.language not in _KINDS and graph.language not in _CALLS:
         return
+    # Most files have no exceptional syntax; the collector's owner and call-site
+    # indexes are needed only when they do.
+    nodes = syntax_nodes(root, _selected(graph.language))
+    if not nodes:
+        return
     collector = _Collector(graph, file_path, root)
     events: dict[str, list[ExceptionEvent]] = {}
-    for node in syntax_nodes(root, collector.selected()):
+    for node in nodes:
         classification = collector.classify(node)
         if classification is None:
             continue
@@ -401,8 +412,7 @@ class _Collector:
         self.python_names = PythonRaisedNames(root) if self.language == "python" else None
 
     def selected(self) -> frozenset[str]:
-        calls = _CALL_NODES if self.call_kinds else frozenset()
-        return frozenset(self.kinds) | calls | _EXTRA_SYNTAX.get(self.language, frozenset())
+        return _selected(self.language)
 
     def classify(self, node: Node) -> _Classification | None:
         kind = self.kinds.get(node.type)
