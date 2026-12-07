@@ -94,6 +94,11 @@ adds the artifact's `image_base`; `address_kind="file_offset"` selects file-back
 executable bytes. Universal-image file offsets refer to the whole container,
 including the slice offset. Unbacked memory and ambiguous conversions are rejected.
 
+Snapshot reloads and binary imports apply the same structural evidence checks:
+artifact hashes, binary range ownership, image and slice bounds, RVA consistency,
+and source-mapping intervals, methods, source origins, and positive line numbers.
+Overlapping inline mappings and mappings without a matched source remain valid.
+
 Native function IDs derive from artifact hash, exact slice, and entry address.
 `binary_region` nodes represent executable bytes without ordinary function
 boundaries, including known linker resolver regions. Functions keep `origin="binary"`. Discontiguous ranges

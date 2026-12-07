@@ -144,8 +144,10 @@ requires a reason and a fingerprint of the function and mutation; changing
 that function requires reviewing its exceptions again.
 Source hashes and mutation fingerprints use a canonical AST representation so
 reviews remain valid across supported Python versions.
-PRs that change the mutation runner, its controls, the mutation workflow, or
-Python dependency configuration run the full campaign before merging.
+Runner and dependency changes do not expand pull-request mutation scope. Every PR
+uses the fast pool with coverage-driven selection over the reviewed source files.
+Scheduled, release-tag, and manual audits compare the full and fast pools across
+the entire repository.
 
 **How the runner works.** The runner pins pytest-gremlins 1.14.3 and uses its
 pytest subprocesses and import handling, including fixtures, parametrized tests,
@@ -182,10 +184,10 @@ Collection-time `SystemExit` counts as a kill only when its traceback includes
 an instrumented application source and the unmutated test selection loads
 successfully. Harness failures and unrelated internal errors remain errors.
 
-Each mutant subprocess may run for 240 seconds so the complete fallback pool can
-finish with four workers competing for CI resources. A timeout is not counted
-as a kill unless the unmutated confirmation run establishes sufficient headroom;
-inconclusive outcomes still fail the gate.
+Each mutant subprocess may run for 600 seconds so the complete fallback pool can
+finish with four workers competing for CI resources. The plugin also checks
+neutral runs for sufficient headroom. All inconclusive outcomes still fail the
+gate, including timeouts and errors.
 
 **Test ordering.** Within a coverage-selected subset, component unit tests run first,
 stopping at the first failure. Shared-helper mutants retain tests from every
@@ -230,7 +232,7 @@ uv run python -m tests.run_mutations --test-group=full --workers=4 --report-dir=
 uv run python -m tests.compare_mutations coverage/full coverage/fast --allow-coverage-reference
 
 # Unfiltered reference: test pool and coverage selection are independent controls.
-uv run python -m tests.run_mutations --test-group=full --test-selection=full --test-order=collection --report-dir=coverage/reference
+uv run python -m tests.run_mutations --test-group=full --test-selection=full --test-order=component --report-dir=coverage/reference
 uv run python -m tests.compare_mutations coverage/reference coverage/fast
 
 # Optional controlled benchmark: three serialized repetitions per configuration.
@@ -257,11 +259,17 @@ equivalent-mutant exceptions or narrow the mutated application to repair parity.
 Timing measurements belong in the benchmark, never in correctness assertions.
 
 Pull requests run one mutation campaign, using the fast pool.
-`mutation-audit.yml` runs weekly on Monday at 06:00 UTC and on its manual trigger.
+`mutation-audit.yml` runs weekly on Monday at 06:00 UTC, on `v*` release tags,
+and on its manual trigger.
 Each audit compares the fast pool with an unfiltered full-pool reference. Run that
 manual audit against each release candidate as well. Each pool uses 32 mutation
-shards and its own matching baseline. Restore every lost kill before accepting a
-failed audit. Coverage-selected references require the explicit
+shards and its own matching baseline. The full reference runs component tests
+first, retaining every test as fallback and validating each complete neutral
+order. This lets bounded unit tests reject nonterminating mutants before a broader
+parser example can hang. The 600-second mutant budget gives the plugin's neutral
+timeout control 300 seconds under concurrent load; timeouts and errors still fail
+the gate. Restore every lost kill before accepting a failed audit.
+Coverage-selected references require the explicit
 `--allow-coverage-reference` comparison flag; the default comparison requires an
 unfiltered full-pool reference.
 
@@ -398,6 +406,10 @@ uv pip install --python /tmp/trailmark-release-sdist dist/release/*.tar.gz
 Check that PyPI metadata lists the tested Python versions and documentation URL,
 and that both artifacts contain the bundled grammar sources and license notices.
 CI repeats package checks on Linux and macOS using Python 3.13 and 3.15.
+For each installed artifact, CI stages verified parser assets matching that
+environment's `tree-sitter-language-pack` version before the smoke check. The
+publication workflow uses the same staging action; an unlocked artifact install
+may resolve a newer dependency than the development lockfile.
 
 After the release branch is reviewed and merged, a maintainer creates the tag and
 publishes the GitHub release. That publication triggers

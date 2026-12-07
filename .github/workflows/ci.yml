@@ -171,27 +171,13 @@ jobs:
       - run: uv build --python ${{ matrix.python-version }}
       - run: uv venv --python ${{ matrix.python-version }} /tmp/trailmark-wheel
       - run: uv pip install --python /tmp/trailmark-wheel dist/*.whl
-      - name: Stage parsers for the wheel's installed dependencies
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          /tmp/trailmark-wheel/bin/python - <<'PY'
-          from importlib.metadata import version
-          from pathlib import Path
-          from install_grammar_generator import configure_parsers
-          configure_parsers(Path.cwd(), version=version("tree-sitter-language-pack"))
-          PY
+      - uses: $/.github/actions/stage-installed-parsers
+        with:
+          python: /tmp/trailmark-wheel/bin/python
       - run: /tmp/trailmark-wheel/bin/python tests/package_smoke.py tests/fixtures/kat
       - run: uv venv --python ${{ matrix.python-version }} /tmp/trailmark-sdist
       - run: uv pip install --python /tmp/trailmark-sdist dist/*.tar.gz
-      - name: Stage parsers for the sdist's installed dependencies
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          /tmp/trailmark-sdist/bin/python - <<'PY'
-          from importlib.metadata import version
-          from pathlib import Path
-          from install_grammar_generator import configure_parsers
-          configure_parsers(Path.cwd(), version=version("tree-sitter-language-pack"))
-          PY
+      - uses: $/.github/actions/stage-installed-parsers
+        with:
+          python: /tmp/trailmark-sdist/bin/python
       - run: /tmp/trailmark-sdist/bin/python tests/package_smoke.py tests/fixtures/kat

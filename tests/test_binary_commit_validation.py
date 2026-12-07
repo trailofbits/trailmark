@@ -196,3 +196,20 @@ def test_empty_binary_range_without_mappings_is_invalid() -> None:
     )
     with pytest.raises(ValueError, match="Invalid binary range"):
         GraphStore(evidence()).add_binary_graph(incoming)
+
+
+@pytest.mark.mutation_fast
+def test_import_validates_existing_artifact_hashes_before_committing() -> None:
+    graph = evidence()
+    graph.binary_artifacts["image"] = replace(graph.binary_artifacts["image"], sha256="g" * 64)
+    store = GraphStore(graph)
+    before = deepcopy(graph)
+    old_mappings = store.source_at_address("image", 0x1001)
+    incoming = _independent_image()
+    incoming_before = deepcopy(incoming)
+    with pytest.raises(ValueError, match="Malformed binary artifact identity"):
+        store.add_binary_graph(incoming)
+    assert graph == before
+    assert incoming == incoming_before
+    assert store.source_at_address("image", 0x1001) == old_mappings
+    assert store.binary_ranges_for_artifact("second") == []

@@ -26,9 +26,6 @@ on:
       test-order:
         type: string
         default: component
-      full-source:
-        type: boolean
-        default: false
 
 concurrency:
   group: mutation-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}-${{ inputs.test-group || 'fast' }}-${{ inputs.test-selection || 'coverage' }}
@@ -38,8 +35,8 @@ permissions:
   contents: read
 
 env:
-  MUTATION_TEST_GROUP: ${{ inputs.test-group || 'fast' }}
-  MUTATION_TEST_SELECTION: ${{ inputs.test-selection || 'coverage' }}
+  MUTATION_TEST_GROUP: ${{ github.event_name == 'pull_request' && 'fast' || inputs.test-group || 'fast' }}
+  MUTATION_TEST_SELECTION: ${{ github.event_name == 'pull_request' && 'coverage' || inputs.test-selection || 'coverage' }}
   MUTATION_TEST_ORDER: ${{ inputs.test-order || 'component' }}
   PYTHONHASHSEED: "0"
   TRAILMARK_REQUIRE_BINARY_TOOLS: "1"
@@ -59,22 +56,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - name: Include the full campaign for runner changes
+      - name: Select mutation source scope
         id: scope
-        env:
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          FULL_SOURCE: ${{ inputs.full-source }}
         run: |
           reviewed=false
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            reviewed=true
-            changed=$(git diff --name-only "$PR_BASE_SHA" HEAD)
-            if grep -Eq '^(\.github/workflows/mutation\.yml$|tests/(run_mutations|mutation_[^/]+|test_mutation_[^/]+|conftest|parse_work|test_test_policy)\.py$|pyproject\.toml$|uv\.lock$)' <<< "$changed"; then
-              reviewed=false
-            fi
-          fi
-          if [[ "$FULL_SOURCE" == true ]]; then reviewed=false; fi
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then reviewed=true; fi
           echo "reviewed=$reviewed" >> "$GITHUB_OUTPUT"
 
   baselines:

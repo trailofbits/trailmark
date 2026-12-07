@@ -413,6 +413,9 @@ Named root-relative paths and canonical occurrence references make evidence
 portable across checkouts and blank-line insertions. Position suffixes in callable
 IDs become occurrence ordinals. Paths outside recorded roots remain explicitly
 unresolved and retain their literal spelling.
+Shared proxy targets use their full scoped identities rather than the source
+location of their first caller. Adding an earlier caller therefore adds that
+call without replacing evidence for existing calls to the same proxy.
 
 Constraint records include their call identity, semantics, predicate, source
 evidence identities, named assumptions, justification, active state and stale

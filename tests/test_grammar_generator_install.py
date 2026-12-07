@@ -221,7 +221,12 @@ def test_package_smokes_stage_their_installed_parser_version(
     environment = tmp_path / "ci-environment"
     environment.write_text("EXISTING=value\n")
     monkeypatch.setenv("GITHUB_ENV", str(environment))
-    installer.configure_parsers(project, version="1.28.0")
+    monkeypatch.setattr(
+        installer,
+        "installed_version",
+        lambda package: {"tree-sitter-language-pack": "1.28.0"}[package],
+    )
+    installer.configure_installed_parsers(project)
     assert [version for version, _, _ in commands] == ["1.28.0", "1.28.0"]
     manifest = project / "node_modules/.trailmark-parsers/parsers.json"
     assert environment.read_text() == (

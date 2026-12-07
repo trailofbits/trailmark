@@ -32,7 +32,7 @@ from trailmark.models import (
     StaleClaim,
     TypeRef,
 )
-from trailmark.parse import parse_file
+from trailmark.parse import parse_directory, parse_file
 from trailmark.query.api import QueryEngine
 from trailmark.source_policy import SourcePolicy, SourceRoot
 
@@ -245,6 +245,16 @@ def test_orphan_candidates_are_bounded_and_never_attached(tmp_path: Path) -> Non
     assert orphan["record"] == packet["claims"][0]
     assert len(orphan["candidates"]) == 5
     assert {candidate["caller_id"] for candidate in orphan["candidates"]} == {"app:caller"}
+    sites = {site["id"]: site for site in moved.call_sites("caller")}
+    for candidate in orphan["candidates"]:
+        assert candidate["id"] in sites
+        assert candidate["location"] == sites[candidate["id"]]["location"]
+    snapshot_text = moved.to_snapshot()
+    snapshot = json.loads(snapshot_text)
+    assert all("id" not in site for site in snapshot["graph"]["call_sites"].values())
+    assert QueryEngine.from_snapshot(snapshot_text).call_sites("caller") == moved.call_sites(
+        "caller"
+    )
     assert moved.constraints_of("caller") == []
     assert (
         moved.constraint_summary("target", 0, assumptions=("complete_callers",))["status"]
@@ -294,6 +304,23 @@ def test_unknown_roots_and_traversal_are_rejected(tmp_path: Path, key: list[str]
     engine.clear_annotations("caller")
     packet["claims"][0]["claim"]["evidence"][0]["source_key"] = key
     with pytest.raises(ValueError):
+        engine.import_claims(packet)
+    assert engine.constraints_of("caller") == []
+
+
+@pytest.mark.parametrize("field", ["site", "evidence"])
+def test_orphaned_records_with_unknown_roots_cannot_partially_import(
+    tmp_path: Path, field: str
+) -> None:
+    engine = _engine(tmp_path)
+    packet = engine.export_claims()
+    engine.clear_annotations("caller")
+    invalid = deepcopy(packet["claims"][0])
+    invalid["claim"]["call_site_id"] = "call:" + "a" * 24
+    selected = invalid["site"] if field == "site" else invalid["claim"]["evidence"][0]
+    selected["source_key"][0] = "absent"
+    packet["claims"].append(invalid)
+    with pytest.raises(ValueError, match="Unknown claim evidence root"):
         engine.import_claims(packet)
     assert engine.constraints_of("caller") == []
 
@@ -504,3 +531,104 @@ def test_wire_nesting_limit_has_a_bounded_diagnostic(depth: int, exceeded: bool)
     cyclic.append(cyclic)
     with pytest.raises(ValueError, match="JSON nesting exceeds 512"):
         read_claims(cyclic)
+
+
+def _merged_engine(root: Path) -> tuple[QueryEngine, tuple[Path, ...]]:
+    graphs = []
+    evidence_files = []
+    for name in ("app", "library", "guards"):
+        directory = root / name
+        directory.mkdir(parents=True)
+        path = directory / "same.py"
+        path.write_text(
+            "def target(value): return value\ndef caller(value): return target(value)\n"
+            if name == "app"
+            else "VALUE = 1\n"
+        )
+        graphs.append(
+            parse_directory(
+                str(directory), source_policy=SourcePolicy((SourceRoot(str(directory), name),))
+            )
+        )
+        if name != "app":
+            evidence_files.append(path)
+    graphs[1].merge(graphs[2])
+    graphs[0].merge(graphs[1])
+    return QueryEngine.from_graph(graphs[0]), tuple(evidence_files)
+
+
+def test_merged_claims_survive_snapshots_and_import_into_relocated_components(
+    tmp_path: Path,
+) -> None:
+    from trailmark.models import SourceLocation
+
+    original, files = _merged_engine(tmp_path / "before")
+    graph = original._store._graph
+    site = original.call_sites("caller")[0]
+    assert original.annotate_constraint(
+        "caller",
+        site["id"],
+        ConstraintPredicate(ArgumentRef(0), "equals", (ConstraintLiteral("text", "safe"),)),
+        semantics="python:text",
+        reviewed=True,
+        evidence=tuple(
+            ConstraintEvidence(SourceLocation(str(path), 1, 1), graph.source_digests[str(path)])
+            for path in files
+        ),
+    )
+    assert not any(site.location.file_path in map(str, files) for site in graph.call_sites.values())
+    loaded = QueryEngine.from_snapshot(original.to_snapshot(), verify_sources=True)
+    packet = loaded.export_claims()
+    assert [item["source_key"] for item in packet["claims"][0]["claim"]["evidence"]] == [
+        ["library", "same.py"],
+        ["guards", "same.py"],
+    ]
+    assert packet["claims"][0]["site"]["source_key"] == ["app", "same.py"]
+    destination, relocated = _merged_engine(tmp_path / "after")
+    assert destination.import_claims(packet) == {
+        "imported": 1,
+        "duplicates": 0,
+        "stale": [],
+        "orphaned": [],
+    }
+    state = destination.constraints_of("caller")[0]
+    assert state["active"]
+    assert [item["location"]["file_path"] for item in state["constraint"]["evidence"]] == list(
+        map(str, relocated)
+    )
+    assert destination.export_claims()["claims"][0]["site"] == packet["claims"][0]["site"]
+
+
+def test_many_claims_index_source_paths_once_per_import_and_export(tmp_path: Path) -> None:
+    from trailmark.models import SourceLocation
+
+    work = []
+    for count in (100, 400):
+        engine = _engine(tmp_path / str(count), save=False)
+        graph = engine._store._graph
+        site = engine.call_sites("caller")[0]
+        paths = [str(Path(graph.root_path) / f"evidence{index}.py") for index in range(count)]
+        graph.source_digests.update(dict.fromkeys(paths, "a" * 64))
+        graph.source_policy["files"] = [
+            {"root": "root", "path": path} for path in graph.source_digests
+        ]
+        for index, path in enumerate(paths):
+            assert engine.annotate_constraint(
+                "caller",
+                site["id"],
+                ConstraintPredicate(
+                    ArgumentRef(0), "equals", (ConstraintLiteral("integer", index),)
+                ),
+                semantics="reviewed:integers",
+                evidence=(ConstraintEvidence(SourceLocation(path, 1, 1), "a" * 64),),
+            )
+        packet, export_work = count_work(engine.export_claims, max_work=2_000_000)
+        assert len(packet["claims"]) == count
+        engine.clear_annotations("caller")
+        report, import_work = count_work(
+            lambda engine=engine, packet=packet: engine.import_claims(packet), max_work=2_000_000
+        )
+        assert report == {"imported": count, "duplicates": 0, "stale": [], "orphaned": []}
+        work.append((export_work, import_work))
+    assert 0 < work[1][0] <= 5 * work[0][0]
+    assert 0 < work[1][1] <= 5 * work[0][1]

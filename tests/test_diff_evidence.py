@@ -24,6 +24,7 @@ from trailmark.models import (
     ConstraintPredicate,
     EdgeConfidence,
     NodeKind,
+    NodeOrigin,
     Parameter,
     ParameterRef,
     ParseDiagnostic,
@@ -48,6 +49,168 @@ def test_evidence_encoding_uses_linear_bounded_work() -> None:
         assert visits > 0
         work.append(visits)
     assert work[1] <= 5 * work[0]
+
+
+def test_recorded_source_paths_are_indexed_once_per_evidence_comparison() -> None:
+    work = []
+    for count in (100, 400):
+        graph = CodeGraph(root_path="/source")
+        graph.source_policy = {
+            "roots": [{"name": "root", "path": "/source"}],
+            "files": [
+                {"root": "root", "path": f"/source/file{index}.py"} for index in range(count)
+            ],
+        }
+        graph.nodes = {
+            f"file{index}:run": CodeUnit(
+                f"file{index}:run",
+                "run",
+                NodeKind.FUNCTION,
+                SourceLocation(f"/source/file{index}.py", 1, 1),
+            )
+            for index in range(count)
+        }
+        result, visits = count_work(
+            lambda graph=graph: diff_evidence(CodeGraph(), graph), max_work=1_000_000
+        )
+        assert result["call_sites"] == {"added": [], "removed": []}
+        assert visits > 0
+        work.append(visits)
+    assert work[1] <= 6 * work[0]
+
+
+@pytest.mark.parametrize(("calls", "prefix"), [(1, ""), (2, "\n\n")])
+@pytest.mark.parametrize(
+    ("kind", "origin"),
+    [
+        (NodeKind.PROXY, NodeOrigin.PROXY),
+        (NodeKind.PROXY, NodeOrigin.SOURCE),
+        (NodeKind.FUNCTION, NodeOrigin.PROXY),
+    ],
+)
+def test_earlier_external_callers_do_not_change_existing_call_evidence(
+    tmp_path: Path, calls: int, prefix: str, kind: NodeKind, origin: NodeOrigin
+) -> None:
+    graphs = []
+    source = "import os\ndef run():\n" + "    os.getcwd()\n" * calls
+    for checkout in ("before", "after"):
+        root = tmp_path / checkout
+        root.mkdir()
+        (root / "b.py").write_text((prefix if checkout == "after" else "") + source)
+        if checkout == "after":
+            (root / "a.py").write_text("import os\ndef run(): return os.getcwd()\n")
+        graph = QueryEngine.from_directory(str(root))._store._graph
+        proxy_id = "proxy.unresolved:os.getcwd"
+        # Public graph records may identify a placeholder through either field.
+        graph.nodes[proxy_id] = replace(graph.nodes[proxy_id], kind=kind, origin=origin)
+        graphs.append(graph)
+    changes = diff_evidence(*graphs)["call_sites"]
+    assert changes["removed"] == []
+    assert len(changes["added"]) == 1
+    assert changes["added"][0]["caller"]["source"]["relative"] == "a.py"
+
+
+def test_external_call_evidence_is_portable_across_checkouts_and_line_moves(tmp_path: Path) -> None:
+    graphs = []
+    for checkout, prefix in (("before", ""), ("after", "\n\n")):
+        root = tmp_path / checkout
+        root.mkdir()
+        (root / "b.py").write_text(prefix + "import os\ndef run(): return os.getcwd()\n")
+        graphs.append(QueryEngine.from_directory(str(root))._store._graph)
+    assert diff_evidence(*graphs)["call_sites"] == {"added": [], "removed": []}
+
+
+def test_earlier_external_callers_preserve_named_root_proxy_bindings(tmp_path: Path) -> None:
+    graphs = []
+    for checkout in ("before", "after"):
+        roots = []
+        for name in ("app", "dep"):
+            root = tmp_path / checkout / name
+            root.mkdir(parents=True)
+            (root / "b.py").write_text("import os\ndef run(): return os.getcwd()\n")
+            if checkout == "after" and name == "app":
+                (root / "a.py").write_text("import os\ndef run(): return os.getcwd()\n")
+            roots.append(SourceRoot(str(root), name))
+        graphs.append(
+            QueryEngine.from_directory(
+                roots[0].path, source_policy=SourcePolicy(tuple(roots))
+            )._store._graph
+        )
+    changes = diff_evidence(*graphs)["call_sites"]
+    assert changes["removed"] == []
+    assert len(changes["added"]) == 1
+    added = changes["added"][0]
+    assert added["caller"]["source"] == {"root": "app", "relative": "a.py"}
+    assert added["bindings"][0]["target"]["proxy"] == "app::proxy.unresolved:os.getcwd"
+
+
+def test_changed_external_import_binding_remains_visible_with_identical_call_syntax(
+    tmp_path: Path,
+) -> None:
+    graphs = []
+    for checkout, target in (("before", "getcwd"), ("after", "getpid")):
+        root = tmp_path / checkout
+        root.mkdir()
+        (root / "app.py").write_text(
+            f"from os import {target} as external\ndef run(): return external()\n"
+        )
+        graphs.append(QueryEngine.from_directory(str(root))._store._graph)
+    changes = diff_evidence(*graphs)["call_sites"]
+    assert len(changes["added"]) == len(changes["removed"]) == 1
+    assert changes["added"][0]["syntax"] == changes["removed"][0]["syntax"] == "external()"
+    assert changes["added"][0]["bindings"][0]["target"]["name"] == "os.getpid"
+    assert changes["removed"][0]["bindings"][0]["target"]["name"] == "os.getcwd"
+
+
+@pytest.mark.parametrize(
+    ("old_id", "new_id"),
+    [
+        ("proxy.unresolved:external", "proxy.external:external"),
+        ("proxy.unresolved:a_.c:external", "proxy.unresolved:b_.c:external"),
+        ("proxy.unresolved:file@7_.c:external", "proxy.unresolved:file@8_.c:external"),
+        ("app::proxy.unresolved:external", "dep::proxy.unresolved:external"),
+    ],
+)
+def test_proxy_bindings_retain_category_module_and_named_root_scope(
+    tmp_path: Path, old_id: str, new_id: str
+) -> None:
+    before = _engine(tmp_path / "source", calls=1)._store._graph
+    site = next(iter(before.call_sites.values()))
+    proxy = CodeUnit(
+        old_id,
+        "external",
+        NodeKind.PROXY,
+        site.location,
+        origin=NodeOrigin.PROXY,
+        attributes=(("raw_symbol", "external"),),
+    )
+    before.nodes[old_id] = proxy
+    before.edges = [
+        replace(edge, target_id=old_id) if edge.location == site.location else edge
+        for edge in before.edges
+    ]
+    after = deepcopy(before)
+    after.nodes.pop(old_id)
+    after.nodes[new_id] = replace(proxy, id=new_id)
+    after.edges = [
+        replace(edge, target_id=new_id) if edge.location == site.location else edge
+        for edge in after.edges
+    ]
+    changes = diff_evidence(before, after)["call_sites"]
+    assert len(changes["added"]) == len(changes["removed"]) == 1
+    assert changes["added"][0]["bindings"] != changes["removed"][0]["bindings"]
+
+
+def test_c_family_external_targets_keep_their_module_scope(tmp_path: Path) -> None:
+    for name in ("a.c", "b.c"):
+        (tmp_path / name).write_text("int caller(void) { return missing(); }\n")
+    graph = QueryEngine.from_directory(str(tmp_path), language="c")._store._graph
+    calls = diff_evidence(CodeGraph(), graph)["call_sites"]["added"]
+    assert len(calls) == 2
+    assert {call["bindings"][0]["target"]["proxy"] for call in calls} == {
+        "proxy.unresolved:a_.c:missing",
+        "proxy.unresolved:b_.c:missing",
+    }
 
 
 def test_imported_producer_attribution_remains_visible_in_evidence_diffs(tmp_path: Path) -> None:

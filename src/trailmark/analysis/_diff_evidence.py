@@ -20,8 +20,8 @@ from trailmark.models.constraints import (
 from trailmark.models.edges import CodeEdge, EdgeKind
 from trailmark.models.entrypoints import EntrypointEvidence
 from trailmark.models.graph import CodeGraph
-from trailmark.models.nodes import SourceLocation
-from trailmark.models.source_paths import source_path_key
+from trailmark.models.nodes import CodeUnit, NodeKind, NodeOrigin, SourceLocation
+from trailmark.models.source_paths import SourcePathIndex
 
 type _Record = tuple[dict[str, Any], SourceLocation | None]
 type _Value = None | bool | int | float | str | list[_Value] | dict[str, _Value]
@@ -97,9 +97,23 @@ def _positionless(local: str, source_name: str) -> str:
     return re.sub(pattern, "", local)
 
 
+def _proxy_identity(unit: CodeUnit) -> dict[str, Any]:
+    """Keep a proxy's full scope rather than the location of its first caller."""
+    attributes = dict(unit.attributes)
+    return {
+        "proxy": unit.id,
+        "kind": unit.kind.value,
+        "origin": unit.origin.value,
+        "name": unit.name,
+        "proxy_kind": attributes.get("proxy_kind"),
+        "raw_symbol": attributes.get("raw_symbol"),
+    }
+
+
 class _Context:
     def __init__(self, graph: CodeGraph) -> None:
         self.graph = graph
+        self._source_paths = SourcePathIndex(graph)
         self._sources: dict[str, dict[str, str]] = {}
         self.nodes = self._node_identities()
         self.bindings: dict[tuple[str, SourceLocation | None], list[CodeEdge]] = defaultdict(list)
@@ -116,7 +130,7 @@ class _Context:
         if path in self._sources:
             return self._sources[path]
         try:
-            root, relative = source_path_key(self.graph, path)
+            root, relative = self._source_paths.key(path)
         except ValueError:
             result = {"unresolved": path}
         else:
@@ -143,18 +157,21 @@ class _Context:
             ),
         )
         for unit in units:
-            source = self.source(unit.location.file_path)
-            local = unit.id.removeprefix(f"{source.get('root', '')}::")
-            local_name = local.partition(":")[2] or local
-            owner, separator, member = local_name.rpartition(".")
-            parent = names.get((unit.location.file_path, owner))
-            name = (
-                parent + separator + _positionless(member, unit.name)
-                if parent is not None
-                else _positionless(local_name, unit.name)
-            )
-            names[unit.location.file_path, local_name] = name
-            identity = {"source": source, "name": name}
+            if unit.kind == NodeKind.PROXY or unit.origin == NodeOrigin.PROXY:
+                identity = _proxy_identity(unit)
+            else:
+                source = self.source(unit.location.file_path)
+                local = unit.id.removeprefix(f"{source.get('root', '')}::")
+                local_name = local.partition(":")[2] or local
+                owner, separator, member = local_name.rpartition(".")
+                parent = names.get((unit.location.file_path, owner))
+                name = (
+                    parent + separator + _positionless(member, unit.name)
+                    if parent is not None
+                    else _positionless(local_name, unit.name)
+                )
+                names[unit.location.file_path, local_name] = name
+                identity = {"source": source, "name": name}
             key = _key(identity)
             counts[key] += 1
             identities[unit.id] = {**identity, "occurrence": counts[key]}

@@ -103,5 +103,6 @@ markers = [
 ]
 
 [tool.pytest-gremlins]
-# A surviving mutant runs the full suite; allow for four concurrent subprocesses.
-mutant_timeout = 240
+# A surviving mutant runs the full suite alongside three other subprocesses.
+# The plugin gives its neutral timeout control half this budget.
+mutant_timeout = 600
