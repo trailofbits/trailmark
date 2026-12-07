@@ -646,7 +646,7 @@ r.GET("/ping", pingHandler)
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
 - **Pattern:** `\b(\w+)\.(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|Any)\s*\(\s*"[^"]+"\s*,\s*(\w+)` — third capture is the handler.
 - **Gotcha:** shape collides with test helpers and generic methods; narrow by import set (`github.com/gin-gonic/gin`, `github.com/go-chi/chi`, `github.com/labstack/echo`).
-- **Source:** <https://gin-gonic.com/docs/>, <https://github.com/go-chi/chi>, <https://echo.labstack.com/>
+- **Source:** <https://gin-gonic.com/en/docs/>, <https://github.com/go-chi/chi>, <https://echo.labstack.com/>
 
 ### gRPC server
 
