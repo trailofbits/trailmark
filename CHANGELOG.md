@@ -4,20 +4,42 @@
 
 ### Added
 
+- Record source-bound argument claims and summarize callee parameters under
+  explicit assumptions with `constraint_summary()`. Inspect per-call contributions,
+  evidence gaps, and proposed assumptions; follow explicit parameter transfers
+  through bounded wrappers. See [constraint annotations](docs/constraints.md).
+- Compare summaries with `constraint_entails()`, returning `yes`, `no`, or
+  `unknown`. Save typed parameter policies with `annotate_precondition()` and
+  inspect per-call results with `check_preconditions()` through the Python API.
+- Import, list, summarize, and export portable claim files with the stateless
+  `trailmark constraints` commands. Import reports duplicates, stale claims, and
+  inactive orphan candidates while retaining producer attribution.
+- Inspect operand syntax and target bindings with `call_sites()`. Review incoming
+  calls, callable references, heuristic candidates, and declared PHP method
+  visibility with `caller_inventory()`, without assuming caller completeness.
+- Query frontend evidence capabilities with `constraint_support()`. Conservative
+  signature binding covers Python, PHP, C, Go, Rust, Java, Solidity, JavaScript,
+  and TypeScript; unsupported forms retain explicit gaps.
 - Select optional parser backends per language with `--parser` or the Python API.
-  Installed plugins remain inactive until selected. See [parser plugins](docs/plugins.md).
-- Manage portable claims with `trailmark constraints`. Inspect per-call gaps,
-  summarize wrappers, and check explicit preconditions. See [constraint annotations](docs/constraints.md).
-- Save full snapshots with `analyze --snapshot`, then diff snapshots, source trees,
-  or revisions. Add `--preanalysis` to include derived evidence.
-- Use conservative constraint binding for C, Go, Rust, Java, Solidity,
-  JavaScript, TypeScript, and supported PHP methods.
+  Pass backend-specific options with `--parser-options`. The versioned plugin
+  interface replaces existing frontends; installed plugins remain inactive until
+  selected. See [parser plugins](docs/plugins.md).
+- Save full snapshots with `analyze --snapshot`, optionally including derived
+  evidence with `--preanalysis`. Diff snapshots, source directories, or Git
+  revisions, applying source filters independently to each source input.
+- Compare annotations and typed policies, call operands and bindings, diagnostics,
+  entrypoint evidence, and named subgraphs in diffs. Preserve repeated call
+  occurrences and imported claim provenance. See [evidence diffs](docs/python-api.md#diff-and-export).
 - See analysis progress in the terminal; use `--no-progress` to silence it.
 
 ### Changed
 
-- Reuse claims after unrelated source edits; changed calls and signatures still
-  require review.
+- Track claim freshness with source-local dependency digests. Unrelated source
+  edits preserve matching claims; changed calls, bindings, signatures, or cited
+  evidence require review.
+- Allow tree-sitter 0.27.
+- Use the focused test pool by default for mutation campaigns, with full-pool
+  comparison audits. See [mutation testing](CONTRIBUTING.md#mutation-testing).
 
 ### Fixed
 
@@ -25,21 +47,32 @@
   and split conditional braces. Recovered calls retain uncertainty and diagnostics.
 - Correct C++ call ownership through forward declarations and anonymous namespaces,
   and retain struct inheritance.
+- Repair Nix builds and load bundled grammars from their installed library paths.
+- Keep constraint guide examples runnable in reading order and clarify parser
+  plugin evidence limits and source-verified snapshot requirements.
 
 ### Performance
 
-- Reduce parsing work without changing graph output (#231, #232, #234, #235, #237).
-  Set `TRAILMARK_JOBS` to enable parallel C++ parsing.
+- Reduce repeated C++ parsing and body traversal, narrow callable and entrypoint
+  lookups, and speed up proxy construction, graph records, and graph indexing.
+- Set `TRAILMARK_JOBS` to a worker count or `auto` to enable parallel C++ parsing;
+  serial parsing remains the default. See [parallel parsing](docs/python-api.md#parallel-parsing).
 
 ### Upgrade notes
 
 - Rebuild C-family graphs and refresh IDs in configs, queries, and annotations:
-  directory module IDs now include filename extensions.
+  directory module IDs now include escaped filename extensions, and C++ qualified
+  declaration IDs replace `::` with `.`. Old IDs are not aliases for the new IDs.
+  Refresh native-binary source mappings as well. See [node IDs](docs/graph-model.md#node-ids).
 - Rebuild older full snapshots with 0.10.0. Snapshot format 2 requires an exact
   Trailmark version match.
-- Update strict diff-JSON validators to accept the new evidence sections.
-- Imported claim sidecars retain asserted evidence. Review their assumptions,
-  stale records, and orphan candidates before using summaries.
+- Update strict diff-JSON validators to accept `annotations`, `call_sites`,
+  `parse_diagnostics`, `entrypoint_evidence`, and `subgraphs`.
+- Imported claim sidecars retain attribution but load as `asserted`. Review their
+  assumptions, stale records, and inactive orphan candidates before using summaries;
+  importing does not accept the saved assumptions automatically.
+- Python scripts using parallel C++ parsing with `spawn` need an
+  `if __name__ == "__main__":` guard; see the parallel-parsing guide above.
 
 ## 0.9.1 (2026-11-24)
 
