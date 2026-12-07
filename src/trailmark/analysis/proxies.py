@@ -103,27 +103,33 @@ def _materialize_unresolved_calls(graph: CodeGraph) -> None:
     """Rewrite dangling call targets to proxy nodes so traversals retain them."""
     staged = CodeGraph(nodes=graph.nodes.copy(), root_path=graph.root_path)
     new_edges: list[CodeEdge] = []
-    escaped = _DescendingProxyEscape()
+    escaped = _DescendingProxyEscape(f"{_PROXY_MODULE}.unresolved:")
+    settled: dict[str, str] = {}
     for edge in graph.edges:
         if edge.kind != EdgeKind.CALLS or _bound_call_target(graph, edge):
             new_edges.append(edge)
             continue
 
-        symbol = _operator_symbol(edge.target_id) if graph.language == "haskell" else edge.target_id
-        proxy_id = f"{_PROXY_MODULE}.unresolved:{escaped(symbol)}"
-        existing = staged.nodes.get(proxy_id)
-        if existing is not None and not _same_proxy_identity(
-            existing, edge.target_id, "unresolved"
-        ):
-            digest = sha256(edge.target_id.encode("utf-8")).hexdigest()[:16]
-            proxy_id = f"{proxy_id}__{digest}"
-        _add_proxy_node(
-            staged,
-            proxy_id,
-            edge.target_id,
-            "unresolved",
-            edge.location,
-        )
+        proxy_id = settled.get(edge.target_id)
+        if proxy_id is None:
+            symbol = (
+                _operator_symbol(edge.target_id) if graph.language == "haskell" else edge.target_id
+            )
+            proxy_id = escaped(symbol)
+            existing = staged.nodes.get(proxy_id)
+            if existing is not None and not _same_proxy_identity(
+                existing, edge.target_id, "unresolved"
+            ):
+                digest = sha256(edge.target_id.encode("utf-8")).hexdigest()[:16]
+                proxy_id = f"{proxy_id}__{digest}"
+            _add_proxy_node(
+                staged,
+                proxy_id,
+                edge.target_id,
+                "unresolved",
+                edge.location,
+            )
+            settled[edge.target_id] = proxy_id
         new_edges.append(
             replace(
                 edge,
@@ -239,7 +245,8 @@ _SYMBOL_SPACES = bytes(byte if byte in _SYMBOL_BYTES else 32 for byte in range(2
 class _DescendingProxyEscape:
     """Reuse escaped prefixes when call targets arrive longest first."""
 
-    def __init__(self) -> None:
+    def __init__(self, prefix: str = "") -> None:
+        self.prefix = prefix
         self.raw = ""
         self.escaped = ""
         self.prefix_lengths: array[int] | None = None
@@ -255,11 +262,11 @@ class _DescendingProxyEscape:
                     self.prefix_lengths = _escaped_prefix_lengths(self.raw)
                 length = self.prefix_lengths[len(raw)]
                 if length:
-                    return self.escaped[:length]
+                    return self.escaped[: len(self.prefix) + length]
         else:
             self.descending = 0
         self.raw = raw
-        self.escaped = _escape_proxy_symbol(raw)
+        self.escaped = self.prefix + _escape_proxy_symbol(raw)
         self.prefix_lengths = None
         return self.escaped
 
