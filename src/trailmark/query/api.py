@@ -250,6 +250,35 @@ class QueryEngine:
             edge_kinds=kinds,
         )
 
+    def provisioning_paths_between(
+        self, source: str, target: str, *, max_depth: int = 20
+    ) -> list[dict[str, Any]]:
+        """Return source-located artifact-flow paths between two exact or named nodes."""
+        kinds = (
+            EdgeKind.PRODUCES,
+            EdgeKind.CONSUMED_BY,
+            EdgeKind.CONFIGURES,
+            EdgeKind.RENDERS,
+        )
+        paths = self.paths_between(source, target, max_depth=max_depth, edge_kinds=kinds)
+        graph = self._store._graph  # noqa: SLF001
+        evidence_by_pair: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for edge in graph.edges:
+            if edge.kind in kinds:
+                evidence_by_pair.setdefault((edge.source_id, edge.target_id), []).append(
+                    _edge_to_dict(edge)
+                )
+        result: list[dict[str, Any]] = []
+        for path in paths:
+            steps = []
+            for start, end in zip(path, path[1:], strict=False):
+                evidence = evidence_by_pair.get((start, end), [])
+                steps.append({"source": start, "target": end, "edges": evidence})
+            result.append(
+                {"nodes": [_unit_to_dict(graph.nodes[node_id]) for node_id in path], "steps": steps}
+            )
+        return result
+
     def connect_subgraphs(
         self,
         source: str,
@@ -967,10 +996,19 @@ def _edge_to_dict(edge: CodeEdge) -> dict[str, Any]:
     }
     if edge.attributes:
         result["attributes"] = _attributes_to_dict(edge.attributes)
-    if (
-        edge.kind in {EdgeKind.READS, EdgeKind.WRITES, EdgeKind.REFERENCES}
-        and edge.location is not None
-    ):
+    located_kinds = {
+        EdgeKind.READS,
+        EdgeKind.WRITES,
+        EdgeKind.REFERENCES,
+        EdgeKind.INCLUDES,
+        EdgeKind.NOTIFIES,
+        EdgeKind.PRODUCES,
+        EdgeKind.CONSUMED_BY,
+        EdgeKind.REMOVES,
+        EdgeKind.RENDERS,
+        EdgeKind.CONFIGURES,
+    }
+    if edge.kind in located_kinds and edge.location is not None:
         result["location"] = asdict(edge.location)
     return result
 

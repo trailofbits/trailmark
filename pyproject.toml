@@ -51,6 +51,7 @@ dependencies = [
     "tree-sitter-language-pack>=1.25.2,<2.0",
     "tree-sitter-sql>=0.3.13,<0.4",
     "rustworkx>=0.18.1,<1.0",
+    "pyyaml==6.0.4",
 ]
 
 [project.optional-dependencies]

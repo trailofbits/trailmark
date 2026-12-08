@@ -80,6 +80,7 @@ _PARSER_MAP: dict[str, tuple[str, str]] = {
     "tlaplus": ("trailmark.parsers.tlaplus", "TLAPlusParser"),
     "tamarin": ("trailmark.parsers.tamarin", "TamarinParser"),
     "proverif": ("trailmark.parsers.proverif", "ProVerifParser"),
+    "ansible": ("trailmark.parsers.ansible", "AnsibleParser"),
 }
 
 # Auto-detection uses unambiguous extensions. Explicit C/Objective-C parsers
@@ -134,6 +135,7 @@ _LANGUAGE_EXTENSIONS: dict[str, tuple[str, ...]] = {
     "tlaplus": (".tla",),
     "tamarin": (".spthy",),
     "proverif": (".pv", ".pvl"),
+    "ansible": (".yml", ".yaml", ".j2"),
 }
 
 _SUPPORTED_LANGUAGES = tuple(_PARSER_MAP.keys())
@@ -276,7 +278,9 @@ def _languages_for_paths(paths: list[str]) -> list[str]:
     found: set[str] = set()
     for path in paths:
         ext = _file_extension(path)
-        if ext in ext_to_language:
+        if ext in ext_to_language and (
+            ext_to_language[ext] != "ansible" or _is_ansible_source(path)
+        ):
             found.add(ext_to_language[ext])
 
     return [lang for lang in _LANGUAGE_EXTENSIONS if lang in found]
@@ -352,7 +356,11 @@ def _parse_and_merge(
     paths = walk_source_files(path, all_extensions) if selected_files is None else selected_files
     for file_path in paths:
         suffix = _file_extension(file_path)
-        candidates = [lang for lang in languages if suffix in extensions[lang]]
+        candidates = [
+            lang
+            for lang in languages
+            if suffix in extensions[lang] and (lang != "ansible" or _is_ansible_source(file_path))
+        ]
         if not candidates:
             continue
         # Headers are inspected once. Keep Objective-C's existing precedence;
@@ -437,7 +445,14 @@ def _finish_source_manifest(
     for file in cast(list[dict[str, str]], manifest["files"]):
         if root_name is not None and file["root"] != root_name:
             continue
-        if file["status"] == "inspected" and _file_extension(file["path"]) not in extensions:
+        supported = _file_extension(file["path"]) in extensions
+        if (
+            supported
+            and "ansible" in languages
+            and _file_extension(file["path"]) in {".yml", ".yaml", ".j2"}
+        ):
+            supported = _is_ansible_source(file["path"])
+        if file["status"] == "inspected" and not supported:
             file["status"], file["reason"] = "unparsed", "unsupported_extension"
     for root in cast(list[dict[str, object]], manifest["roots"]):
         counts: dict[str, int] = {}
@@ -597,9 +612,15 @@ def _detect_file_language(path: Path) -> str | None:
     if ext == ".v":
         return None
     for language, exts in _LANGUAGE_EXTENSIONS.items():
-        if ext in exts:
+        if ext in exts and (language != "ansible" or _is_ansible_source(str(path))):
             return language
     return None
+
+
+def _is_ansible_source(path: str) -> bool:
+    from trailmark.parsers.ansible.discovery import is_ansible_source
+
+    return is_ansible_source(path)
 
 
 def _file_extension(name: str) -> str:

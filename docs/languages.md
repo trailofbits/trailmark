@@ -55,11 +55,32 @@ header handling, and cross-file linking are in [Graph model](graph-model.md).
 | Thrift | `.thrift` | `thrift` | services, functions, structs, fields, enums |
 | GraphQL | `.graphql`, `.gql`, `.graphqls` | `graphql` | object types, root operations, fields, enums |
 | SQL | `.sql` | `sql` | schemas, tables, views, functions, procedures |
+| Ansible | `.yml`, `.yaml`, `.j2` | `ansible` | plays, roles, tasks, templates, local imports, selected artifact flows and Jinja references |
 
 Pass `--language auto` to detect languages, or a comma-separated list such as
 `--language python,rust`. See [Language details](#language-details) for Rust and
 Verus scoping, Solidity storage access, header handling, and other per-language
 behavior.
+
+## Ansible
+
+Ansible detection selects conventional files under `roles/` and `playbooks/`,
+plus YAML files with playbook markers. It does not claim all YAML as Ansible.
+Explicit `parse_file(..., language="ansible")` accepts a standalone YAML or
+Jinja file. Files ignored by automatic detection remain visible in the source
+manifest as unparsed.
+
+The frontend records play and task structure, local static imports, handler
+notifications, and source-located artifact operations for selected file and
+`community.crypto` modules. Template analysis recognizes Jinja variable reads
+and `lookup('file', ...)` and `lookup('template', ...)` references without
+rendering. Register-result loops have an inferred link to their producer.
+Artifact identities combine a symbolic path with a host context. Static play
+and delegation ancestry can refine that context; variable-driven host selection,
+dynamic imports, unknown modules, arbitrary filters, and runtime task results
+remain unresolved. A graph describes checked-in provisioning instructions, not
+an executed playbook or deployed state. `--strict` rejects unresolved imports
+and YAML syntax errors. It does not evaluate or store key or passphrase contents.
 
 C, C++, and Objective-C directory node IDs always retain escaped filename
 extensions, and C++ qualified declaration IDs use `.`; see the

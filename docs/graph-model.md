@@ -138,6 +138,13 @@ stay unverified. JSON exports retain these profiles alongside nonempty events.
 | `procedure` | SQL procedures |
 | `proxy` | Placeholders for unresolved or external call targets |
 | `binary_region` | Selected executable ranges without established function boundaries |
+| `play` | Ansible play declaration |
+| `role` | Ansible role selected by a play or import |
+| `task` | Ansible task occurrence |
+| `handler` | Ansible handler task |
+| `artifact` | Symbolic file artifact with host context |
+| `config_variable` | Ansible variable declaration or unresolved reference |
+| `config_template` | Ansible Jinja template file |
 
 ## Node origins
 
@@ -164,6 +171,13 @@ stay unverified. JSON exports retain these profiles alongside nonempty events.
 | `corresponds_to` | Source node &rarr; matching binary function/region, SQL routine/view &rarr; dependency, or formal signature &rarr; implementation |
 | `resolves_to` | Reserved; no built-in pass emits it, but `.trailmark/links.toml` may declare it |
 | `specializes` | Reserved; no built-in pass emits it, but `.trailmark/links.toml` may declare it |
+| `includes` | Ansible task or play &rarr; imported file or role; Jinja template &rarr; included template |
+| `notifies` | Ansible task &rarr; handler |
+| `produces` | Ansible task &rarr; artifact or registered result |
+| `consumed_by` | Artifact or registered result &rarr; Ansible task or template |
+| `removes` | Ansible task &rarr; artifact selected for deletion |
+| `renders` | Jinja template &rarr; Ansible template task |
+| `configures` | Variable definition or reference &rarr; use in an Ansible template or task |
 
 Reachability queries (`ancestors_of`, `reachable_from`, path queries) follow
 only `calls` edges unless a method takes an `edge_kinds` argument.

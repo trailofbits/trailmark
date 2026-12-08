@@ -7,6 +7,10 @@ Trailmark turns source code into graphs of functions, types, calls, and other
 relationships. It provides a foundation for agentic skills that review code,
 analyze security, and generate tests.
 
+Ansible projects can also be mapped as plays, tasks, templates, and selected
+file-provisioning relationships. See the [language guide](https://github.com/trailofbits/trailmark/blob/main/docs/languages.md#ansible)
+for the static-analysis limits.
+
 Use the CLI or Python API to find entrypoints, trace call paths, and compare
 revisions. Edges retain their confidence, and unresolved calls stay visible.
 

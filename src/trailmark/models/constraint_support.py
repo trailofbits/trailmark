@@ -53,7 +53,7 @@ _SYNTAX_LANGUAGES = frozenset(
 _DECLARATIVE_LANGUAGES = frozenset(
     {"proto", "thrift", "graphql", "rocq", "tlaplus", "tamarin", "proverif"}
 )
-CONSTRAINT_LANGUAGES = _SYNTAX_LANGUAGES | _DECLARATIVE_LANGUAGES | {"sql"}
+CONSTRAINT_LANGUAGES = _SYNTAX_LANGUAGES | _DECLARATIVE_LANGUAGES | {"sql", "ansible"}
 
 
 @dataclass(frozen=True)
@@ -68,6 +68,15 @@ class ConstraintSupport:
 
 def constraint_support_for(language: str) -> ConstraintSupport:
     language = "c_sharp" if language == "csharp" else language
+    if language == "ansible":
+        return ConstraintSupport(
+            language,
+            "not_applicable",
+            "not_applicable",
+            "not_applicable",
+            "not_applicable",
+            "Ansible task arguments are configuration, not callable operand evidence.",
+        )
     if language in _DECLARATIVE_LANGUAGES:
         return ConstraintSupport(
             language,

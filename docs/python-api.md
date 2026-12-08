@@ -170,6 +170,7 @@ them does not change the graph.
 | `ancestors_of(name, *, edge_kinds=("calls",))` | Nodes that transitively reach `name` through selected edges (upward slice) |
 | `reachable_from(name, *, edge_kinds=("calls",))` | Nodes transitively reachable from `name` through selected edges |
 | `paths_between(src, dst, *, max_depth=20, edge_kinds=("calls",))` | Paths from `src` to `dst`, as lists of node IDs |
+| `provisioning_paths_between(source, target, *, max_depth=20)` | Ansible artifact-flow paths with each hop's typed, source-located edge evidence |
 | `entrypoint_paths_to(name, max_depth=20)` | Call paths from any detected entrypoint to `name` |
 
 Transitive queries follow `calls` edges by default. The `edge_kinds` tuple on
@@ -183,6 +184,10 @@ both relationships. An empty tuple traverses no edges; invalid kinds raise
 Path queries return distinct node-ID sequences. `max_depth` is the maximum edge
 count (default 20) and must be positive; zero or a negative value raises
 `ValueError`. A path from a node to itself returns `[]`.
+`provisioning_paths_between` follows `produces`, `consumed_by`, `configures`,
+and `renders` edges. Each result contains `nodes` and `steps`; a step retains
+all matching source edges, including confidence and source location. Use exact
+IDs when task names or artifact paths are ambiguous.
 
 ### Attack surface and complexity
 
