@@ -5,10 +5,29 @@ from tree_sitter import Node, Parser
 from tree_sitter_language_pack import get_language
 
 from tests.parse_work import count_work
-from trailmark.parsers._binding_index import binding_scope, capture_nodes, index_tree
+from trailmark.parsers._binding_index import (
+    binding_scope,
+    capture_nodes,
+    child_syntax_nodes,
+    index_tree,
+)
 from trailmark.parsers.cpp.parser import CppParser
 
 _TYPES = frozenset({"compound_statement", "call_expression"})
+
+
+@binding_scope
+def _function_names(frontend: CppParser, root: Node) -> list[Node]:
+    return child_syntax_nodes(
+        root, "identifier", frozenset({"function_declarator", "missing_grammar_node"})
+    )
+
+
+@pytest.mark.mutation_fast
+def test_child_captures_use_named_parents_and_ignore_absent_grammar_nodes() -> None:
+    frontend = CppParser()
+    root = frontend._parser.parse(b"void first(int argument){} void second(){}").root_node
+    assert [node.text for node in _function_names(frontend, root)] == [b"first", b"second"]
 
 
 @binding_scope

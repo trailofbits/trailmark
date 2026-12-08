@@ -25,6 +25,7 @@ def test_records_parameters_and_private_local_operators(tmp_path: Path) -> None:
     assert dict(helper.attributes)["private"] is True
     function = next(n for n in graph.nodes.values() if n.name == "F")
     assert [p.name for p in function.parameters] == ["n"]
+    assert "private" not in dict(function.attributes)
     pairs = {
         (graph.nodes[e.source_id].name, graph.nodes[e.target_id].name)
         for e in graph.edges

@@ -184,6 +184,13 @@ def test_sway_generic_impl_owners() -> None:
 
 
 @pytest.mark.mutation_fast
+def test_sway_abi_declarations_keep_ordinary_helpers_separate() -> None:
+    graph = parse_directory(str(FIXTURES / "sway/abi_only"), language="sway")
+    assert dict(graph.nodes["main:helper"].attributes)["sway_abi"] is False
+    assert dict(graph.nodes["main:Wallet.deposit"].attributes)["sway_abi"] is True
+
+
+@pytest.mark.mutation_fast
 def test_func_method_variants_and_lexical_callbacks() -> None:
     graph = parse_file(str(FIXTURES / "func/methods.fc"), "func")
 

@@ -429,6 +429,12 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("CONTRIBUTING.md", "tests.benchmark_mutations --workers=4 --repeat=3"),
     ("CONTRIBUTING.md", "Mutation campaigns use the fast pool by default"),
     ("CONTRIBUTING.md", "--allow-coverage-reference"),
+    ("CONTRIBUTING.md", "--max-lost-kill-percent=0"),
+    ("CONTRIBUTING.md", "up to 1% of the full reference's kills"),
+    ("CONTRIBUTING.md", "Extra candidate kills do not offset lost kills"),
+    ("CONTRIBUTING.md", "including dataclass fields and function defaults"),
+    ("CONTRIBUTING.md", "work counters use Python's monitoring API alongside coverage"),
+    ("CONTRIBUTING.md", "Standard native tool names are discovered on `PATH`"),
     ("CONTRIBUTING.md", "weekly on Monday at 06:00 UTC"),
     ("CONTRIBUTING.md", "Pull requests run one mutation campaign, using the fast pool"),
     # CLI output streams

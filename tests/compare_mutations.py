@@ -107,8 +107,11 @@ def compare(
     *,
     root: Path | None = None,
     require_full_reference: bool = True,
+    max_lost_kill_percent: float = 1.0,
 ) -> dict[str, Any]:
     """Report every difference, rejecting incomparable sources and test inputs."""
+    if not 0 <= max_lost_kill_percent <= 100:
+        raise ValueError("Maximum lost-kill percentage must be between 0 and 100")
     before, full = load_campaign(reference)
     after, fast = load_campaign(candidate)
     for key in ("inputs", "sources", "targets", "tests", "runner", "pytest_gremlins", "workers"):
@@ -146,11 +149,16 @@ def compare(
         for key, row in sorted(full.items())
         if row["status"] != fast[key]["status"]
     ]
+    reference_kills = sum(row["status"] == "zapped" for row in full.values())
+    lost_kills = sum(row["reference"] == "zapped" for row in differences)
     return {
         "mutants": len(full),
-        "reference_kills": sum(row["status"] == "zapped" for row in full.values()),
+        "reference_kills": reference_kills,
         "candidate_kills": sum(row["status"] == "zapped" for row in fast.values()),
-        "lost_kills": sum(row["reference"] == "zapped" for row in differences),
+        "lost_kills": lost_kills,
+        "lost_kill_percent": 100 * lost_kills / reference_kills if reference_kills else 0.0,
+        "max_lost_kill_percent": max_lost_kill_percent,
+        "passed": 100 * lost_kills <= reference_kills * max_lost_kill_percent,
         "differences": differences,
     }
 
@@ -159,6 +167,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path)
     parser.add_argument("candidate", type=Path)
+    parser.add_argument(
+        "--max-lost-kill-percent",
+        type=float,
+        default=1.0,
+        help="Accept at most this percentage of the reference kills being lost (default: 1)",
+    )
     parser.add_argument(
         "--allow-coverage-reference",
         action="store_true",
@@ -170,11 +184,12 @@ def main() -> int:
             args.reference,
             args.candidate,
             require_full_reference=not args.allow_coverage_reference,
+            max_lost_kill_percent=args.max_lost_kill_percent,
         )
     except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.exit(1, f"Mutation comparison failed: {exc}\n")
     print(json.dumps(result, indent=2))
-    return int(bool(result["lost_kills"]))
+    return int(not result["passed"])
 
 
 if __name__ == "__main__":

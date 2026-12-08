@@ -26,6 +26,7 @@ pytestmark = pytest.mark.mutation_infrastructure
         ("parsers/python/parser.py", "test_python_parser.py"),
         ("parsers/_common.py", "test_common_parser.py"),
         ("models/nodes.py", "test_models.py"),
+        ("models/_fast_init.py", "test_fast_init.py"),
         ("models/snapshot.py", "test_snapshots.py"),
         ("models/binary.py", "test_binary_models.py"),
         ("storage/graph_store.py", "test_storage.py"),

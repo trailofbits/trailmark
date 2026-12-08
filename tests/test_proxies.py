@@ -14,6 +14,7 @@ from trailmark.analysis.proxies import (
     _callable_owner,
     _DescendingProxyEscape,
     _escape_proxy_symbol,
+    _escaped_prefix_lengths,
     ensure_proxy_nodes,
 )
 from trailmark.models.edges import CodeEdge, EdgeKind
@@ -24,6 +25,7 @@ from trailmark.parse import parse_directory
 _LOCATION = SourceLocation("app.py", 1, 3)
 
 
+@pytest.mark.mutation_fast
 @pytest.mark.parametrize(
     "symbol",
     [
@@ -31,6 +33,8 @@ _LOCATION = SourceLocation("app.py", 1, 3)
         " \t\n ",
         "a! b",
         "!a!!b!",
+        "!!!",
+        "λx",
         "a\x00b\x1fc",
         "a\u00a0b\u2003c",
         'call("x").value(1)',
@@ -43,20 +47,27 @@ def test_proxy_symbol_escaping_preserves_existing_ids(symbol: str) -> None:
     assert _escape_proxy_symbol(symbol) == expected
 
 
+@pytest.mark.mutation_fast
 @settings(max_examples=150)
 @given(st.text(alphabet="aB_:+!() \t\n\u00a0\u2003\x00", max_size=80))
 def test_descending_proxy_escape_matches_full_escape(symbol: str) -> None:
     escape = _DescendingProxyEscape()
+    lengths = _escaped_prefix_lengths(symbol)
     for end in range(len(symbol), -1, -1):
-        assert escape(symbol[:end]) == _escape_proxy_symbol(symbol[:end])
+        prefix = symbol[:end]
+        expected = re.sub(r"[^0-9A-Za-z_.@$:-]+", "_", re.sub(r"\s+", "_", prefix.strip()))
+        assert escape(prefix) == (expected or "unknown")
+        assert lengths[end] == len(expected)
     assert escape("unrelated!") == _escape_proxy_symbol("unrelated!")
 
 
-def test_descending_proxy_escape_reuses_long_prefixes() -> None:
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("prefix", ["", "proxy:external:"])
+def test_descending_proxy_escape_reuses_long_prefixes(prefix: str) -> None:
     symbol = "call(" + ("a! \u00a0()" * 250)
-    escape = _DescendingProxyEscape()
+    escape = _DescendingProxyEscape(prefix)
     for end in range(len(symbol), 1024, -11):
-        assert escape(symbol[:end]) == _escape_proxy_symbol(symbol[:end])
+        assert escape(symbol[:end]) == prefix + _escape_proxy_symbol(symbol[:end])
     assert escape.prefix_lengths is not None
 
 

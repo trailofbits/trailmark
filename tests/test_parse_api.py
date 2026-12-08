@@ -8,6 +8,7 @@ import pytest
 
 from trailmark.models.nodes import NodeKind
 from trailmark.parse import (
+    _get_parser,
     detect_languages,
     parse_directory,
     parse_file,
@@ -16,6 +17,12 @@ from trailmark.parse import (
 
 
 class TestSupportedLanguages:
+    @pytest.mark.mutation_fast
+    @pytest.mark.parametrize("language", supported_languages())
+    def test_frontend_reports_its_registered_language(self, language: str) -> None:
+        expected = "csharp" if language == "c_sharp" else language
+        assert _get_parser(language).language == expected
+
     def test_includes_common_languages(self) -> None:
         languages = supported_languages()
         assert isinstance(languages, tuple)

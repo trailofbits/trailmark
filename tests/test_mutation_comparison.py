@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from pytest_gremlins.instrumentation.transformer import transform_source
 
-from tests.compare_mutations import compare
+from tests.compare_mutations import compare, main
 from tests.mutation_inventory import inventory
 from tests.run_mutations import RUNNER, VERSION
 
@@ -22,7 +22,10 @@ pytestmark = pytest.mark.mutation_infrastructure
 
 @pytest.fixture
 def reports(tmp_path: Path) -> tuple[Path, Path, Path]:
-    source = "def checked(value):\n    return value > 0\n"
+    return _reports(tmp_path, "def checked(value):\n    return value > 0\n")
+
+
+def _reports(tmp_path: Path, source: str) -> tuple[Path, Path, Path]:
     target = tmp_path / "target.py"
     target.write_text(source)
     gremlins, _ = transform_source(source, str(target))
@@ -59,6 +62,82 @@ def reports(tmp_path: Path) -> tuple[Path, Path, Path]:
             json.dumps({"results": rows, "summary": {"total": len(rows), "zapped": len(rows)}})
         )
     return tmp_path, tmp_path / "full", tmp_path / "fast"
+
+
+def _survive(directory: Path, indices: list[int]) -> None:
+    path = directory / "gremlins.json"
+    report = json.loads(path.read_text())
+    for index in indices:
+        report["results"][index]["status"] = "survived"
+    report["summary"] = {
+        "total": len(report["results"]),
+        **Counter(row["status"] for row in report["results"]),
+    }
+    path.write_text(json.dumps(report))
+
+
+@pytest.mark.parametrize(("lost", "passed"), [(0, True), (1, True), (2, False)])
+def test_one_percent_loss_budget_includes_the_boundary(
+    tmp_path: Path, lost: int, passed: bool
+) -> None:
+    root, full, fast = _reports(
+        tmp_path, "\n".join(f"def checked_{i}():\n    return True\n" for i in range(50))
+    )
+    _survive(fast, list(range(lost)))
+    result = compare(full, fast, root=root)
+    assert result["reference_kills"] == 100
+    assert result["lost_kills"] == lost
+    assert result["lost_kill_percent"] == lost
+    assert result["passed"] is passed
+    assert compare(full, fast, root=root, max_lost_kill_percent=0)["passed"] is (lost == 0)
+
+
+def test_extra_kills_cannot_mask_losses_from_a_smaller_reference(tmp_path: Path) -> None:
+    root, full, fast = _reports(
+        tmp_path, "\n".join(f"def checked_{i}():\n    return True\n" for i in range(50))
+    )
+    _survive(full, [0])
+    _survive(fast, [1])
+    result = compare(full, fast, root=root)
+    assert result["reference_kills"] == result["candidate_kills"] == 99
+    assert result["lost_kills"] == 1
+    assert result["lost_kill_percent"] > 1
+    assert result["passed"] is False
+
+
+@pytest.mark.parametrize("limit", [-1, 101, float("nan"), float("inf")])
+def test_invalid_loss_budgets_are_rejected(reports: tuple[Path, Path, Path], limit: float) -> None:
+    root, full, fast = reports
+    with pytest.raises(ValueError, match="percentage"):
+        compare(full, fast, root=root, max_lost_kill_percent=limit)
+
+
+def test_no_reference_kills_has_no_loss(reports: tuple[Path, Path, Path]) -> None:
+    root, full, fast = reports
+    count = len(json.loads((full / "inventory.json").read_text()))
+    _survive(full, list(range(count)))
+    result = compare(full, fast, root=root)
+    assert result["reference_kills"] == result["lost_kills"] == 0
+    assert result["lost_kill_percent"] == 0
+    assert result["passed"] is True
+
+
+@pytest.mark.parametrize(("flags", "exit_code"), [([], 0), (["--max-lost-kill-percent=0"], 1)])
+def test_comparison_cli_applies_the_loss_budget(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flags: list[str],
+    exit_code: int,
+) -> None:
+    root, full, fast = _reports(
+        tmp_path, "\n".join(f"def checked_{i}():\n    return True\n" for i in range(50))
+    )
+    _survive(fast, [0])
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(sys, "argv", ["compare_mutations", str(full), str(fast), *flags])
+    assert main() == exit_code
+    assert json.loads(capsys.readouterr().out)["lost_kill_percent"] == 1
 
 
 def test_comparison_records_lost_kills(reports: tuple[Path, Path, Path]) -> None:
