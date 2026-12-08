@@ -3,12 +3,10 @@
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from types import FrameType
+from types import CodeType
 
 from trailmark.models import CodeGraph
 from trailmark.parse import parse_file
-
-type _Trace = Callable[[FrameType, str, object], _Trace | None]
 
 
 def count_work[T](operation: Callable[[], T], *, max_work: int | None = None) -> tuple[T, int]:
@@ -18,24 +16,41 @@ def count_work[T](operation: Callable[[], T], *, max_work: int | None = None) ->
     An optional work budget also bounds nonterminating Python traversals.
     """
     work = 0
+    monitoring = sys.monitoring
+    for tool_id in range(6):
+        if monitoring.get_tool(tool_id) is None:
+            monitoring.use_tool_id(tool_id, "trailmark-work")
+            break
+    else:
+        raise RuntimeError("No Python monitoring tool ID is available for work counting")
+    observed: set[CodeType] = set()
 
-    def count(frame: FrameType, event: str, argument: object) -> _Trace:
+    def count(code: CodeType, line: int) -> None:
         nonlocal work
-        if event == "line":
-            work += 1
-            if max_work is not None and work > max_work:
-                raise AssertionError(f"Application exceeded its {max_work} line-event work budget")
-        return count
+        work += 1
+        if max_work is not None and work > max_work:
+            raise AssertionError(f"Application exceeded its {max_work} line-event work budget")
 
-    def select(frame: FrameType, event: str, argument: object) -> _Trace | None:
-        return count if frame.f_globals.get("__name__", "").startswith("trailmark.") else None
+    def select(code: CodeType, offset: int) -> object:
+        if sys._getframe(1).f_globals.get("__name__", "").startswith("trailmark."):
+            observed.add(code)
+            monitoring.set_local_events(tool_id, code, monitoring.events.LINE)
+        return monitoring.DISABLE
 
-    previous = sys.gettrace()
     try:
-        sys.settrace(select)
+        monitoring.register_callback(tool_id, monitoring.events.PY_START, select)
+        monitoring.register_callback(tool_id, monitoring.events.PY_RESUME, select)
+        monitoring.register_callback(tool_id, monitoring.events.LINE, count)
+        monitoring.set_events(tool_id, monitoring.events.PY_START | monitoring.events.PY_RESUME)
         result = operation()
     finally:
-        sys.settrace(previous)
+        monitoring.set_events(tool_id, 0)
+        for code in observed:
+            monitoring.set_local_events(tool_id, code, 0)
+        monitoring.register_callback(tool_id, monitoring.events.PY_START, None)
+        monitoring.register_callback(tool_id, monitoring.events.PY_RESUME, None)
+        monitoring.register_callback(tool_id, monitoring.events.LINE, None)
+        monitoring.free_tool_id(tool_id)
     return result, work
 
 

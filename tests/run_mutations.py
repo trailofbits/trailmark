@@ -41,7 +41,7 @@ from tests.mutation_coverage import select_tests as coverage_tests
 from tests.mutation_order import prioritize_tests, relative_node_ids
 
 VERSION = "1.14.3"
-RUNNER = "trailmark-pytest-coverage-v10"
+RUNNER = "trailmark-pytest-coverage-v11"
 
 
 def parse_shard(value: str) -> tuple[int, int]:

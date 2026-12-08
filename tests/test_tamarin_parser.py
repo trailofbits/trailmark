@@ -40,6 +40,9 @@ def test_fact_arity_and_bare_constants(tmp_path: Path) -> None:
     )
     graph = parse_file(str(path), strict=True)
     assert {"F/1", "F/2"} <= {n.name for n in graph.nodes.values()}
+    constant = next(n for n in graph.nodes.values() if n.name == "x")
+    assert dict(constant.attributes)["builtin"] is False
+    assert dict(constant.attributes)["implicit"] is False
     assert (
         sum(
             e.kind == EdgeKind.REFERENCES and graph.nodes[e.target_id].name == "x"

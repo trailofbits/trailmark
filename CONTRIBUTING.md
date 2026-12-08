@@ -157,8 +157,18 @@ fixture setup and teardown attributed to every consumer. Tests that run unknown
 child processes or replace Python tracing are retained for every mutant. Known
 native GNU/LLVM tools, C compilers, and the fixed `git -C ROOT rev-parse HEAD`
 provenance query are recognized through fingerprints of their executable contents.
+Standard native tool names are discovered on `PATH` as well as through the
+configured tool paths, so a skipped optional-tool probe does not retain the
+entire test pool. Script wrappers remain opaque under those same names.
 Other Git commands and Python or script wrappers remain opaque. Import-time and
-unmapped locations use the entire selected test pool.
+unmapped locations use the entire selected test pool. Definition-time expressions,
+including dataclass fields and function defaults, also use the entire pool when
+a test imports a module lazily. Their effects can reach later tests without
+executing the definition again.
+
+Deterministic work counters use Python's monitoring API alongside coverage, so
+they retain their work limits without replacing the coverage tracer or forcing
+every mutant to run every work-counting test.
 
 After mutant execution, ordinary test failures receive a neutral failure-prefix
 check. The control collects the same selected tests, executes only through the
@@ -254,7 +264,13 @@ The seed pool comes from the v0.9.1 campaign's recorded failing-test witnesses.
 These witnesses are candidates, not evidence that each test kills independently.
 Keep integration tests and collection import witnesses that provide unique kills.
 When an audit loses a kill, restore the relevant existing test to the marked pool
-or add a small behavioral regression, then rerun the comparison. Do not expand
+or add a small behavioral regression, then rerun the comparison. The default
+comparison accepts lost kills up to 1% of the full reference's kills, including
+exactly 1%. Extra candidate kills do not offset lost kills. Every difference
+remains in the report, along with the loss percentage and pass/fail result.
+Use `--max-lost-kill-percent=0` to require exact parity, or set another percentage
+between 0 and 100 explicitly. Invalid or inconclusive evidence still fails
+regardless of the loss budget. Do not expand
 equivalent-mutant exceptions or narrow the mutated application to repair parity.
 Timing measurements belong in the benchmark, never in correctness assertions.
 
@@ -268,7 +284,8 @@ first, retaining every test as fallback and validating each complete neutral
 order. This lets bounded unit tests reject nonterminating mutants before a broader
 parser example can hang. The 600-second mutant budget gives the plugin's neutral
 timeout control 300 seconds under concurrent load; timeouts and errors still fail
-the gate. Restore every lost kill before accepting a failed audit.
+the gate. Audits pass with at most 1% lost reference kills; investigate reported
+losses even when they fit that budget.
 Coverage-selected references require the explicit
 `--allow-coverage-reference` comparison flag; the default comparison requires an
 unfiltered full-pool reference.

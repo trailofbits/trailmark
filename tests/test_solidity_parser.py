@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -94,6 +95,34 @@ def _parse_sample() -> tuple[SolidityParser, CodeGraph]:
         graph = parser.parse_file(f.name)
     os.unlink(f.name)
     return parser, graph
+
+
+@pytest.mark.mutation_fast
+def test_top_level_and_contract_types_retain_their_lexical_owner(tmp_path: Path) -> None:
+    path = tmp_path / "types.sol"
+    path.write_text(
+        "pragma solidity ^0.8.0;\n"
+        "struct Global { uint value; }\nenum Status { Ready, Done }\n"
+        "contract Owner { struct Local { uint value; } enum State { Ready, Done } }\n"
+    )
+    graph = SolidityParser().parse_file(str(path))
+    types = {
+        unit.name: unit
+        for unit in graph.nodes.values()
+        if unit.kind in {NodeKind.STRUCT, NodeKind.ENUM}
+    }
+    assert set(types) == {"Global", "Status", "Local", "State"}
+    owners = {
+        graph.nodes[edge.target_id].name: edge.source_id
+        for edge in graph.edges
+        if edge.kind == EdgeKind.CONTAINS and edge.target_id in {unit.id for unit in types.values()}
+    }
+    assert owners == {
+        "Global": "types",
+        "Status": "types",
+        "Local": "types:Owner",
+        "State": "types:Owner",
+    }
 
 
 class TestSolidityParserNodes:

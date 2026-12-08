@@ -32,6 +32,7 @@ def prioritize_tests(source: str, node_ids: list[str]) -> list[str]:
         preferred = ["test_declaration_identity.py"]
     elif "models" in parts:
         preferred = {
+            "_fast_init.py": ["test_fast_init.py", "test_models.py"],
             "snapshot.py": ["test_snapshots.py", "test_binary_snapshots.py", "test_models.py"],
             "binary.py": ["test_binary_models.py", "test_models.py"],
         }.get(path.name, ["test_models.py"])

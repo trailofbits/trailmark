@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import os
@@ -26,6 +27,29 @@ if __package__ in {None, ""}:
 from tests.mutation_controls import digest
 
 
+def _definition_lines(source: str) -> set[int]:
+    """Include defaults and class bodies even when a test first imports the module."""
+    lines: set[int] = set()
+    pending: list[ast.AST] = [ast.parse(source)]
+    while pending:
+        node = pending.pop()
+        line = getattr(node, "lineno", None)
+        if isinstance(line, int):
+            lines.add(line)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            # A function's body runs later; its defaults and decorators run when defined.
+            pending.extend(
+                child
+                for name, value in ast.iter_fields(node)
+                if name != "body"
+                for child in (value if isinstance(value, list) else [value])
+                if isinstance(child, ast.AST)
+            )
+        else:
+            pending.extend(ast.iter_child_nodes(node))
+    return lines
+
+
 def _fixture_key(fixture: Any) -> str:
     return json.dumps([fixture.baseid, fixture.argname, fixture.scope])
 
@@ -39,7 +63,22 @@ def native_tool_fingerprints() -> dict[str, str]:
     }
     candidates.update(
         path
-        for command in ("cc", "clang", "clang++", "gcc", "g++", "git")
+        for command in (
+            "cc",
+            "clang",
+            "clang++",
+            "gcc",
+            "g++",
+            "git",
+            "objdump",
+            "gobjdump",
+            "llvm-objdump",
+            "addr2line",
+            "gaddr2line",
+            "llvm-symbolizer",
+            "llvm-readobj",
+            "llvm-strip",
+        )
         if (path := shutil.which(command))
     )
     for candidate in tuple(candidates):
@@ -233,7 +272,7 @@ class SelectionCoverage:
                 if tests:
                     lines[str(line)] = sorted(indices[test] for test in tests)
             locations[path] = lines
-            imported[path] = sorted(imports)
+            imported[path] = sorted(set(imports) | _definition_lines(Path(filename).read_text()))
         return {
             "tests": self.tests,
             "locations": locations,

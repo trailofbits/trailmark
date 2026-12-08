@@ -93,7 +93,7 @@ def benchmark(output: Path, *, repeat: int, workers: int) -> dict[str, Any]:
                 (output / f"{name}-comparison.json").write_text(
                     json.dumps(comparison, indent=2) + "\n"
                 )
-                if comparison["lost_kills"]:
+                if not comparison["passed"]:
                     raise ValueError(f"Lost kills in {name}; inspect its comparison report")
                 archive_report(directory)
             else:

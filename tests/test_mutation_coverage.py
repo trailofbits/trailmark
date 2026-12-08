@@ -26,6 +26,75 @@ from tests.run_mutations import VERSION
 pytestmark = pytest.mark.mutation_infrastructure
 
 
+@pytest.mark.parametrize("command", ["objdump", "gobjdump", "llvm-objdump", "llvm-symbolizer"])
+def test_discovered_native_tools_do_not_make_skipped_fixtures_opaque(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    executable = tmp_path / command
+    executable.write_bytes(b"\x7fELF" + b"native tool fixture")
+    executable.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    measured = SelectionCoverage(coverage.Coverage(config_file=False), ["test_probe"])
+    measured.context = ("fixture", "skipped tool probe")
+    measured.audit("subprocess.Popen", (str(executable), [str(executable), "--version"]))
+    assert str(executable) in measured.native_tools
+    assert not measured.uncertain
+    # A script under the same command name still hides Python execution.
+    executable.write_text("#!/bin/sh\nexit 0\n")
+    opaque = SelectionCoverage(coverage.Coverage(config_file=False), ["test_probe"])
+    opaque.context = measured.context
+    opaque.audit("subprocess.Popen", (str(executable), [str(executable), "--version"]))
+    assert opaque.uncertain == {opaque.context}
+
+
+def test_lazy_import_defaults_retain_later_consumers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "target.py").write_text(
+        "from dataclasses import dataclass\n@dataclass\nclass Record:\n    enabled: bool = False\n"
+        "def checked(value=False):\n    return value\n"
+    )
+    (tmp_path / "test_target.py").write_text(
+        "def test_import():\n    import target\n    assert target.Record\n"
+        "def test_consumer():\n    from target import Record, checked\n"
+        "    assert Record().enabled is False\n    assert checked() is False\n"
+        "def test_unrelated():\n    assert True\n"
+    )
+    tests = [f"test_target.py::test_{name}" for name in ("import", "consumer", "unrelated")]
+    plan = collect_plan(
+        tmp_path, ["-q", "-p", "no:gremlins"], tests, [str(tmp_path / "target.py")]
+    )["plan"]
+    assert not plan["uncertain"]
+    assert select_tests(plan, "target.py", 4, tests) == tests
+    assert select_tests(plan, "target.py", 5, tests) == tests
+    assert select_tests(plan, "target.py", 6, tests) == [tests[1]]
+
+
+def test_work_counting_preserves_coverage_without_universal_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "target.py").write_text(
+        "__name__ = 'trailmark.work_probe'\n"
+        "def checked():\n    return True\n"
+        "def other():\n    return False\n"
+    )
+    (tmp_path / "test_target.py").write_text(
+        "from tests.parse_work import count_work\nfrom target import checked, other\n"
+        "def test_work():\n    result, work = count_work(checked)\n"
+        "    assert result is True and work > 0\n"
+        "def test_other():\n    assert other() is False\n"
+    )
+    tests = ["test_target.py::test_work", "test_target.py::test_other"]
+    plan = collect_plan(
+        tmp_path, ["-q", "-p", "no:gremlins"], tests, [str(tmp_path / "target.py")]
+    )["plan"]
+    assert not plan["uncertain"]
+    assert select_tests(plan, "target.py", 3, tests) == [tests[0]]
+    assert select_tests(plan, "target.py", 5, tests) == [tests[1]]
+
+
 @pytest.mark.parametrize(
     ("source", "names", "selected"),
     [

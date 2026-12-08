@@ -34,6 +34,7 @@ from trailmark.models import (
 from trailmark.models.entrypoints import EntrypointEvidence
 
 
+@pytest.mark.mutation_fast
 @pytest.mark.parametrize(
     "cls", [CodeEdge, SourceLocation, CodeUnit, TypeRef, TypeParameter, Parameter, BranchInfo]
 )

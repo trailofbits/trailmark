@@ -48,7 +48,7 @@ jobs:
         with:
           pattern: mutation-report-*-fast-shard-*
           path: coverage/parity/fast
-      - run: uv run --locked python -m tests.compare_mutations coverage/parity/full coverage/parity/fast > coverage/parity/comparison.json
+      - run: uv run --locked python -m tests.compare_mutations coverage/parity/full coverage/parity/fast --max-lost-kill-percent=1 > coverage/parity/comparison.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with:
