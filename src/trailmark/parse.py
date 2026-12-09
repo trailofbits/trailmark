@@ -186,7 +186,7 @@ def parse_file(
 
 def parse_directory(
     path: str,
-    language: str = "python",
+    language: str = "auto",
     *,
     allow_empty: bool = False,
     strict: bool = False,

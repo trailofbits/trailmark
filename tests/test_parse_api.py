@@ -76,8 +76,10 @@ class TestParseDirectory:
     def test_wrong_language_requires_explicit_empty_opt_in(self, tmp_path: Path) -> None:
         (tmp_path / "app.rs").write_text("fn main() {}")
         with pytest.raises(ValueError, match="No source files inspected.*python"):
-            parse_directory(str(tmp_path))
-        assert parse_directory(str(tmp_path), allow_empty=True).source_file_counts == {"python": 0}
+            parse_directory(str(tmp_path), "python")
+        assert parse_directory(str(tmp_path), "python", allow_empty=True).source_file_counts == {
+            "python": 0
+        }
 
     def test_allow_empty_auto(self, tmp_path: Path) -> None:
         graph = parse_directory(str(tmp_path), "auto", allow_empty=True)

@@ -303,7 +303,11 @@ def test_every_registered_extension_reaches_its_frontend(
     from tests.test_kat_parsers import PARSER_FIXTURES
 
     fixture, _ = fixture_pair(language, dict(reversed(PARSER_FIXTURES))[language])
-    (tmp_path / (fixture.stem + extension)).write_bytes(fixture.read_bytes())
+    target = tmp_path / (fixture.stem + extension)
+    if language == "ansible" and extension == ".j2":
+        target = tmp_path / "roles" / "example" / "templates" / target.name
+        target.parent.mkdir(parents=True)
+    target.write_bytes(fixture.read_bytes())
     if language in {"fstar", "lean", "rego"}:
         # Collection order reaches these fixtures before the focused loop regressions.
         # Bound their traversal work so malformed loops fail instead of hanging the suite.

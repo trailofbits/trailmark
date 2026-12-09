@@ -820,11 +820,11 @@ def test_every_cli_option_is_documented() -> None:
 
 def test_analyze_defaults_match_docs() -> None:
     analyze = _subparsers(build_parser())["analyze"]
-    assert _find_option(analyze, "--language").default == "python"
+    assert _find_option(analyze, "--language").default == "auto"
     complexity = _find_option(analyze, "--complexity")
     assert complexity.default is None
     assert "-c" in complexity.option_strings
-    assert "The default is `python`" in _flat("docs/cli.md")
+    assert "The default is `auto`" in _flat("docs/cli.md")
     assert _find_option(analyze, "--no-progress").default is False
     cli_doc = _flat("docs/cli.md")
     assert "When stderr is a terminal" in cli_doc

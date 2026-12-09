@@ -120,7 +120,7 @@ def test_source_commands_reject_uninspected_inputs(
 ) -> None:
     (tmp_path / "app.rs").write_text("fn main() {}")
     target = str(tmp_path / "missing") if missing else str(tmp_path)
-    argv = ["trailmark", command, target]
+    argv = ["trailmark", command, target, "--language", "python"]
     if command == "diagram":
         argv = [
             "trailmark",
@@ -158,7 +158,7 @@ def test_diff_rejects_zero_source_files_on_either_side(
         (path / "app.rs").write_text("fn main() {}")
         if path.name != empty_side:
             (path / "app.py").write_text("def f(): pass")
-    argv = ["trailmark", "diff", str(before), str(after), "--json"]
+    argv = ["trailmark", "diff", str(before), str(after), "--json", "--language", "python"]
     monkeypatch.setattr(sys, "argv", argv)
     with pytest.raises(SystemExit) as exc:
         main()
@@ -248,7 +248,7 @@ def test_diff_git_refs_allow_intentional_empty_snapshot_and_clean_up(
     assert git("worktree", "list", "--porcelain").count("worktree ") == 1
 
 
-def test_rust_diff_rejects_python_default_and_auto_detects_changes(
+def test_rust_diff_rejects_explicit_python_and_auto_detects_changes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -259,7 +259,7 @@ def test_rust_diff_rejects_python_default_and_auto_detects_changes(
     (before / "app.rs").write_text("fn main() {}")
     (after / "app.rs").write_text("fn main() { extra(); }\nfn extra() {}")
     argv = ["trailmark", "diff", str(before), str(after), "--json"]
-    monkeypatch.setattr(sys, "argv", argv)
+    monkeypatch.setattr(sys, "argv", [*argv, "--language", "python"])
     with pytest.raises(SystemExit) as exc:
         main()
     assert exc.value.code == 2
@@ -267,7 +267,7 @@ def test_rust_diff_rejects_python_default_and_auto_detects_changes(
     assert output.out == ""
     assert "No source files inspected" in output.err
 
-    monkeypatch.setattr(sys, "argv", [*argv, "--language", "auto"])
+    monkeypatch.setattr(sys, "argv", argv)
     main()
     diff = json.loads(capsys.readouterr().out)
     assert diff["source_coverage"] == {"before": {"rust": 1}, "after": {"rust": 1}}
@@ -368,7 +368,7 @@ class TestMainHelpText:
         # path argument
         assert "Directory to analyze" in output
         # --language help
-        assert "python" in output
+        assert "default: auto" in output
         # --summary help
         assert "summary" in output.lower()
         # --complexity help

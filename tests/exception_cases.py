@@ -9,6 +9,7 @@ from __future__ import annotations
 EXCEPTION_CASES: tuple[tuple[str, str, frozenset[str], bool], ...] = tuple(
     (language, filename, frozenset(kinds.split()), diagnostic)
     for language, filename, kinds, diagnostic in [
+        ("ansible", "ansible.yml", "", False),
         ("dafny", "dafny.dfy", "", False),
         ("fstar", "fstar.fst", "", True),
         ("rocq", "rocq.v", "", False),

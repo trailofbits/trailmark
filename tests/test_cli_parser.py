@@ -110,11 +110,11 @@ class TestAnalyzeSubparser:
         action = _positional(subparsers_map["analyze"], "path")
         assert action.option_strings == []
 
-    def test_language_default_python(
+    def test_language_default_auto(
         self, subparsers_map: dict[str, argparse.ArgumentParser]
     ) -> None:
         action = _option(subparsers_map["analyze"], "--language")
-        assert action.default == "python"
+        assert action.default == "auto"
 
     def test_language_has_short_flag_l(
         self, subparsers_map: dict[str, argparse.ArgumentParser]
@@ -155,11 +155,11 @@ class TestDiffSubparser:
         assert _positional(subparsers_map["diff"], "before") is not None
         assert _positional(subparsers_map["diff"], "after") is not None
 
-    def test_language_default_python(
+    def test_language_default_auto(
         self, subparsers_map: dict[str, argparse.ArgumentParser]
     ) -> None:
         action = _option(subparsers_map["diff"], "--language")
-        assert action.default == "python"
+        assert action.default == "auto"
 
     def test_repo_defaults_to_cwd(self, subparsers_map: dict[str, argparse.ArgumentParser]) -> None:
         action = _option(subparsers_map["diff"], "--repo")
@@ -176,11 +176,11 @@ class TestEntrypointsSubparser:
         action = _positional(subparsers_map["entrypoints"], "path")
         assert action.option_strings == []
 
-    def test_language_default_python(
+    def test_language_default_auto(
         self, subparsers_map: dict[str, argparse.ArgumentParser]
     ) -> None:
         action = _option(subparsers_map["entrypoints"], "--language")
-        assert action.default == "python"
+        assert action.default == "auto"
 
     def test_json_is_store_true(self, subparsers_map: dict[str, argparse.ArgumentParser]) -> None:
         action = _option(subparsers_map["entrypoints"], "--json")
@@ -193,11 +193,11 @@ class TestAugmentSubparser:
         action = _positional(subparsers_map["augment"], "path")
         assert action.option_strings == []
 
-    def test_language_default_python(
+    def test_language_default_auto(
         self, subparsers_map: dict[str, argparse.ArgumentParser]
     ) -> None:
         action = _option(subparsers_map["augment"], "--language")
-        assert action.default == "python"
+        assert action.default == "auto"
 
     def test_sarif_is_repeatable(self, subparsers_map: dict[str, argparse.ArgumentParser]) -> None:
         action = _option(subparsers_map["augment"], "--sarif")
@@ -264,12 +264,29 @@ class TestParseBehavior:
     """End-to-end parse smoke tests that assert argparse produced the
     right Namespace fields for a representative command line."""
 
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            ["analyze", "src"],
+            ["augment", "src"],
+            ["entrypoints", "src"],
+            ["diff", "before", "after"],
+            ["diagram", "--target", "src", "--type", "provisioning"],
+            ["constraints", "list", "src"],
+            ["binary", "image", "--source-root", "src"],
+        ],
+    )
+    def test_source_commands_default_to_auto(
+        self, parser: argparse.ArgumentParser, arguments: list[str]
+    ) -> None:
+        assert parser.parse_args(arguments).language == "auto"
+
     def test_analyze_path_summary(self, parser: argparse.ArgumentParser) -> None:
         args = parser.parse_args(["analyze", "scratch-dir", "--summary"])
         assert args.command == "analyze"
         assert args.path == "scratch-dir"
         assert args.summary is True
-        assert args.language == "python"
+        assert args.language == "auto"
         assert args.complexity is None
 
     def test_analyze_short_flags(self, parser: argparse.ArgumentParser) -> None:

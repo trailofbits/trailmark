@@ -7,7 +7,7 @@ the `constraints` subcommands. Built-in parsers remain the default. See
 [parser plugins](plugins.md) for installation, examples, and the backend contract.
 
 Every subcommand that reads source code takes `--language` (`-l`). The default
-is `python`, except for `binary` and `diagram`, which default to `auto`.
+is `auto`.
 Pass a key from the [language table](languages.md#supported-languages), a
 comma-separated list such
 as `python,rust`, or `auto` to detect and merge every supported language found
@@ -310,7 +310,7 @@ exact slice identities, explicit mappings, inference, and coverage limitations.
 
 These commands parse `PATH` and load repeatable `--claims FILE` sidecars into an
 ephemeral graph. No command saves annotations into the source tree. They share
-`--language` (`-l`, default `python`), `--source-root NAME=PATH`, `--include GLOB`,
+`--language` (`-l`, default `auto`), `--source-root NAME=PATH`, `--include GLOB`,
 `--exclude GLOB`, `--strict`, `--allow-empty`, and `--no-progress` with source analysis.
 `--json` gives agents one structured result on stdout for list, summary and import.
 Export always produces JSON. Progress stays on stderr.

@@ -36,8 +36,7 @@ a `QueryEngine`.
 `parse_directory()` and `QueryEngine.from_directory()` reject missing roots and
 paths that are not directories with `ValueError`. They also reject a directory
 where no source files were inspected for the selected languages. The default
-language is Python; use `language="auto"` or an explicit language list for other
-projects. Pass the keyword-only `allow_empty=True` to permit an existing directory
+language is `auto`; pass an explicit language or list to restrict parsing. Pass the keyword-only `allow_empty=True` to permit an existing directory
 with zero matching files, including an empty `auto` parse. A source file with no
 declarations still counts as inspected and does not require this option.
 

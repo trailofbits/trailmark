@@ -55,7 +55,7 @@ class QueryEngine:
     def from_directory(
         cls,
         path: str,
-        language: str = "python",
+        language: str = "auto",
         *,
         detect_entrypoints_: bool = True,
         allow_empty: bool = False,

@@ -108,6 +108,7 @@ def test_nonempty_operands_in_frontends_with_empty_taxonomy_calls(
         for pair in PARSER_FIXTURES
         if pair[0]
         not in {
+            "ansible",
             "masm",
             "func",
             "move",
