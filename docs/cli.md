@@ -191,7 +191,8 @@ such a declaration changes its ID, so the diff reports it as removed and added.
 
 ```bash
 trailmark diagram --target PATH --type TYPE [--language LANG] [--focus NAME]
-                  [--depth N] [--direction TB|LR] [--threshold N] [--allow-empty]
+                  [--from NAME --to NAME] [--depth N] [--direction TB|LR]
+                  [--threshold N] [--allow-empty]
 ```
 
 Prints a [Mermaid](https://mermaid.js.org/) diagram. `--target` (`-t`) and
@@ -205,6 +206,7 @@ Prints a [Mermaid](https://mermaid.js.org/) diagram. `--target` (`-t`) and
 | `containment` | Classes and their members |
 | `complexity` | Functions with cyclomatic complexity &ge; `--threshold` (default 10) and the calls between them, colored low (under 5), medium (5&ndash;10), or high (over 10) |
 | `data-flow` | Call paths of at most `--depth` edges (default 20) from detected entrypoints to `--focus`. Without `--focus`, the targets are up to ten non-entrypoint functions with complexity &ge; 10, and the diagram is empty if there are none. |
+| `provisioning` | Ansible artifact paths from `--from` to `--to` (both required), using `produces`, `consumed_by`, `configures`, and `renders` edges. Labels include edge kind and source location; arrow style shows confidence. Default depth 20. |
 
 `--focus` (`-f`) accepts the same names as the Python API, and `--depth` (`-d`)
 is measured in edges. `--direction` sets top-to-bottom (`TB`, the default) or
@@ -221,6 +223,9 @@ Use `--focus` to scope large call graphs or select a data-flow target.
 trailmark diagram -t path/to/project -T call-graph -f parse_file --depth 3
 trailmark diagram -t path/to/project -T complexity --threshold 5 --direction LR
 trailmark diagram -t contracts/ -l solidity -T data-flow -f Vault.withdraw
+trailmark diagram -t algo/ -l ansible -T provisioning \
+  --from 'Generate raw private keys' --to 'WireGuard users config generated' \
+  --direction LR
 ```
 
 `python -m trailmark.diagram` accepts the same options.

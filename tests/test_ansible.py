@@ -7,6 +7,7 @@ from typing import cast
 
 import pytest
 
+from trailmark import diagram
 from trailmark.models.edges import EdgeKind
 from trailmark.models.nodes import NodeKind
 from trailmark.parse import detect_languages, parse_directory, parse_file
@@ -98,8 +99,42 @@ def test_ansible_key_flow_crosses_imports_register_and_jinja(tmp_path: Path) -> 
     assert len(evidence) == 1
     assert len(evidence[0]["steps"]) == len(paths[0]) - 1
     assert all(step["edges"][0]["location"]["file_path"] for step in evidence[0]["steps"])
+    rendered = diagram.emit_provisioning(engine, raw, install, 20, "LR")
+    assert rendered.startswith("flowchart LR\n")
+    assert "Generate raw key, task" in rendered
+    assert "Install client config, task" in rendered
+    assert "@ controller" in rendered
+    assert "produces " in rendered and "consumed_by " in rendered
+    assert "keys.yml:" in rendered
     assert not engine.reachable_from(raw)
     assert any(edge.kind == EdgeKind.INCLUDES for edge in graph.edges)
+
+
+def test_provisioning_diagram_requires_endpoints_and_valid_depth(tmp_path: Path) -> None:
+    _write(tmp_path, "site.yml", "- hosts: all\n  tasks: []\n")
+    engine = QueryEngine.from_directory(str(tmp_path), language="ansible")
+    args = diagram.parse_args(["-t", str(tmp_path), "-l", "ansible", "-T", "provisioning"])
+    with pytest.raises(ValueError, match="require --from and --to"):
+        diagram.render_diagram(engine, args)
+    args = diagram.parse_args(
+        ["-t", str(tmp_path), "-l", "ansible", "-T", "provisioning", "--from", "a", "--to", "b"]
+    )
+    assert args.source == "a" and args.target_node == "b"
+    args.focus = "task"
+    with pytest.raises(ValueError, match="--focus cannot be combined"):
+        diagram.render_diagram(engine, args)
+    args.diagram_type = "call-graph"
+    args.focus = None
+    with pytest.raises(ValueError, match="require --type provisioning"):
+        diagram.render_diagram(engine, args)
+    with pytest.raises(ValueError, match="not found"):
+        diagram.emit_provisioning(engine, "missing", "also missing", 2, "TB")
+    node_id = next(node.id for node in engine._store._graph.nodes.values())
+    with pytest.raises(ValueError, match="depth must be at least 1"):
+        diagram.emit_provisioning(engine, node_id, node_id, 0, "TB")
+    assert "No provisioning path found" in diagram.emit_provisioning(
+        engine, node_id, node_id, 2, "TB"
+    )
 
 
 def test_ansible_reports_unresolved_import_and_yaml_error(tmp_path: Path) -> None:
