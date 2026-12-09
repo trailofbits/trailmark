@@ -64,23 +64,32 @@ behavior.
 
 ## Ansible
 
-Ansible detection selects conventional files under `roles/` and `playbooks/`,
-plus YAML files with playbook markers. It does not claim all YAML as Ansible.
+Ansible detection selects conventional files under `roles/` (including nested
+role namespaces), standalone role directories with `tasks/main.yml`, and
+`playbooks/` directories. It also selects top-level playbooks and sibling task
+files named by local static playbook imports. A nested `hosts:` setting in an
+unrelated YAML file is not a playbook marker. It does not claim all YAML as
+Ansible.
 Explicit `parse_file(..., language="ansible")` accepts a standalone YAML or
 Jinja file. Files ignored by automatic detection remain visible in the source
 manifest as unparsed.
 
 The frontend records play and task structure, local static imports, handler
-notifications, and source-located artifact operations for selected file and
-`community.crypto` modules. Template analysis recognizes Jinja variable reads
+notifications, and source-located artifact operations for selected modules. It recognizes the short and `ansible.builtin` or
+`ansible.legacy` forms of those selected modules. Local role identities include
+their directory, so same-named roles in separate project trees stay distinct.
+File-copy loops with literal `loop` or `with_items` lists retain separate items;
+`remote_src: true` places a copy source on the target host. Template analysis
+recognizes Jinja variable reads
 and `lookup('file', ...)` and `lookup('template', ...)` references without
 rendering. Register-result loops have an inferred link to their producer.
 Artifact identities combine a symbolic path with a host context. Static play
 and delegation ancestry can refine that context; variable-driven host selection,
 dynamic imports, unknown modules, arbitrary filters, and runtime task results
-remain unresolved. A graph describes checked-in provisioning instructions, not
-an executed playbook or deployed state. `--strict` rejects unresolved imports
-and YAML syntax errors. It does not evaluate or store key or passphrase contents.
+remain unresolved. Shell, command, and raw task effects are not inferred.
+A graph describes checked-in provisioning instructions, not an executed
+playbook or deployed state. `--strict` rejects unresolved imports and YAML
+syntax errors.
 
 C, C++, and Objective-C directory node IDs always retain escaped filename
 extensions, and C++ qualified declaration IDs use `.`; see the

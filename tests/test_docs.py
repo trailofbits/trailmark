@@ -1061,6 +1061,17 @@ def test_unresolved_confidence_varies_by_frontend(
 
 
 @pytest.mark.mutation_fast
+def test_ansible_discovery_and_limits_are_documented() -> None:
+    guide = _flat("docs/languages.md")
+    assert "nested role namespaces" in guide
+    assert "standalone role directories" in guide
+    assert "same-named roles in separate project trees stay distinct" in guide
+    assert "ansible.builtin" in guide
+    assert "Shell, command, and raw task effects are not inferred" in guide
+    assert "path-scoped" in _flat("docs/graph-model.md")
+
+
+@pytest.mark.mutation_fast
 def test_documented_example_graph(tmp_path: Path) -> None:
     """The README and guide diagrams match the guide's executable example."""
     (tmp_path / "app.py").write_text(

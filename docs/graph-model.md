@@ -139,7 +139,7 @@ stay unverified. JSON exports retain these profiles alongside nonempty events.
 | `proxy` | Placeholders for unresolved or external call targets |
 | `binary_region` | Selected executable ranges without established function boundaries |
 | `play` | Ansible play declaration |
-| `role` | Ansible role selected by a play or import |
+| `role` | Ansible role selected by a play or import; concrete IDs are path-scoped |
 | `task` | Ansible task occurrence |
 | `handler` | Ansible handler task |
 | `artifact` | Symbolic file artifact with host context |

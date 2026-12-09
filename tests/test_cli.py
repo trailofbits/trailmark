@@ -122,7 +122,16 @@ def test_source_commands_reject_uninspected_inputs(
     target = str(tmp_path / "missing") if missing else str(tmp_path)
     argv = ["trailmark", command, target]
     if command == "diagram":
-        argv = ["trailmark", command, "--target", target, "--type", "call-graph"]
+        argv = [
+            "trailmark",
+            command,
+            "--target",
+            target,
+            "--type",
+            "call-graph",
+            "--language",
+            "python",
+        ]
     monkeypatch.setattr(sys, "argv", argv)
 
     with pytest.raises(SystemExit) as exc:

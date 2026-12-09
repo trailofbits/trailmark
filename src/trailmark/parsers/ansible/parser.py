@@ -14,6 +14,7 @@ from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import CodeUnit, NodeKind, NodeOrigin, SourceLocation
 from trailmark.parsers._common import module_id_from_path, parse_directory
 from trailmark.parsers.ansible.context import bind_artifact_hosts
+from trailmark.parsers.ansible.discovery import role_directory, role_node_id, role_reference_id
 from trailmark.parsers.ansible.provisioning import extract_provisioning, extract_template
 from trailmark.parsers.ansible.syntax import fields, items, location, scalar
 
@@ -161,7 +162,7 @@ def _extract_groups(graph: CodeGraph, parent: str, values: dict[str, Node], path
     for entry in items(values.get("roles")):
         name = scalar(entry) or scalar(fields(entry).get("role"))
         if name:
-            role_id = f"ansible:role:{name}"
+            role_id = role_reference_id(path, name)
             graph.edges.append(
                 CodeEdge(
                     parent,
@@ -252,20 +253,7 @@ def link_ansible(graph: CodeGraph) -> None:
         if node.kind in {NodeKind.MODULE, NodeKind.CONFIG_TEMPLATE}
     }
     root = Path(graph.root_path)
-    for path, module_id in files.items():
-        parts = path.parts
-        if "roles" in parts:
-            index = parts.index("roles")
-            if len(parts) > index + 3 and parts[index + 2] == "tasks" and path.name == "main.yml":
-                role_id = f"ansible:role:{parts[index + 1]}"
-                graph.nodes[role_id] = CodeUnit(
-                    role_id,
-                    parts[index + 1],
-                    NodeKind.ROLE,
-                    graph.nodes[module_id].location,
-                    attributes=(("domain", "ansible"),),
-                )
-                graph.edges.append(CodeEdge(role_id, module_id, EdgeKind.CONTAINS))
+    roles = _register_roles(graph, files)
     handlers: dict[str, list[str]] = {}
     for node in graph.nodes.values():
         if node.kind == NodeKind.HANDLER:
@@ -276,23 +264,18 @@ def link_ansible(graph: CodeGraph) -> None:
             continue
         if edge.kind not in {EdgeKind.INCLUDES, EdgeKind.RENDERS}:
             continue
+        if edge.target_id.startswith("ansible:role-ref:"):
+            _resolve_role_reference(graph, index, edge, roles)
+            continue
         unresolved_id = edge.source_id if edge.kind == EdgeKind.RENDERS else edge.target_id
         if unresolved_id in graph.nodes:
             continue
         target = dict(edge.attributes).get("ansible_target")
         if not isinstance(target, str):
             continue
-        if edge.target_id.startswith("ansible:role:"):
-            _unresolved_import(graph, edge, target)
-            continue
         source = graph.nodes[edge.target_id if edge.kind == EdgeKind.RENDERS else edge.source_id]
         source_path = Path(source.location.file_path)
-        candidates = [source_path.parent / target, root / target]
-        parts = source_path.parts
-        if "roles" in parts:
-            role_index = parts.index("roles")
-            if len(parts) > role_index + 2:
-                candidates.append(Path(*parts[: role_index + 2]) / "templates" / target)
+        candidates = _local_file_candidates(source_path, target, root)
         target_id = next((files[p.resolve()] for p in candidates if p.resolve() in files), None)
         if target_id is not None:
             graph.edges[index] = CodeEdge(
@@ -320,17 +303,72 @@ def link_ansible(graph: CodeGraph) -> None:
     bind_artifact_hosts(graph)
 
 
+def _local_file_candidates(source: Path, target: str, root: Path) -> list[Path]:
+    role = role_directory(str(source))
+    target = target.replace("{{ playbook_dir }}", str(source.parent))
+    if role is not None:
+        target = target.replace("{{ role_path }}", str(role))
+    if "{{" in target:
+        return []
+    candidates = [source.parent / target, root / target]
+    if role is not None:
+        candidates.extend(role / section / target for section in ("tasks", "handlers", "templates"))
+    return candidates
+
+
+def _register_roles(graph: CodeGraph, files: dict[Path, str]) -> dict[Path, str]:
+    roles: dict[Path, str] = {}
+    for path, module_id in files.items():
+        if path.name not in {"main.yml", "main.yaml"} or path.parent.name != "tasks":
+            continue
+        role = role_directory(str(path))
+        if role is None:
+            continue
+        role_id = role_node_id(role, Path(graph.root_path))
+        graph.nodes[role_id] = CodeUnit(
+            role_id,
+            role.name,
+            NodeKind.ROLE,
+            graph.nodes[module_id].location,
+            attributes=(("domain", "ansible"),),
+        )
+        graph.edges.append(CodeEdge(role_id, module_id, EdgeKind.CONTAINS))
+        roles[role.resolve()] = role_id
+    return roles
+
+
+def _resolve_role_reference(
+    graph: CodeGraph, index: int, edge: CodeEdge, roles: dict[Path, str]
+) -> None:
+    target = dict(edge.attributes).get("ansible_target")
+    if not isinstance(target, str):
+        return
+    source = Path(graph.nodes[edge.source_id].location.file_path).resolve()
+    candidates = (ancestor / "roles" / target for ancestor in source.parents)
+    role_id = next((roles[path.resolve()] for path in candidates if path.resolve() in roles), None)
+    if role_id is None:
+        _unresolved_import(graph, edge, target)
+        return
+    graph.edges[index] = CodeEdge(
+        edge.source_id,
+        role_id,
+        edge.kind,
+        edge.confidence,
+        edge.location,
+        edge.attributes,
+    )
+
+
 def _resolve_handler(
     graph: CodeGraph, index: int, edge: CodeEdge, handlers: dict[str, list[str]]
 ) -> None:
     candidates = handlers.get(edge.target_id.removeprefix("ansible:handler:"), [])
-    source_parts = Path(graph.nodes[edge.source_id].location.file_path).parts
-    if "roles" in source_parts:
-        role = source_parts[source_parts.index("roles") + 1]
+    role = role_directory(graph.nodes[edge.source_id].location.file_path)
+    if role is not None:
         scoped = [
             candidate
             for candidate in candidates
-            if "/roles/" + role + "/" in graph.nodes[candidate].location.file_path
+            if role_directory(graph.nodes[candidate].location.file_path) == role
         ]
         if scoped:
             candidates = scoped
@@ -364,13 +402,6 @@ def _resolve_handler(
 
 
 def _link_variables(graph: CodeGraph) -> None:
-    def role_of(path: str) -> str | None:
-        parts = Path(path).parts
-        if "roles" not in parts:
-            return None
-        index = parts.index("roles")
-        return parts[index + 1] if len(parts) > index + 1 else None
-
     bindings: dict[str, list[str]] = {}
     for node in graph.nodes.values():
         if node.kind == NodeKind.CONFIG_VARIABLE and node.origin != NodeOrigin.PROXY:
@@ -384,12 +415,12 @@ def _link_variables(graph: CodeGraph) -> None:
             candidates = [candidate for candidate in candidates if ":register:" in candidate]
         else:
             candidates = [candidate for candidate in candidates if ":var:" in candidate]
-        role = role_of(node.location.file_path)
+        role = role_directory(node.location.file_path)
         if role is not None:
             candidates = [
                 candidate
                 for candidate in candidates
-                if role_of(graph.nodes[candidate].location.file_path) == role
+                if role_directory(graph.nodes[candidate].location.file_path) == role
             ]
         for candidate in candidates:
             graph.edges.append(
@@ -410,7 +441,7 @@ def _unresolved_import(graph: CodeGraph, edge: CodeEdge, target: str) -> None:
         graph.nodes[node_id] = CodeUnit(
             node_id,
             target,
-            NodeKind.ROLE if node_id.startswith("ansible:role:") else NodeKind.MODULE,
+            NodeKind.ROLE if node_id.startswith("ansible:role-ref:") else NodeKind.MODULE,
             edge.location or graph.nodes[edge.source_id].location,
             origin=NodeOrigin.PROXY,
             attributes=(("domain", "ansible"),),

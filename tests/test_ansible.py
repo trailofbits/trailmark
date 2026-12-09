@@ -214,6 +214,120 @@ def test_ansible_links_role_handler_and_reports_cyclic_alias(tmp_path: Path) -> 
     assert any(item.kind == "unsupported_syntax" for item in graph.parse_diagnostics)
 
 
+def test_nested_role_imports_and_template_are_discovered(tmp_path: Path) -> None:
+    _write(tmp_path, "site.yml", "- hosts: web\n  roles: [custom/web]\n")
+    _write(
+        tmp_path,
+        "roles/custom/web/tasks/main.yml",
+        "- name: Load settings\n"
+        "  ansible.builtin.include_tasks: '{{ role_path }}/tasks/settings.yml'\n",
+    )
+    _write(
+        tmp_path,
+        "roles/custom/web/tasks/settings.yml",
+        "- name: Install settings\n  ansible.builtin.copy:\n"
+        "    src: settings.conf\n    dest: /etc/web/settings.conf\n",
+    )
+    _write(tmp_path, "roles/custom/web/templates/client.j2", "Setting = {{ setting_path }}\n")
+    graph = parse_directory(str(tmp_path), "auto")
+    assert graph.source_file_counts == {"ansible": 4}
+    assert not graph.parse_diagnostics
+    role = next(node for node in graph.nodes.values() if node.kind == NodeKind.ROLE)
+    assert role.name == "web"
+    assert any(edge.target_id == role.id and edge.kind == EdgeKind.INCLUDES for edge in graph.edges)
+    assert any(node.kind == NodeKind.CONFIG_TEMPLATE for node in graph.nodes.values())
+    assert any(
+        node.kind == NodeKind.ARTIFACT and node.name == "/etc/web/settings.conf"
+        for node in graph.nodes.values()
+    )
+    assert any(
+        edge.kind == EdgeKind.INCLUDES and graph.nodes[edge.target_id].name == "settings.yml"
+        for edge in graph.edges
+    )
+
+
+def test_standalone_role_and_local_playbook_imports_are_discovered(tmp_path: Path) -> None:
+    role = tmp_path / "role"
+    _write(
+        role,
+        "tasks/main.yml",
+        "- name: Install config\n  ansible.builtin.template:\n"
+        "    src: config.j2\n    dest: /etc/app/config\n",
+    )
+    _write(role, "templates/config.j2", "setting={{ value }}\n")
+    graph = parse_directory(str(role), "auto")
+    assert graph.source_file_counts == {"ansible": 2}
+    assert any(node.kind == NodeKind.ROLE for node in graph.nodes.values())
+    assert any(edge.kind == EdgeKind.RENDERS for edge in graph.edges)
+
+    playbook = tmp_path / "playbook"
+    _write(
+        playbook,
+        "main.yml",
+        "- hosts: all\n  tasks:\n    - import_tasks: setup.yml\n"
+        "    - import_tasks: tasks/config.yml\n",
+    )
+    _write(playbook, "setup.yml", "- name: Setup\n  debug: msg=ok\n")
+    _write(playbook, "tasks/config.yml", "- name: Configure\n  debug: msg=ok\n")
+    graph = parse_directory(str(playbook), "auto")
+    assert graph.source_file_counts == {"ansible": 3}
+    assert not graph.parse_diagnostics
+    assert any(node.name == "Setup" for node in graph.nodes.values())
+    assert any(node.name == "Configure" for node in graph.nodes.values())
+
+
+def test_same_named_roles_in_separate_projects_stay_distinct(tmp_path: Path) -> None:
+    for project in ("one", "two"):
+        _write(tmp_path, f"{project}/site.yml", "- hosts: vpn\n  roles: [common]\n")
+        _write(
+            tmp_path, f"{project}/roles/common/tasks/main.yml", "- name: Work\n  debug: msg=ok\n"
+        )
+    graph = parse_directory(str(tmp_path), "ansible")
+    roles = [node for node in graph.nodes.values() if node.kind == NodeKind.ROLE]
+    assert len(roles) == 2
+    assert {node.id for node in roles} == {
+        "ansible:role:one/roles/common",
+        "ansible:role:two/roles/common",
+    }
+    for edge in graph.edges:
+        if edge.kind != EdgeKind.INCLUDES or graph.nodes[edge.target_id].kind != NodeKind.ROLE:
+            continue
+        source = graph.nodes[edge.source_id].location.file_path
+        target = graph.nodes[edge.target_id].location.file_path
+        assert Path(source).parts[-2] == Path(target).parts[-5]
+    assert not graph.parse_diagnostics
+
+
+def test_qualified_copy_loop_and_remote_source(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "site.yml",
+        """- hosts: app
+  tasks:
+    - name: Upload configuration
+      ansible.builtin.copy:
+        src: '{{ item }}'
+        dest: '/etc/app/{{ item | basename }}'
+        remote_src: true
+      with_items:
+        - '/tmp/first.conf'
+        - '/tmp/second.conf'
+""",
+    )
+    graph = parse_directory(str(tmp_path), "ansible")
+    assert sum(edge.kind == EdgeKind.PRODUCES for edge in graph.edges) == 2
+    assert sum(edge.kind == EdgeKind.CONSUMED_BY for edge in graph.edges) == 2
+    assert not graph.parse_diagnostics
+
+
+def test_non_playbook_yaml_with_nested_hosts_is_not_claimed(tmp_path: Path) -> None:
+    _write(tmp_path, "site.yml", "- hosts: all\n  tasks: []\n")
+    _write(tmp_path, ".kitchen.yml", "provisioner:\n  hosts: localhost\n  <% ruby %>\n")
+    graph = parse_directory(str(tmp_path), "auto")
+    assert graph.source_file_counts == {"ansible": 1}
+    assert not graph.parse_diagnostics
+
+
 def test_ansible_source_policy_does_not_claim_unrelated_yaml(tmp_path: Path) -> None:
     _write(tmp_path, "site.yml", "- hosts: all\n  tasks: []\n")
     _write(tmp_path, "settings.yaml", "database: example\n")

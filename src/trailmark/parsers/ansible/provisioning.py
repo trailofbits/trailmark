@@ -11,10 +11,11 @@ from yaml.nodes import Node, SequenceNode
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import CodeUnit, NodeKind, NodeOrigin, SourceLocation
+from trailmark.parsers.ansible.discovery import role_reference_id
 from trailmark.parsers.ansible.syntax import fields, location, scalar
 
 _IMPORTS = frozenset(
-    {"import_playbook", "import_tasks", "include_tasks", "import_role", "include_role"}
+    {"import_playbook", "import_tasks", "include_tasks", "import_role", "include_role", "include"}
 )
 _GENERATORS = frozenset(
     {
@@ -90,16 +91,17 @@ def extract_provisioning(
 ) -> None:
     """Extract known module effects without executing tasks or Jinja."""
     arguments = fields(values[action])
-    if action in _IMPORTS:
-        _extract_import(graph, task_id, action, values[action], arguments=arguments, path=path)
+    module = action.removeprefix("ansible.builtin.").removeprefix("ansible.legacy.")
+    if module in _IMPORTS:
+        _extract_import(graph, task_id, module, values[action], arguments=arguments, path=path)
         return
     _extract_register_flow(graph, task_id, values, path)
     context = dict(graph.nodes[task_id].attributes)
     host = context.get("delegate_to", "target")
     if not isinstance(host, str):
         host = "target"
-    conditional = "when" in context or "loop" in context or "{{" in host
-    if action in _GENERATORS:
+    conditional = "when" in context or "loop" in context or "with_items" in values or "{{" in host
+    if module in _GENERATORS:
         _extract_generator(
             graph,
             task_id,
@@ -110,12 +112,13 @@ def extract_provisioning(
             host=host,
             conditional=conditional,
         )
-    elif action in {"copy", "template", "slurp", "fetch", "file"}:
+    elif module in {"copy", "template", "slurp", "fetch", "file"}:
         _extract_file_action(
             graph,
             task_id,
-            action,
+            module,
             values,
+            values[action],
             arguments=arguments,
             path=path,
             host=host,
@@ -136,7 +139,7 @@ def _extract_import(
     if not target:
         return
     if action.endswith("role"):
-        target_id = f"ansible:role:{target}"
+        target_id = role_reference_id(path, target)
     else:
         digest = sha256((path + target).encode()).hexdigest()[:16]
         target_id = f"ansible:unresolved:{digest}"
@@ -259,32 +262,22 @@ def _extract_file_action(
     task_id: str,
     action: str,
     values: dict[str, Node],
+    node: Node,
     *,
     arguments: dict[str, Node],
     path: str,
     host: str,
     conditional: bool,
 ) -> None:
-    loop = values.get("loop")
-    rows = (
-        [
-            {
-                key: value
-                for key, node in fields(entry).items()
-                if (value := scalar(node)) is not None
-            }
-            for entry in loop.value
-        ]
-        if isinstance(loop, SequenceNode) and action in {"copy", "template"}
-        else [{}]
-    )
+    loop = values.get("loop") or values.get("with_items")
+    rows = _loop_rows(loop)
     for row in rows:
         _extract_file_operation(
             graph,
             task_id,
             action,
             arguments=arguments,
-            node=values[action],
+            node=node,
             path=path,
             host=host,
             conditional=conditional,
@@ -292,10 +285,37 @@ def _extract_file_action(
         )
 
 
+def _loop_rows(loop: Node | None) -> list[dict[str, str]]:
+    if not isinstance(loop, SequenceNode):
+        return [{}]
+    rows = []
+    for entry in loop.value:
+        mapping = fields(entry)
+        if mapping:
+            rows.append(
+                {key: value for key, node in mapping.items() if (value := scalar(node)) is not None}
+            )
+        elif (value := scalar(entry)) is not None:
+            rows.append({"__item__": value})
+        else:
+            rows.append({})
+    return rows
+
+
 def _replace_item(expression: str | None, row: dict[str, str]) -> str | None:
     if expression is None:
         return None
     for key, value in row.items():
+        if key == "__item__":
+            expression = re.sub(r"\{\{\s*item\s*\}\}", value, expression)
+            inner = value.removeprefix("{{").removesuffix("}}").strip()
+            basename = (
+                f"{{{{ {inner} | basename }}}}"
+                if value.startswith("{{") and value.endswith("}}")
+                else value.rsplit("/", maxsplit=1)[-1]
+            )
+            expression = re.sub(r"\{\{\s*item\s*\|\s*basename\s*\}\}", basename, expression)
+            continue
         expression = re.sub(r"\{\{\s*item\." + re.escape(key) + r"\s*\}\}", value, expression)
     return expression
 
@@ -346,7 +366,12 @@ def _extract_file_operation(
             )
         return
     if source and (action != "template" or not source.endswith(".j2")):
+        remote_src = scalar(arguments.get("remote_src"))
         source_host = "controller" if action in {"copy", "template"} else host
+        if action == "copy" and remote_src is not None:
+            source_host = host if remote_src.lower() == "true" else "controller"
+            if remote_src.lower() not in {"true", "false"}:
+                source_host = "unknown"
         source_id = _artifact(graph, source, source_host, location(arguments["src"], path))
         _edge(
             graph,
@@ -355,7 +380,7 @@ def _extract_file_operation(
             EdgeKind.CONSUMED_BY,
             location(arguments["src"], path),
             module=action,
-            conditional=conditional,
+            conditional=conditional or source_host == "unknown",
         )
     if dest and dest_node and action in {"copy", "template", "fetch"}:
         dest_host = "controller" if action == "fetch" else host
