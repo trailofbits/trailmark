@@ -33,6 +33,8 @@ _CONTAINER_KINDS = frozenset({"class", "struct", "interface", "trait", "enum"})
 
 _MEMBER_KINDS = frozenset({"function", "method"})
 
+_PROVISIONING_KINDS = frozenset({"produces", "consumed_by", "configures", "renders"})
+
 
 def sanitize_id(node_id: str) -> str:
     """Convert a Trailmark node ID to a Mermaid-safe identifier."""
@@ -458,20 +460,27 @@ def emit_data_flow(
 
 
 def emit_provisioning(
-    engine: QueryEngine, source: str, target: str, depth: int, direction: str
+    engine: QueryEngine, source: str | None, target: str | None, depth: int, direction: str
 ) -> str:
-    """Show source-located Ansible artifact paths between two graph nodes."""
+    """Show Ansible artifact edges, optionally scoped to endpoints."""
     if depth < 1:
         raise ValueError("provisioning depth must be at least 1")
     graph = _load_graph(engine)
     nodes = graph.get("nodes", {})
+    endpoints: list[str | None] = []
     for reference in (source, target):
-        if _find_focus_node(graph, reference) is None:
+        resolved = _find_focus_node(graph, reference) if reference else None
+        if reference and resolved is None:
             raise ValueError(f"provisioning node '{reference}' not found")
-    paths = engine.provisioning_paths_between(source, target, max_depth=depth)
-    if not paths:
-        return _empty_diagram(f"flowchart {direction}", "No provisioning path found")
-    involved = {node["id"] for path in paths for node in path["nodes"]}
+        endpoints.append(resolved)
+    source_id, target_id = endpoints
+    edges = _provisioning_edges(engine, graph, source_id, target_id, depth)
+    if not edges:
+        message = (
+            "No provisioning path found" if source and target else "No provisioning edges found"
+        )
+        return _empty_diagram(f"flowchart {direction}", message)
+    involved = {node_id for edge in edges for node_id in (edge["source"], edge["target"])}
     ids = _mermaid_ids(involved)
     _warn_if_large({node_id: nodes[node_id] for node_id in involved})
     lines = [f"flowchart {direction}"]
@@ -483,27 +492,56 @@ def emit_provisioning(
             label += f" @ {host}".replace('"', "#quot;")
         lines.append(f'    {ids[node_id]}["{label}"]')
     rendered: set[tuple[str, str, str, str, str]] = set()
-    for path in paths:
-        for step in path["steps"]:
-            for edge in step["edges"]:
-                location = edge.get("location") or {}
-                file_path = location.get("file_path", "")
-                line = location.get("start_line", "")
-                evidence = f" {file_path}:{line}" if file_path else ""
-                label = f"{edge['kind']}{evidence}".replace('"', "#quot;").replace("|", "#pipe;")
-                item = (
-                    step["source"],
-                    step["target"],
-                    label,
-                    edge.get("confidence", "certain"),
-                    edge["kind"],
-                )
-                if item in rendered:
-                    continue
-                rendered.add(item)
-                arrow = edge_style(item[3])
-                lines.append(f"    {ids[item[0]]} {arrow}|{label}| {ids[item[1]]}")
+    for edge in edges:
+        location = edge.get("location") or {}
+        file_path = location.get("file_path", "")
+        line = location.get("start_line", "")
+        evidence = f" {file_path}:{line}" if file_path else ""
+        label = f"{edge['kind']}{evidence}".replace('"', "#quot;").replace("|", "#pipe;")
+        item = (
+            edge["source"],
+            edge["target"],
+            label,
+            edge.get("confidence", "certain"),
+            edge["kind"],
+        )
+        if item in rendered:
+            continue
+        rendered.add(item)
+        arrow = edge_style(item[3])
+        lines.append(f"    {ids[item[0]]} {arrow}|{label}| {ids[item[1]]}")
     return "\n".join(lines)
+
+
+def _provisioning_edges(
+    engine: QueryEngine,
+    graph: dict[str, Any],
+    source: str | None,
+    target: str | None,
+    depth: int,
+) -> list[dict[str, Any]]:
+    if source and target:
+        paths = engine.provisioning_paths_between(source, target, max_depth=depth)
+        return [edge for path in paths for step in path["steps"] for edge in step["edges"]]
+    edges = [edge for edge in graph.get("edges", []) if edge.get("kind") in _PROVISIONING_KINDS]
+    if source is None and target is None:
+        return edges
+    focus = source if source is not None else target
+    forward = source is not None
+    visited = {focus}
+    selected: list[dict[str, Any]] = []
+    frontier = {focus}
+    for _ in range(depth):
+        matches = [
+            edge for edge in edges if (edge["source"] if forward else edge["target"]) in frontier
+        ]
+        selected.extend(matches)
+        adjacent = {edge["target"] if forward else edge["source"] for edge in matches}
+        frontier = adjacent - visited
+        if not frontier:
+            break
+        visited.update(frontier)
+    return selected
 
 
 def _resolve_data_flow_targets(
@@ -621,7 +659,7 @@ def add_diagram_arguments(parser: argparse.ArgumentParser) -> None:
         "-d",
         type=int,
         default=None,
-        help="Maximum edge depth (default: 2 for call-graph, 20 for data-flow)",
+        help="Maximum edge depth (default: 2 for call-graph, 20 for data-flow and provisioning)",
     )
     parser.add_argument(
         "--direction",
@@ -654,8 +692,6 @@ def render_diagram(engine: QueryEngine, args: argparse.Namespace) -> str:
     if depth is None:
         depth = 20 if args.diagram_type in {"data-flow", "provisioning"} else 2
     if args.diagram_type == "provisioning":
-        if not args.source or not args.target_node:
-            raise ValueError("provisioning diagrams require --from and --to")
         if args.focus:
             raise ValueError("--focus cannot be combined with --type provisioning")
         return emit_provisioning(engine, args.source, args.target_node, depth, args.direction)

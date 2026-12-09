@@ -106,16 +106,24 @@ def test_ansible_key_flow_crosses_imports_register_and_jinja(tmp_path: Path) -> 
     assert "@ controller" in rendered
     assert "produces " in rendered and "consumed_by " in rendered
     assert "keys.yml:" in rendered
+    all_edges = diagram.emit_provisioning(engine, None, None, 20, "TB")
+    assert "Generate raw key, task" in all_edges
+    assert "Install client config, task" in all_edges
+    from_only = diagram.emit_provisioning(engine, raw, None, 1, "TB")
+    assert "Generate raw key, task" in from_only
+    assert "Read raw key, task" not in from_only
+    to_only = diagram.emit_provisioning(engine, None, install, 1, "TB")
+    assert "Install client config, task" in to_only
+    assert "Generate raw key, task" not in to_only
     assert not engine.reachable_from(raw)
     assert any(edge.kind == EdgeKind.INCLUDES for edge in graph.edges)
 
 
-def test_provisioning_diagram_requires_endpoints_and_valid_depth(tmp_path: Path) -> None:
+def test_provisioning_diagram_optional_endpoints_and_valid_depth(tmp_path: Path) -> None:
     _write(tmp_path, "site.yml", "- hosts: all\n  tasks: []\n")
     engine = QueryEngine.from_directory(str(tmp_path), language="ansible")
     args = diagram.parse_args(["-t", str(tmp_path), "-l", "ansible", "-T", "provisioning"])
-    with pytest.raises(ValueError, match="require --from and --to"):
-        diagram.render_diagram(engine, args)
+    assert "No provisioning edges found" in diagram.render_diagram(engine, args)
     args = diagram.parse_args(
         ["-t", str(tmp_path), "-l", "ansible", "-T", "provisioning", "--from", "a", "--to", "b"]
     )
@@ -128,7 +136,7 @@ def test_provisioning_diagram_requires_endpoints_and_valid_depth(tmp_path: Path)
     with pytest.raises(ValueError, match="require --type provisioning"):
         diagram.render_diagram(engine, args)
     with pytest.raises(ValueError, match="not found"):
-        diagram.emit_provisioning(engine, "missing", "also missing", 2, "TB")
+        diagram.emit_provisioning(engine, "missing", None, 2, "TB")
     node_id = next(node.id for node in engine._store._graph.nodes.values())
     with pytest.raises(ValueError, match="depth must be at least 1"):
         diagram.emit_provisioning(engine, node_id, node_id, 0, "TB")
