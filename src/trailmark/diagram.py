@@ -634,7 +634,12 @@ def add_diagram_arguments(parser: argparse.ArgumentParser) -> None:
     options separately; the standalone command uses built-in parsers.
     """
     parser.add_argument("--target", "-t", required=True, help="Directory to analyze")
-    parser.add_argument("--language", "-l", default="python", help="Source language")
+    parser.add_argument(
+        "--language",
+        "-l",
+        default="auto",
+        help="Source language (default: auto)",
+    )
     parser.add_argument(
         "--strict", action="store_true", help="Reject source analysis with parse diagnostics"
     )

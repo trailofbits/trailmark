@@ -7,8 +7,9 @@ the `constraints` subcommands. Built-in parsers remain the default. See
 [parser plugins](plugins.md) for installation, examples, and the backend contract.
 
 Every subcommand that reads source code takes `--language` (`-l`). The default
-is `python`, except for `binary`, which defaults to `auto`. Pass a key from the
-[language table](languages.md#supported-languages), a comma-separated list such
+is `python`, except for `binary` and `diagram`, which default to `auto`.
+Pass a key from the [language table](languages.md#supported-languages), a
+comma-separated list such
 as `python,rust`, or `auto` to detect and merge every supported language found
 in the tree.
 
@@ -196,7 +197,8 @@ trailmark diagram --target PATH --type TYPE [--language LANG] [--focus NAME]
 ```
 
 Prints a [Mermaid](https://mermaid.js.org/) diagram. `--target` (`-t`) and
-`--type` (`-T`) are required.
+`--type` (`-T`) are required. Diagrams detect all supported source languages
+when `--language` is omitted, including Ansible.
 
 | `--type` | Shows |
 | --- | --- |
@@ -228,6 +230,7 @@ trailmark diagram -t contracts/ -l solidity -T data-flow -f Vault.withdraw
 trailmark diagram -t algo/ -l ansible -T provisioning \
   --from 'Generate raw private keys' --to 'WireGuard users config generated' \
   --direction LR
+trailmark diagram -t algo/ -T provisioning
 ```
 
 `python -m trailmark.diagram` accepts the same options.

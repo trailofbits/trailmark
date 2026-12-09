@@ -585,7 +585,7 @@ class TestParseArgs:
         args = diagram.parse_args(["--target", "/some/dir", "--type", "call-graph"])
         assert args.target == "/some/dir"
         assert args.diagram_type == "call-graph"
-        assert args.language == "python"
+        assert args.language == "auto"
         assert args.direction == "TB"
         assert args.depth is None
 

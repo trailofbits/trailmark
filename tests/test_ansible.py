@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import cast
 
 import pytest
 
-from trailmark import diagram
+from trailmark import cli, diagram
 from trailmark.models.edges import EdgeKind
 from trailmark.models.nodes import NodeKind
 from trailmark.parse import detect_languages, parse_directory, parse_file
@@ -143,6 +144,27 @@ def test_provisioning_diagram_optional_endpoints_and_valid_depth(tmp_path: Path)
     assert "No provisioning path found" in diagram.emit_provisioning(
         engine, node_id, node_id, 2, "TB"
     )
+
+
+def test_provisioning_cli_detects_ansible_without_language_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write(
+        tmp_path,
+        "site.yml",
+        "- hosts: vpn\n  tasks:\n    - name: Save key\n      copy:\n"
+        "        dest: /etc/vpn/key\n        content: '{{ key }}'\n",
+    )
+    _write(tmp_path, "helper.py", "def helper():\n    return 1\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        sys, "argv", ["trailmark", "diagram", "--target", ".", "--type", "provisioning"]
+    )
+    cli.main()
+    output = capsys.readouterr().out
+    assert output.startswith("flowchart TB\n")
+    assert "Save key, task" in output
+    assert "produces " in output and "site.yml:" in output
 
 
 def test_ansible_reports_unresolved_import_and_yaml_error(tmp_path: Path) -> None:

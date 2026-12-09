@@ -237,11 +237,14 @@ class TestDiagramSubparser:
         assert action.choices is not None
         assert "call-graph" in action.choices
 
-    def test_language_default_python(
+    def test_language_default_auto(
         self, subparsers_map: dict[str, argparse.ArgumentParser]
     ) -> None:
         action = _option(subparsers_map["diagram"], "--language")
-        assert action.default == "python"
+        assert action.default == "auto"
+        parser = subparsers_map["diagram"]
+        assert parser.parse_args(["-t", "src/", "-T", "call-graph"]).language == "auto"
+        assert parser.parse_args(["-t", "src/", "-T", "provisioning"]).language == "auto"
 
     def test_depth_type_int_default_depends_on_diagram_type(
         self, subparsers_map: dict[str, argparse.ArgumentParser]
@@ -295,7 +298,7 @@ class TestParseBehavior:
         assert args.command == "diagram"
         assert args.target == "src/"
         assert args.diagram_type == "call-graph"
-        assert args.language == "python"
+        assert args.language == "auto"
         assert args.direction == "TB"
         assert args.depth is None
 
