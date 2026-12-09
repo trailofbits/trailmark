@@ -38,6 +38,13 @@ class NodeKind(Enum):
     PROCEDURE = "procedure"
     PROXY = "proxy"
     BINARY_REGION = "binary_region"
+    PLAY = "play"
+    ROLE = "role"
+    TASK = "task"
+    HANDLER = "handler"
+    ARTIFACT = "artifact"
+    CONFIG_VARIABLE = "config_variable"
+    CONFIG_TEMPLATE = "config_template"
 
 
 TYPE_KINDS = frozenset(

@@ -580,6 +580,7 @@ unsupported for invocation frontends and not applicable to declarative inputs.
 | Frontend | Call sites | Operand syntax | Parameter binding |
 | --- | --- | --- | --- |
 | aiken | partial | partial | unsupported |
+| ansible | not_applicable | not_applicable | not_applicable |
 | bash | partial | partial | unsupported |
 | c | partial | partial | partial |
 | c_sharp | partial | partial | unsupported |

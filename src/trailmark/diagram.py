@@ -26,11 +26,14 @@ _DIAGRAM_TYPES = (
     "containment",
     "complexity",
     "data-flow",
+    "provisioning",
 )
 
 _CONTAINER_KINDS = frozenset({"class", "struct", "interface", "trait", "enum"})
 
 _MEMBER_KINDS = frozenset({"function", "method"})
+
+_PROVISIONING_KINDS = frozenset({"produces", "consumed_by", "configures", "renders"})
 
 
 def sanitize_id(node_id: str) -> str:
@@ -456,6 +459,91 @@ def emit_data_flow(
     return "\n".join(lines)
 
 
+def emit_provisioning(
+    engine: QueryEngine, source: str | None, target: str | None, depth: int, direction: str
+) -> str:
+    """Show Ansible artifact edges, optionally scoped to endpoints."""
+    if depth < 1:
+        raise ValueError("provisioning depth must be at least 1")
+    graph = _load_graph(engine)
+    nodes = graph.get("nodes", {})
+    endpoints: list[str | None] = []
+    for reference in (source, target):
+        resolved = _find_focus_node(graph, reference) if reference else None
+        if reference and resolved is None:
+            raise ValueError(f"provisioning node '{reference}' not found")
+        endpoints.append(resolved)
+    source_id, target_id = endpoints
+    edges = _provisioning_edges(engine, graph, source_id, target_id, depth)
+    if not edges:
+        message = (
+            "No provisioning path found" if source and target else "No provisioning edges found"
+        )
+        return _empty_diagram(f"flowchart {direction}", message)
+    involved = {node_id for edge in edges for node_id in (edge["source"], edge["target"])}
+    ids = _mermaid_ids(involved)
+    _warn_if_large({node_id: nodes[node_id] for node_id in involved})
+    lines = [f"flowchart {direction}"]
+    for node_id in sorted(involved):
+        node = nodes[node_id]
+        label = mermaid_label(node)
+        host = node.get("attributes", {}).get("host")
+        if host:
+            label += f" @ {host}".replace('"', "#quot;")
+        lines.append(f'    {ids[node_id]}["{label}"]')
+    rendered: set[tuple[str, str, str, str, str]] = set()
+    for edge in edges:
+        location = edge.get("location") or {}
+        file_path = location.get("file_path", "")
+        line = location.get("start_line", "")
+        evidence = f" {file_path}:{line}" if file_path else ""
+        label = f"{edge['kind']}{evidence}".replace('"', "#quot;").replace("|", "#pipe;")
+        item = (
+            edge["source"],
+            edge["target"],
+            label,
+            edge.get("confidence", "certain"),
+            edge["kind"],
+        )
+        if item in rendered:
+            continue
+        rendered.add(item)
+        arrow = edge_style(item[3])
+        lines.append(f"    {ids[item[0]]} {arrow}|{label}| {ids[item[1]]}")
+    return "\n".join(lines)
+
+
+def _provisioning_edges(
+    engine: QueryEngine,
+    graph: dict[str, Any],
+    source: str | None,
+    target: str | None,
+    depth: int,
+) -> list[dict[str, Any]]:
+    if source and target:
+        paths = engine.provisioning_paths_between(source, target, max_depth=depth)
+        return [edge for path in paths for step in path["steps"] for edge in step["edges"]]
+    edges = [edge for edge in graph.get("edges", []) if edge.get("kind") in _PROVISIONING_KINDS]
+    if source is None and target is None:
+        return edges
+    focus = source if source is not None else target
+    forward = source is not None
+    visited = {focus}
+    selected: list[dict[str, Any]] = []
+    frontier = {focus}
+    for _ in range(depth):
+        matches = [
+            edge for edge in edges if (edge["source"] if forward else edge["target"]) in frontier
+        ]
+        selected.extend(matches)
+        adjacent = {edge["target"] if forward else edge["source"] for edge in matches}
+        frontier = adjacent - visited
+        if not frontier:
+            break
+        visited.update(frontier)
+    return selected
+
+
 def _resolve_data_flow_targets(
     engine: QueryEngine,
     graph: dict[str, Any],
@@ -546,7 +634,12 @@ def add_diagram_arguments(parser: argparse.ArgumentParser) -> None:
     options separately; the standalone command uses built-in parsers.
     """
     parser.add_argument("--target", "-t", required=True, help="Directory to analyze")
-    parser.add_argument("--language", "-l", default="python", help="Source language")
+    parser.add_argument(
+        "--language",
+        "-l",
+        default="auto",
+        help="Source language (default: auto)",
+    )
     parser.add_argument(
         "--strict", action="store_true", help="Reject source analysis with parse diagnostics"
     )
@@ -564,12 +657,14 @@ def add_diagram_arguments(parser: argparse.ArgumentParser) -> None:
         help="Diagram type",
     )
     parser.add_argument("--focus", "-f", default=None, help="Focus node name")
+    parser.add_argument("--from", dest="source", help="Provisioning path source node")
+    parser.add_argument("--to", dest="target_node", help="Provisioning path target node")
     parser.add_argument(
         "--depth",
         "-d",
         type=int,
         default=None,
-        help="Maximum edge depth (default: 2 for call-graph, 20 for data-flow)",
+        help="Maximum edge depth (default: 2 for call-graph, 20 for data-flow and provisioning)",
     )
     parser.add_argument(
         "--direction",
@@ -600,7 +695,13 @@ def render_diagram(engine: QueryEngine, args: argparse.Namespace) -> str:
     """
     depth = args.depth
     if depth is None:
-        depth = 20 if args.diagram_type == "data-flow" else 2
+        depth = 20 if args.diagram_type in {"data-flow", "provisioning"} else 2
+    if args.diagram_type == "provisioning":
+        if args.focus:
+            raise ValueError("--focus cannot be combined with --type provisioning")
+        return emit_provisioning(engine, args.source, args.target_node, depth, args.direction)
+    if args.source or args.target_node:
+        raise ValueError("--from and --to require --type provisioning")
     if args.diagram_type == "call-graph":
         return emit_call_graph(engine, args.focus, depth, args.direction)
     if args.diagram_type == "complexity":

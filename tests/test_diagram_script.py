@@ -48,7 +48,7 @@ def test_colliding_node_spellings_stay_distinct(diagram_type: str) -> None:
         nodes=nodes,
         edges=[
             CodeEdge(source_id=left, target_id=right, kind=kind)
-            for kind in (EdgeKind.CALLS, EdgeKind.IMPORTS, EdgeKind.INHERITS)
+            for kind in (EdgeKind.CALLS, EdgeKind.IMPORTS, EdgeKind.INHERITS, EdgeKind.PRODUCES)
         ]
         + [
             CodeEdge(source_id=nid, target_id=f"{nid}.run", kind=EdgeKind.CONTAINS)
@@ -71,6 +71,8 @@ def test_colliding_node_spellings_stay_distinct(diagram_type: str) -> None:
         result = diagram.emit_containment(engine, "TB")
     elif diagram_type == "complexity":
         result = diagram.emit_complexity(engine, 10, "TB")
+    elif diagram_type == "provisioning":
+        result = diagram.emit_provisioning(engine, left, right, 2, "TB")
     else:
         result = diagram.emit_data_flow(engine, right, 2, "TB")
     if diagram_type in {"class-hierarchy", "containment"}:
@@ -81,7 +83,10 @@ def test_colliding_node_spellings_stay_distinct(diagram_type: str) -> None:
     else:
         declared = re.findall(r'^    (\w+)\(?\["(?:Left|Right),', result, re.MULTILINE)
         assert len(declared) == len(set(declared)) == 2
-        assert f"{declared[0]} --> {declared[1]}" in result
+        if diagram_type == "provisioning":
+            assert f"{declared[0]} -->|produces| {declared[1]}" in result
+        else:
+            assert f"{declared[0]} --> {declared[1]}" in result
 
 
 @pytest.mark.mutation_fast
@@ -580,7 +585,7 @@ class TestParseArgs:
         args = diagram.parse_args(["--target", "/some/dir", "--type", "call-graph"])
         assert args.target == "/some/dir"
         assert args.diagram_type == "call-graph"
-        assert args.language == "python"
+        assert args.language == "auto"
         assert args.direction == "TB"
         assert args.depth is None
 
