@@ -547,6 +547,7 @@ with older releases can check `trailmark.__version__` or probe with `hasattr()`.
 | 0.9.0 | `edge_kinds` on `reachable_from`, `ancestors_of`, and `paths_between` |
 | 0.9.1 | Reloadable `to_snapshot()` and `from_snapshot()` on `CodeGraph`, `GraphStore`, and `QueryEngine` |
 | 0.10.0 | Source call sites, constraint annotations and summaries, entailment, preconditions, wrapper forwarding, caller inventories, and portable claim import/export; evidence-aware diffs and snapshot format 2 |
+| 0.11.0 | Ansible source graphs and provisioning paths; automatic language detection by default for directory APIs |
 
 ## Source analysis diagnostics
 
