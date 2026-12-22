@@ -7,6 +7,188 @@ import pytest
 from trailmark.models.edges import EdgeKind
 from trailmark.models.nodes import NodeOrigin
 from trailmark.parse import parse_directory, parse_file
+from trailmark.query.api import QueryEngine
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("language,extension", [("javascript", ".js"), ("typescript", ".ts")])
+@pytest.mark.parametrize(
+    "declaration,target",
+    [
+        ("export default function work() {}", "work"),
+        ("const work = () => {}; export default work;", "work"),
+        ("function work() {} export { work as default };", "work"),
+        ("export default work; function work() {}", "work"),
+        ("export { work as default }; const work = () => {};", "work"),
+        ("function work() {} for (const work of values) {} export default work;", "work"),
+        ("function work() {} export default work; work = other;", "work"),
+        ("export default (value => value);", "default"),
+        ("export default function () {};", "default"),
+    ],
+)
+def test_default_import_selects_the_exported_body(
+    tmp_path: Path, language: str, extension: str, declaration: str, target: str
+) -> None:
+    (tmp_path / f"selected{extension}").write_text(declaration)
+    (tmp_path / f"decoy{extension}").write_text("export function invoke() {}")
+    (tmp_path / f"entry{extension}").write_text(
+        "import invoke, { default as alias } from './selected';\n"
+        "function entry() { invoke(1); alias(2); }\n"
+        "function shadow(invoke) { invoke(3); }\n"
+    )
+    graph = parse_directory(str(tmp_path), language)
+    engine = QueryEngine.from_graph(graph)
+    sites = engine.call_sites("entry:entry")
+    assert [site["syntax"] for site in sites] == ["invoke(1)", "alias(2)"]
+    expected = [{"target_id": f"selected:{target}", "confidence": "inferred"}]
+    assert [site["bindings"] for site in sites] == [expected, expected]
+    (shadow,) = graph.unresolved_calls()
+    assert shadow.source_id == "entry:shadow"
+    assert dict(shadow.attributes)["binding_blocked"]
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("language,extension", [("javascript", ".js"), ("typescript", ".ts")])
+@pytest.mark.parametrize(
+    "block",
+    [
+        "for (const invoke of values) { invoke(1); }",
+        "for (let {invoke} of values) { invoke(1); }",
+        "for (let invoke = local; keep; ) { invoke(1); }",
+        "try {} catch (invoke) { invoke(1); }",
+        "try {} catch ({callback: invoke}) { invoke(1); }",
+        "switch (values) { case 1: let invoke = local; invoke(1); break; }",
+        "class Widget { static { var invoke = local; invoke(1); } }",
+    ],
+)
+def test_local_binding_hides_import_only_within_its_block(
+    tmp_path: Path, language: str, extension: str, block: str
+) -> None:
+    (tmp_path / f"selected{extension}").write_text("export default (x => x);")
+    (tmp_path / f"entry{extension}").write_text(
+        f"import invoke from './selected';\nfunction entry(values) {{ {block} invoke(2); }}\n"
+    )
+    graph = parse_directory(str(tmp_path), language, strict=True)
+    (shadow,) = graph.unresolved_calls()
+    assert dict(shadow.attributes)["binding_blocked"]
+    sites = QueryEngine.from_graph(graph).call_sites("entry:entry")
+    assert [site["syntax"] for site in sites] == ["invoke(1)", "invoke(2)"]
+    assert [site["bindings"][0]["target_id"] for site in sites] == [
+        shadow.target_id,
+        "selected:default",
+    ]
+
+
+@pytest.mark.parametrize("language,extension", [("javascript", ".js"), ("typescript", ".ts")])
+def test_var_loop_target_shadows_named_import_throughout_function(
+    tmp_path: Path, language: str, extension: str
+) -> None:
+    (tmp_path / f"selected{extension}").write_text("export function invoke() {}")
+    (tmp_path / f"entry{extension}").write_text(
+        "import {invoke} from './selected';\n"
+        "function entry(values) { for (var invoke of values) { invoke(1); } invoke(2); }\n"
+    )
+    graph = parse_directory(str(tmp_path), language, strict=True)
+    assert [e.source_id for e in graph.unresolved_calls()] == ["entry:entry"] * 2
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("language,extension", [("javascript", ".js"), ("typescript", ".ts")])
+@pytest.mark.parametrize(
+    "later",
+    ["var work = () => 1;", "const work = () => 1;", "export class work { constructor() {} }"],
+)
+def test_default_expression_cannot_capture_later_initializer(
+    tmp_path: Path, language: str, extension: str, later: str
+) -> None:
+    (tmp_path / f"selected{extension}").write_text(f"export default work; {later}")
+    call = "new invoke()" if "class" in later else "invoke()"
+    (tmp_path / f"entry{extension}").write_text(
+        f"import invoke from './selected'; function entry() {{ {call}; }}"
+    )
+    graph = parse_directory(str(tmp_path), language, strict=True)
+    (unresolved,) = graph.unresolved_calls()
+    assert unresolved.source_id == "entry:entry"
+    assert dict(unresolved.attributes)["import_binding"]
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("language,extension", [("javascript", ".js"), ("typescript", ".ts")])
+def test_default_class_import_selects_constructor_without_exporting_class_name(
+    tmp_path: Path, language: str, extension: str
+) -> None:
+    (tmp_path / f"selected{extension}").write_text(
+        "export default class Client { constructor(config) {} }"
+    )
+    (tmp_path / f"entry{extension}").write_text(
+        "import Local, { Client } from './selected';\n"
+        "function entry() { new Local(1); new Client(2); }\n"
+    )
+    graph = parse_directory(str(tmp_path), language)
+    local, named = [edge for edge in graph.edges if edge.kind == EdgeKind.CALLS]
+    assert local.target_id == "selected:Client.constructor"
+    assert dict(local.attributes)["constructor_call"]
+    assert graph.nodes[named.target_id].origin == NodeOrigin.PROXY
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "export function $default() {}",
+        "function work() {} export default enabled && work;",
+        "function work() {} if (enabled) work = other; export default work;",
+        "function work() {} (work) = other; export default work;",
+        "function work() {} for (work of others) {} export default work;",
+        "function work() {} work++; export default work;",
+        "function work() {} (() => {work = other;})(); export default work;",
+        "function work() {} (function(){work = other;}).call(null); export default work;",
+        "function work() {} new (function(){work = other;})(); export default work;",
+        "function work() {} class C { static { work = other; } } export default work;",
+        "var work = () => 0; var work = other; export default work;",
+        "function work() {} function alt() {} export default work; export {alt as default};",
+        "export default function work() {} export { alt as default } from './other';",
+        "function work() {} export { work as default }; work = other;",
+        "function work() {} export { work as default } from './other';",
+    ],
+)
+def test_unproven_default_import_does_not_bind_to_a_local_decoy(
+    tmp_path: Path, declaration: str
+) -> None:
+    (tmp_path / "selected.js").write_text(declaration)
+    (tmp_path / "entry.js").write_text(
+        "import work from './selected'; function entry() { work(); }"
+    )
+    graph = parse_directory(str(tmp_path), "javascript")
+    (call,) = graph.unresolved_calls()
+    assert call.source_id == "entry:entry"
+    assert dict(call.attributes)["import_binding"]
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("language,extension", [("javascript", ".js"), ("typescript", ".ts")])
+def test_anonymous_default_class_reaches_its_own_constructor(
+    tmp_path: Path, language: str, extension: str
+) -> None:
+    (tmp_path / f"selected{extension}").write_text("export default class { constructor() {} }")
+    (tmp_path / f"entry{extension}").write_text(
+        "import Widget from './selected'; function entry() { new Widget(); }"
+    )
+    graph = parse_directory(str(tmp_path), language)
+    assert [e.target_id for e in graph.edges if e.kind == EdgeKind.CALLS] == [
+        "selected:$class@1_15.constructor"
+    ]
+
+
+def test_typescript_default_export_rejects_wrapped_reassignment(tmp_path: Path) -> None:
+    (tmp_path / "selected.ts").write_text(
+        "function work() {} (work as any) = other; export default work;"
+    )
+    (tmp_path / "entry.ts").write_text(
+        "import invoke from './selected'; function entry() { invoke(); }"
+    )
+    graph = parse_directory(str(tmp_path), "typescript")
+    assert [e.source_id for e in graph.unresolved_calls()] == ["entry:entry"]
 
 
 @pytest.mark.parametrize("language,extension", [("javascript", ".js"), ("typescript", ".ts")])

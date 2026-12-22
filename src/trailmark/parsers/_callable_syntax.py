@@ -20,6 +20,11 @@ def _wrapped_expression(node: Node) -> Node | None:
     return next((child for child in children if not child.is_extra), None)
 
 
+def anonymous_class_name(node: Node) -> str:
+    """Use the same positioned identity for declarations and imported classes."""
+    return f"$class@{node.start_point.row + 1}_{node.start_point.column}"
+
+
 def unwrap_callable(node: Node) -> Node:
     """Remove syntax-only wrappers without looking through evaluated expressions."""
     while node.type in _WRAPPERS:

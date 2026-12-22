@@ -12,11 +12,26 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 from tree_sitter_language_pack import get_language
 
+from trailmark.parsers._binding_index import pattern_names
+from trailmark.parsers._callable_syntax import (
+    anonymous_class_name,
+    callable_parent,
+    unwrap_callable,
+)
 from trailmark.parsers._common import node_text, planned_source
 
 _EXPORTS: ContextVar[dict[tuple[Path, str], dict[str, str]] | None] = ContextVar(
     "_ECMASCRIPT_EXPORTS", default=None
 )
+_DECLARATIONS = frozenset(
+    {
+        "function_declaration",
+        "generator_function_declaration",
+        "class_declaration",
+        "abstract_class_declaration",
+    }
+)
+_EXPRESSIONS = frozenset({"arrow_function", "function_expression", "generator_function"})
 
 
 @contextmanager
@@ -36,7 +51,7 @@ class ImportBinding:
 
 
 def import_bindings(root: Node, file_path: str, language: str) -> dict[str, ImportBinding]:
-    """Index imports once per file; resolve only explicit local named exports."""
+    """Index imports once per file and resolve explicit local exports."""
     bindings: dict[str, ImportBinding] = {}
     exports = _EXPORTS.get()
     if exports is None:
@@ -53,7 +68,8 @@ def import_bindings(root: Node, file_path: str, language: str) -> dict[str, Impo
         path = _local_source(specifier, file_path, language)
         selected = planned_source(str(path)) if path is not None else None
         for local, exported, member_type_only in _import_names(clause):
-            target = f"import({specifier!r}):{exported}"
+            symbol = "$default" if exported == "default" else exported
+            target = f"import({specifier!r}):{symbol}"
             if (
                 path is not None
                 and selected is not None
@@ -92,7 +108,7 @@ def _import_names(clause: Node) -> list[tuple[str, str, bool]]:
                         )
                     )
         elif child.type == "identifier":
-            result.append((node_text(child), "$default", False))
+            result.append((node_text(child), "default", False))
         elif child.type == "namespace_import":
             name = next((n for n in child.named_children if n.type == "identifier"), None)
             if name is not None:
@@ -125,6 +141,79 @@ def _local_source(specifier: str, file_path: str, language: str) -> Path | None:
     )
 
 
+def _initialized_before(root: Node, name: str, before: int) -> bool:
+    """A default expression reads its value now. Only functions are hoisted with a body."""
+    for statement in root.named_children:
+        declaration = statement.child_by_field_name("declaration") or statement
+        if declaration.type in _DECLARATIONS:
+            identifier = declaration.child_by_field_name("name")
+            if identifier is not None and node_text(identifier) == name:
+                return declaration.end_byte <= before or declaration.type in {
+                    "function_declaration",
+                    "generator_function_declaration",
+                }
+        elif declaration.type in {"variable_declaration", "lexical_declaration"}:
+            for item in declaration.named_children:
+                identifier = item.child_by_field_name("name")
+                if identifier is not None and node_text(identifier) == name:
+                    return item.end_byte <= before and item.child_by_field_name("value") is not None
+    return False
+
+
+def _immediately_invoked(expression: Node) -> bool:
+    parent = callable_parent(expression)
+    if parent is not None and parent.type == "member_expression":
+        method = parent.child_by_field_name("property")
+        if method is None or node_text(method) not in {"call", "apply"}:
+            return False
+        expression, parent = parent, callable_parent(parent)
+    if parent is None or parent.type not in {"call_expression", "new_expression"}:
+        return False
+    field = "constructor" if parent.type == "new_expression" else "function"
+    callee = parent.child_by_field_name(field)
+    return callee is not None and unwrap_callable(callee) == expression
+
+
+def _reassigned(root: Node, name: str, before: int) -> bool:
+    """Reject a default binding overwritten by a module-level assignment."""
+    declared = False
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if node.start_byte >= before:
+            break
+        if node.type in {
+            "method_definition",
+            "function_declaration",
+            "generator_function_declaration",
+        }:
+            continue
+        if node.type in _EXPRESSIONS and not _immediately_invoked(node):
+            continue
+        if node.type == "variable_declarator":
+            variable = node.child_by_field_name("name")
+            if variable is not None and name in pattern_names(variable):
+                if declared:
+                    return True
+                declared = True
+        if node.type in {
+            "assignment_expression",
+            "augmented_assignment_expression",
+            "for_in_statement",
+            "update_expression",
+        }:
+            kind = node.child_by_field_name("kind")
+            left = node.child_by_field_name("left") or node.child_by_field_name("argument")
+            if (
+                (kind is None or kind.type not in {"let", "const"})
+                and left is not None
+                and name in pattern_names(unwrap_callable(left))
+            ):
+                return True
+        stack.extend(reversed(node.named_children))
+    return False
+
+
 def _local_exports(path: Path, language: str) -> dict[str, str]:
     grammar = "tsx" if path.suffix == ".tsx" else language
     try:
@@ -132,22 +221,37 @@ def _local_exports(path: Path, language: str) -> dict[str, str]:
     except OSError:
         return {}
     exports: dict[str, str] = {}
+    default_until = root.end_byte
+    default_count = 0
     for statement in root.named_children:
-        if statement.type != "export_statement" or statement.child_by_field_name("source"):
+        if statement.type != "export_statement":
             continue
-        if any(child.type in {"default", "type"} for child in statement.children):
+        if any(child.type == "type" for child in statement.children):
             continue
+        default = any(child.type == "default" for child in statement.children)
         declaration = statement.child_by_field_name("declaration")
+        if default and (declaration is None or declaration.type != "function_signature"):
+            default_count += 1
+        value = statement.child_by_field_name("value")
+        if default and value is not None:
+            value = unwrap_callable(value)
+            if value.type == "identifier":
+                # Unlike an export alias, this expression captures the current value.
+                default_until = value.start_byte
+                if _initialized_before(root, node_text(value), default_until):
+                    exports["default"] = node_text(value)
+            elif value.type in _EXPRESSIONS:
+                # Callable discovery gives a directly exported expression this name.
+                exports["default"] = "default"
+            elif value.type == "class":
+                name = value.child_by_field_name("name")
+                exports["default"] = node_text(name) if name else anonymous_class_name(value)
+            continue
         if declaration is not None:
-            if declaration.type in {
-                "function_declaration",
-                "generator_function_declaration",
-                "class_declaration",
-                "abstract_class_declaration",
-            }:
+            if declaration.type in _DECLARATIONS:
                 name = declaration.child_by_field_name("name")
                 if name is not None:
-                    exports[node_text(name)] = node_text(name)
+                    exports["default" if default else node_text(name)] = node_text(name)
             elif declaration.type in {"lexical_declaration", "variable_declaration"}:
                 for declarator in declaration.named_children:
                     name = declarator.child_by_field_name("name")
@@ -164,5 +268,14 @@ def _local_exports(path: Path, language: str) -> dict[str, str]:
                 name = member.child_by_field_name("name")
                 alias = member.child_by_field_name("alias")
                 if name is not None:
-                    exports[node_text(alias or name)] = node_text(name)
+                    exported = node_text(alias or name)
+                    if exported == "default":
+                        default_count += 1
+                    if statement.child_by_field_name("source") is None:
+                        exports[exported] = node_text(name)
+    target = exports.get("default")
+    if target and (
+        default_count != 1 or target != "default" and _reassigned(root, target, default_until)
+    ):
+        del exports["default"]
     return exports

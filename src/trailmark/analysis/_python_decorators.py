@@ -134,6 +134,15 @@ class _Value:
     node: Node | None = None
     method: str | None = None
     member_access: bool = False
+    imported_module: str = ""
+
+
+@dataclass
+class ImportEvidence:
+    """Source modules for imported calls and final bindings hiding local declarations."""
+
+    modules: dict[Node, str] = field(default_factory=dict)
+    overrides: dict[str, str | None] = field(default_factory=dict)
 
 
 def python_decorators(path: str) -> list[DecoratorFact]:
@@ -156,11 +165,25 @@ def python_decorators(path: str) -> list[DecoratorFact]:
     return _Analyzer(path, root).facts(sorted(decorated, key=lambda node: node.start_byte))
 
 
-def imported_callees(root: Node, path: str, calls: list[Node]) -> dict[Node, str]:
-    """Find call targets that have a definite lexical import binding."""
-    if not calls:
+def imported_callees(
+    root: Node,
+    path: str,
+    calls: list[Node],
+    *,
+    evidence: ImportEvidence | None = None,
+) -> dict[Node, str]:
+    """Resolve imported callees and optionally record names hiding module definitions."""
+    if not calls and evidence is None:
         return {}
     analyzer = _Analyzer(path, root)
+    if evidence is not None:
+        module = analyzer._module
+        for name, bindings in module.bindings.items():
+            final = _select(bindings, root.end_byte)
+            if _star_shadows(module, final, root.end_byte):
+                evidence.overrides[name] = None
+            elif final.kind != "definition":
+                evidence.overrides[name] = final.target if isinstance(final.target, str) else None
     result = {}
     for call, scope in analyzer._call_scopes(calls):
         callee = call.child_by_field_name("function")
@@ -186,6 +209,8 @@ def imported_callees(root: Node, path: str, calls: list[Node]) -> dict[Node, str
         value = analyzer._evaluate(callee, scope, call.start_byte, 0)
         if value.binding in _IMPORTS and value.path is not None:
             result[call] = value.path
+            if evidence is not None:
+                evidence.modules[call] = value.imported_module
     return result
 
 
@@ -377,7 +402,12 @@ class _Analyzer:
             return _Value("unbound", method=name)
         target = binding.target
         if binding.kind in _IMPORTS and isinstance(target, str):
-            return _Value(_IMPORTS[binding.kind], target, method=target.rsplit(".", 1)[-1])
+            prefix, _, member = target.rpartition(".")
+            module = target
+            if binding.kind == "import_name":
+                # The separator also carries the relative level in `from .. import name`.
+                module = prefix if prefix.strip(".") else prefix + "."
+            return _Value(_IMPORTS[binding.kind], target, method=member, imported_module=module)
         if binding.kind == "parameter":
             return _Value("parameter", method=name)
         if binding.kind == "definition" and isinstance(target, Node):
@@ -416,7 +446,13 @@ class _Analyzer:
         method = target if isinstance(target, Node) and not _is_decorated(target) else None
         if method is not None and method.type != "function_definition":
             method = None
-        return _Value(value.binding, f"{value.path}.{attribute}", method, attribute, True)
+        return replace(
+            value,
+            path=f"{value.path}.{attribute}",
+            node=method,
+            method=attribute,
+            member_access=True,
+        )
 
 
 def _argument_shape(
@@ -575,6 +611,9 @@ def _record_import(node: Node, scope: _Scope) -> None:
 
 def _record_assignment(node: Node, scope: _Scope) -> None:
     left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+    if scope.parent is None and right is None and node.child_by_field_name("type") is not None:
+        # An annotation alone does not replace an existing module attribute.
+        return
     # ``a = b = value``: the nested assignment records ``b`` when visited.
     while right is not None and right.type == "assignment":
         right = right.child_by_field_name("right")

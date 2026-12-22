@@ -19,7 +19,11 @@ from trailmark.models.nodes import (
 )
 from trailmark.parsers._binding_index import record_unit, syntax_nodes
 from trailmark.parsers._bindings import _guard_named_call, guard_call, namespace_receiver_matches
-from trailmark.parsers._callable_syntax import callable_parent, unwrap_callable
+from trailmark.parsers._callable_syntax import (
+    anonymous_class_name,
+    callable_parent,
+    unwrap_callable,
+)
 from trailmark.parsers._common import (
     _collect_throw_type,
     _extract_condition_text,
@@ -46,7 +50,7 @@ def link_ecmascript_calls(graph: CodeGraph) -> None:
 
 
 def bind_imported_constructors(graph: CodeGraph) -> None:
-    """Point a proven named-import construction at its inspected constructor body."""
+    """Point an imported class construction at its inspected constructor body."""
     constructors: dict[str, CodeUnit | None] = {}
     for edge in graph.edges:
         if edge.kind == EdgeKind.CONTAINS:
@@ -208,11 +212,7 @@ def _bounded_discovery(root: Node, file_path: str, graph: CodeGraph) -> list[Nod
 def _discover_container(node: Node, owner: str, graph: CodeGraph, *, file_path: str) -> str:
     namespace = node.type in NAMESPACES
     name_node = node.child_by_field_name("name")
-    name = (
-        node_text(name_node)
-        if name_node is not None
-        else f"$class@{node.start_point.row + 1}_{node.start_point.column}"
-    )
+    name = node_text(name_node) if name_node is not None else anonymous_class_name(node)
     if name_node is not None and name_node.type == "string":
         name = name[1:-1]
     separator = "." if ":" in owner else ":"

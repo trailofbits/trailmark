@@ -57,6 +57,11 @@ _SCOPE_POLICIES = {
         _SCOPES
         | {
             "program",
+            "catch_clause",
+            "class_static_block",
+            "for_statement",
+            "for_in_statement",
+            "switch_body",
             "method_definition",
             "function",
             "generator_function",
@@ -79,6 +84,8 @@ _DECLARATIONS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "javascript": (
         ("formal_parameters", ""),
+        ("catch_clause", "parameter"),
+        ("for_in_statement", "left"),
         ("variable_declarator", "name"),
         ("function_declaration", "name"),
         ("generator_function_declaration", "name"),
@@ -87,6 +94,8 @@ _DECLARATIONS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "typescript": (
         ("formal_parameters", ""),
+        ("catch_clause", "parameter"),
+        ("for_in_statement", "left"),
         ("variable_declarator", "name"),
         ("function_declaration", "name"),
         ("generator_function_declaration", "name"),
