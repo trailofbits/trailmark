@@ -17,6 +17,7 @@ def test_forwarding_header_preserves_call_site_and_arguments(tmp_path: Path) -> 
     )
     (tmp_path / "compare.c").write_text("int equal(int x, int y) { return x == y; }\n")
     (tmp_path / "main.c").write_text(
+        "#define UNRELATED_H 1\n"
         '#include "compare.h"\n'
         "int next(void) { return 1; }\n"
         "int check(int x) { return compare(x, /* other */ next()); }\n"
@@ -31,7 +32,7 @@ def test_forwarding_header_preserves_call_site_and_arguments(tmp_path: Path) -> 
     assert [s["syntax"] for s in sites] == ["compare(x, /* other */ next())", "next()"]
     assert [a["expression"] for a in sites[0]["arguments"]] == ["x", "next()"]
     assert sites[0]["bindings"] == [{"target_id": r"compare\.c:equal", "confidence": "inferred"}]
-    assert sites[0]["location"]["start_line"] == 3
+    assert sites[0]["location"]["start_line"] == 4
     restored = QueryEngine.from_snapshot(engine.to_snapshot())
     assert restored.call_sites(r"main\.c:check") == sites
 
@@ -70,6 +71,22 @@ def test_forwarding_requires_a_visible_definition_and_a_callable_target(tmp_path
     assert graph.nodes[before.target_id].name == "sample:run"
     assert after.target_id == "sample:target"
     assert graph.nodes[width.target_id].name == "sample:width"
+
+
+def test_incomplete_argument_does_not_prove_a_macro_target(tmp_path: Path) -> None:
+    path = tmp_path / "sample.c"
+    path.write_text(
+        "#define run(x) target(x)\n"
+        "int target(int x) { return x; }\n"
+        "int broken(void) { return run(1 + ); }\n"
+    )
+    graph = parse_file(str(path), "c")
+    assert graph.parse_diagnostics
+    (call,) = [edge for edge in graph.edges if edge.kind == EdgeKind.CALLS]
+    assert graph.nodes[call.target_id].name == "sample:run"
+    assert call.confidence == EdgeConfidence.UNCERTAIN
+    assert dict(call.attributes)["syntax_error_context"] is True
+    assert "macro_wrapper" not in dict(call.attributes)
 
 
 @pytest.mark.parametrize(("condition", "identity"), [("0", "x"), ("(0)", "(x)")])
@@ -111,6 +128,7 @@ def test_forwarding_distinguishes_file_scope_pointer_and_prototype(
     (call,) = [edge for edge in graph.edges if edge.kind == EdgeKind.CALLS]
     if "*" in declaration:
         assert graph.nodes[call.target_id].kind == NodeKind.PROXY
+        assert dict(call.attributes)["binding_blocked"] is True
     else:
         assert call.target_id == r"other\.c:target"
 

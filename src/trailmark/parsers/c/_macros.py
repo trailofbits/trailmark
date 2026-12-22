@@ -64,7 +64,7 @@ class DeclarationMacros:
         resolved = self._headers.resolve(path)
         if resolved is None or resolved in self._visited:
             return
-        if depth and self._macros:
+        if self._macros:
             first = next((n for n in root.named_children if n.type != "comment"), None)
             if first is not None and _include_guard(first):
                 guard = first.child_by_field_name("name")
