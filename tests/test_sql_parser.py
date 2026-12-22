@@ -105,6 +105,57 @@ def test_sql_function_invocation_is_not_relation_dependency(tmp_path: Path) -> N
     assert "functions:count" not in graph.nodes
 
 
+@pytest.mark.mutation_fast
+def test_parenthesized_view_joins_retain_all_relations_and_source_offsets(tmp_path: Path) -> None:
+    source = tmp_path / "joined.sql"
+    source.write_text(
+        "CREATE TABLE customer (id int); CREATE TABLE address (id int);\n"
+        "CREATE TABLE city (id int); CREATE TABLE country (id int);\n"
+        "CREATE VIEW visible AS SELECT 'JOIN ignored' FROM (((customer c\n"
+        "  JOIN address a ON ((c.id = a.id)))\n"
+        "  /* é */ JOIN city ON ((a.id = city.id)))\n"
+        "  JOIN country ON ((city.id = country.id)));\n"
+        "CREATE VIEW separate AS SELECT * FROM customer;\n"
+    )
+    graph = parse_file(str(source))
+
+    assert {
+        (e.target_id, e.location.start_line, e.location.start_col)
+        for e in graph.edges
+        if e.source_id == "joined:visible" and e.kind == EdgeKind.CORRESPONDS_TO and e.location
+    } == {
+        ("joined:customer", 3, 53),
+        ("joined:address", 4, 7),
+        ("joined:city", 5, len("  /* é */ JOIN ".encode())),
+        ("joined:country", 6, 7),
+    }
+    assert {e.target_id for e in graph.edges if e.source_id == "joined:separate"} == {
+        "joined:customer"
+    }
+    assert not graph.call_sites
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("flow", ["", "  IF true THEN PERFORM 1; END IF;\n"])
+def test_routine_variables_are_not_relation_dependencies(tmp_path: Path, flow: str) -> None:
+    source = tmp_path / "report.sql"
+    source.write_text(
+        "CREATE FUNCTION refresh() RETURNS void LANGUAGE plpgsql AS $$\n"  # noqa: S608 -- test source
+        "DECLARE result int; stamp date;\n"
+        f"BEGIN\n{flow}"
+        "  SELECT extract(year FROM stamp) INTO result FROM events;\n"
+        "  INSERT INTO app.summary (total) VALUES (result);\n"
+        "  DELETE FROM app.archive WHERE total = result;\n"
+        "END $$;\n"
+    )
+    graph = parse_file(str(source))
+    assert {
+        e.target_id
+        for e in graph.edges
+        if e.source_id == "report:refresh" and e.kind == EdgeKind.CORRESPONDS_TO
+    } == {"report:events", "report:app.summary", "report:app.archive"}
+
+
 def test_commented_out_procedure_is_not_recovered(tmp_path: Path) -> None:
     source = tmp_path / "comments.sql"
     source.write_text("-- CREATE PROCEDURE app.disabled() LANGUAGE SQL AS $$ SELECT 1 $$;\n")

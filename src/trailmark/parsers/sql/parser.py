@@ -66,11 +66,18 @@ class SQLParser:
         graph = CodeGraph(language="sql", root_path=file_path)
         module_id = module_id_from_path(file_path)
         add_module_node(tree.root_node, file_path, module_id, graph)
-        declarations = _walk(tree.root_node)
+        declarations = {
+            node.start_byte: node for node in _walk(tree.root_node) if node.type in _DECLARATIONS
+        }
+        if tree.root_node.has_error:
+            for view in _recover_joined_views(self._parser, source):
+                original = declarations.get(view.start_byte)
+                if original is None or original.has_error:
+                    declarations[view.start_byte] = view
         with callable_scope(graph):
-            for node in declarations:
-                kind = _DECLARATIONS.get(node.type)
-                if kind is not None and kind not in {NodeKind.FUNCTION, NodeKind.PROCEDURE}:
+            for node in declarations.values():
+                kind = _DECLARATIONS[node.type]
+                if kind not in {NodeKind.FUNCTION, NodeKind.PROCEDURE}:
                     _extract_declaration(node, kind, file_path, module_id, graph)
             _extract_routines(
                 source,
@@ -79,7 +86,7 @@ class SQLParser:
                 graph,
                 native_nodes={
                     node.start_byte: node
-                    for node in declarations
+                    for node in declarations.values()
                     if node.type in {"create_function", "create_procedure"}
                 },
             )
@@ -236,6 +243,9 @@ def _add_dependencies(
 def _is_relation_reference(node: Node) -> bool:
     """Return true for references used as query relations rather than calls."""
     parent = node.parent
+    # INSERT INTO and DELETE FROM contain the target directly.
+    if parent is not None and parent.type in {"insert", "from"}:
+        return True
     while parent is not None:
         if parent.type == "invocation":
             return False
@@ -264,6 +274,58 @@ def _sql_reference_id(graph: CodeGraph, module_id: str, schema: str | None, name
 
 
 _Token = tuple[str, int, int]
+
+
+def _join_parentheses(tokens: list[_Token]) -> list[int]:
+    """Find grouping parentheses around joined relations, excluding subqueries."""
+    stack: list[int] = []
+    groups: set[int] = set()
+    joins: set[int] = set()
+    offsets: list[int] = []
+    for i, (raw, start, _) in enumerate(tokens):
+        word = raw.upper()
+        if word == "(":
+            if i and (tokens[i - 1][0].upper() in {"FROM", "JOIN"} or i - 1 in groups):
+                groups.add(i)
+            stack.append(i)
+        elif word == ")":
+            if not stack:
+                return []
+            opening = stack.pop()
+            if opening in groups and opening in joins:
+                offsets.extend((tokens[opening][1], start))
+        elif stack and word == "JOIN":
+            joins.add(stack[-1])
+        elif stack and word in {"SELECT", "WITH", "VALUES"}:
+            groups.discard(stack[-1])
+    return [] if stack else offsets
+
+
+def _recover_joined_views(parser: Parser, source: bytes) -> Iterator[Node]:
+    """Reparse grouped joins that truncate views in the pinned grammar."""
+    masked = bytearray(source)
+    bounds: dict[int, int] = {}
+    # One character per byte keeps token positions aligned with tree-sitter.
+    for tokens in _statements(source.decode("latin1")):
+        if tokens[0][0].upper() != "CREATE" or "VIEW" not in [t[0].upper() for t in tokens[:6]]:
+            continue
+        offsets = _join_parentheses(tokens)
+        if not offsets:
+            continue
+        for offset in offsets:
+            masked[offset] = ord(" ")
+        start = tokens[0][1]
+        end = tokens[-2 if tokens[-1][0] == ";" else -1][2]
+        bounds[start] = start + len(masked[start:end].rstrip())
+    if not bounds:
+        return
+    for node in _walk(parser.parse(bytes(masked)).root_node):
+        if (
+            _DECLARATIONS.get(node.type) == NodeKind.VIEW
+            and not node.has_error
+            and bounds.get(node.start_byte) == node.end_byte
+        ):
+            yield node
 
 
 def _extract_routines(
@@ -369,8 +431,25 @@ def _routine_dependencies(
     body: list[_Token], unit_id: str, module_id: str, graph: CodeGraph
 ) -> None:
     seen: set[str] = set()
+    expressions: list[str] = []
     for index, token in enumerate(body[:-1]):
-        if token[0].upper() not in {"FROM", "JOIN", "UPDATE", "INTO"}:
+        word = token[0].upper()
+        previous = body[index - 1][0].upper() if index else ""
+        if word == "(":
+            expressions.append(previous)
+        elif word == ")" and expressions:
+            expressions.pop()
+        if word not in {"FROM", "JOIN", "UPDATE", "INTO"}:
+            continue
+        # SELECT INTO names local variables. EXTRACT and similar expressions
+        # use FROM to introduce a value, not a relation.
+        if word == "INTO" and previous not in {"INSERT", "MERGE"}:
+            continue
+        if (
+            word == "FROM"
+            and expressions
+            and expressions[-1] in {"EXTRACT", "SUBSTRING", "TRIM", "OVERLAY"}
+        ):
             continue
         target_name = body[index + 1][0]
         if re.fullmatch(_IDENTIFIER, target_name) is None:
@@ -380,7 +459,7 @@ def _routine_dependencies(
         if index + 3 < len(body) and body[index + 2][0] == ".":
             target_schema, target_name = target_name, body[index + 3][0]
             after_name = index + 4
-        if after_name < len(body) and body[after_name][0] == "(":
+        if word != "INTO" and after_name < len(body) and body[after_name][0] == "(":
             continue
         target = _sql_reference_id(graph, module_id, target_schema, target_name)
         if target not in seen:

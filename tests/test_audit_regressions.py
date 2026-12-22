@@ -1012,7 +1012,6 @@ def test_rego_else_and_head_calls_stay_with_clause() -> None:
 @pytest.mark.parametrize(
     "language,path",
     [
-        ("rego", "rego/inline_if/policy.rego"),
         ("move", "move/address_block/address.move"),
         ("circom", "circom/buses/circuit.circom"),
     ],

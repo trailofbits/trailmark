@@ -38,6 +38,11 @@ class GraphQLParser:
         self._parser = Parser(get_language("graphql"))
 
     def parse_file(self, file_path: str) -> CodeGraph:
+        graph = self._parse_file(file_path)
+        _link_union_members(graph)
+        return graph
+
+    def _parse_file(self, file_path: str) -> CodeGraph:
         source = Path(file_path).read_bytes()
         tree = self._parser.parse(mask_graphql_escapes(source))
         graph = CodeGraph(
@@ -52,8 +57,9 @@ class GraphQLParser:
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
-        graph = parse_directory(self.parse_file, "graphql", dir_path, _EXTENSIONS)
+        graph = parse_directory(self._parse_file, "graphql", dir_path, _EXTENSIONS)
         _merge_extensions(graph)
+        _link_union_members(graph)
         _assign_roots(graph)
         return graph
 
@@ -76,15 +82,19 @@ def _visit_root(
             "object_type_extension",
             "interface_type_extension",
             "input_object_type_extension",
+            "scalar_type_definition",
+            "scalar_type_extension",
+            "union_type_definition",
+            "union_type_extension",
         }:
-            _extract_object(node, file_path, module_id, graph, source)
+            _extract_type(node, file_path, module_id, graph, source)
         elif node.type == "enum_type_definition":
             _extract_enum(node, file_path, module_id, graph)
     if mappings:
         graph.nodes[module_id] = replace(graph.nodes[module_id], attributes=tuple(mappings.items()))
 
 
-def _extract_object(
+def _extract_type(
     node: Node, file_path: str, module_id: str, graph: CodeGraph, source: bytes
 ) -> None:
     name_node = first_child_type(node, frozenset({"name"}))
@@ -92,16 +102,31 @@ def _extract_object(
         return
     name = node_text(name_node)
     object_id = f"{module_id}:{name}"
+    category = node.type.rsplit("_type_", 1)[0]
     unit = CodeUnit(
         id=object_id,
         name=name,
-        kind=NodeKind.INTERFACE,
+        kind=NodeKind.TYPE if category in {"scalar", "union"} else NodeKind.INTERFACE,
         location=make_location(node, file_path),
-        attributes=(("graphql_type", name), ("graphql_extension", node.type.endswith("extension"))),
+        attributes=(("graphql_type", name), ("graphql_extension", node.type.endswith("extension")))
+        + ((("graphql_kind", category),) if category != "object" else ()),
     )
     if object_id not in graph.nodes or not node.type.endswith("extension"):
         graph.nodes[object_id] = unit
     add_contains_edge(graph, module_id, object_id)
+    members = first_child_type(node, frozenset({"union_member_types"}))
+    if members is not None:
+        for member in descendants(members):
+            if member.type == "named_type":
+                graph.edges.append(
+                    CodeEdge(
+                        object_id,
+                        node_text(member),
+                        EdgeKind.TYPE_USES,
+                        location=make_location(member, file_path),
+                        attributes=(("graphql_union_member", True),),
+                    )
+                )
     interfaces = first_child_type(node, frozenset({"implements_interfaces"}))
     if interfaces is not None:
         for interface in descendants(interfaces):
@@ -213,16 +238,19 @@ def _assign_roots(graph: CodeGraph) -> None:
 
 
 def _merge_extensions(graph: CodeGraph) -> None:
-    owners: dict[str, list[str]] = {}
+    owners: dict[tuple[str, str], list[str]] = {}
     for unit in graph.nodes.values():
         attrs = dict(unit.attributes)
         if "graphql_type" in attrs and not attrs.get("graphql_extension"):
-            owners.setdefault(unit.name, []).append(unit.id)
+            owners.setdefault((unit.name, str(attrs.get("graphql_kind", "object"))), []).append(
+                unit.id
+            )
     remap = {}
     for unit in graph.nodes.values():
-        if not dict(unit.attributes).get("graphql_extension"):
+        attrs = dict(unit.attributes)
+        if not attrs.get("graphql_extension"):
             continue
-        candidates = owners.get(unit.name, [])
+        candidates = owners.get((unit.name, str(attrs.get("graphql_kind", "object"))), [])
         if len(candidates) == 1:
             remap[unit.id] = candidates[0]
     for node_id, unit in list(graph.nodes.items()):
@@ -241,6 +269,26 @@ def _merge_extensions(graph: CodeGraph) -> None:
         )
         for edge in graph.edges
     ]
+
+
+def _link_union_members(graph: CodeGraph) -> None:
+    """Only a unique object declaration may be a member of a schema union."""
+    objects: dict[str, list[str]] = {}
+    for unit in graph.nodes.values():
+        if unit.kind != NodeKind.INTERFACE:
+            continue
+        attrs = dict(unit.attributes)
+        if not attrs.get("graphql_kind") and not attrs.get("graphql_extension"):
+            objects.setdefault(unit.name, []).append(unit.id)
+    linked = []
+    for edge in graph.edges:
+        if edge.kind == EdgeKind.TYPE_USES and dict(edge.attributes).get("graphql_union_member"):
+            candidates = objects.get(edge.target_id, [])
+            if len(candidates) != 1:
+                continue
+            edge = replace(edge, target_id=candidates[0])
+        linked.append(edge)
+    graph.edges[:] = linked
 
 
 def _extract_enum(node: Node, file_path: str, module_id: str, graph: CodeGraph) -> None:
