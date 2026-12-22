@@ -26,6 +26,7 @@ from typing import (
 
 from trailmark import __version__
 from trailmark.models._binary_validation import validate_binary_evidence
+from trailmark.models.annotations import Annotation
 from trailmark.models.exceptions import ExceptionEvent
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import CodeUnit, NodeOrigin, SourceLocation
@@ -44,6 +45,11 @@ def _encode(value: object) -> object:
             field.name: _encode(getattr(value, field.name))
             for field in fields(value)
             if not field.name.startswith("_")
+            and not (
+                isinstance(value, Annotation)
+                and field.name == "location"
+                and value.location is None
+            )
         }
     if isinstance(value, dict):
         if any(not isinstance(key, str) for key in value):
@@ -117,6 +123,9 @@ def _decode(
             raise ValueError(f"{path}: invalid {expected.__name__}") from error
     if isinstance(expected, type) and is_dataclass(expected):
         names = {field.name for field in fields(expected) if not field.name.startswith("_")}
+        # Format 2 annotations without source spans predate the optional location.
+        if expected is Annotation and isinstance(value, dict) and "location" not in value:
+            names.remove("location")
         if not isinstance(value, dict) or set(value) != names:
             raise ValueError(f"{path}: missing or unknown {expected.__name__} fields")
         hints = _hints(expected)

@@ -337,7 +337,7 @@ class _Context:
     def records(self) -> dict[str, list[_Record]]:
         return {
             "annotations": [
-                (self.annotation(owner, annotation), None)
+                (self.annotation(owner, annotation), annotation.location)
                 for owner, annotations in self.graph.annotations.items()
                 for annotation in annotations
             ],

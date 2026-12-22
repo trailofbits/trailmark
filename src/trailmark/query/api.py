@@ -905,6 +905,8 @@ def _annotation_to_dict(ann: Annotation) -> dict[str, Any]:
         result["constraint"] = asdict(ann.constraint)
     if ann.requirement is not None:
         result["requirement"] = asdict(ann.requirement)
+    if ann.location is not None:
+        result["location"] = asdict(ann.location)
     return result
 
 

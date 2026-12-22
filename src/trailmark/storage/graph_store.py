@@ -740,7 +740,7 @@ class GraphStore:
     def find_node(self, name: str) -> CodeUnit | None:
         """Find a node by exact ID, then prefer declarations over proxies.
 
-        Within declarations and then proxy fallback, try exact names, colon
+        Within definitions, standalone specifications and proxies, try exact names, colon
         suffixes, and dot suffixes. Ties retain insertion order. Exact IDs
         always win, including explicit module and proxy IDs.
         """
@@ -749,6 +749,7 @@ class GraphStore:
             name,
             name_of=lambda node: node.name,
             is_proxy=lambda node: node.kind == NodeKind.PROXY or node.origin == NodeOrigin.PROXY,
+            is_specification=lambda node: node.kind == NodeKind.SPECIFICATION,
         )
         return self._node(node_id) if node_id is not None else None
 

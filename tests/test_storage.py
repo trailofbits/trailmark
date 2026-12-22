@@ -782,6 +782,22 @@ class TestGraphStoreCallResolution:
 
 class TestGraphStoreFindNode:
     @pytest.mark.mutation_fast
+    def test_specification_lookup_between_definition_and_proxy(self) -> None:
+        proxy = CodeUnit("proxy.unresolved:read", "read", NodeKind.PROXY, _LOC)
+        spec = CodeUnit("spec:read#specification", "read", NodeKind.SPECIFICATION, _LOC)
+        graph = CodeGraph(nodes={proxy.id: proxy, spec.id: spec})
+        graph.add_annotation(
+            spec.id, Annotation(AnnotationKind.POSTCONDITION, "ensures true", "parser:verus")
+        )
+        assert GraphStore(graph).find_node("read") == spec
+        body = _make_node("mod:read", "read")
+        graph.nodes[body.id] = body
+        store = GraphStore(graph)
+        assert store.find_node("read") == body
+        assert store.find_node(spec.id) == spec
+        assert store.nodes_with_annotation(AnnotationKind.POSTCONDITION) == [spec]
+
+    @pytest.mark.mutation_fast
     @pytest.mark.parametrize("origin", [NodeOrigin.SOURCE, NodeOrigin.BINARY, NodeOrigin.SYNTHETIC])
     @pytest.mark.parametrize("reverse_order", [False, True])
     def test_declarations_precede_proxy_name_but_explicit_proxy_id_wins(

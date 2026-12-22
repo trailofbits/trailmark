@@ -158,6 +158,7 @@ def _find_focus_node(
         focus,
         name_of=lambda node: node.get("name", ""),
         is_proxy=lambda node: node.get("kind") == "proxy" or node.get("origin") == "proxy",
+        is_specification=lambda node: node.get("kind") == "specification",
     )
 
 

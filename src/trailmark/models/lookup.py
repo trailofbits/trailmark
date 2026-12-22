@@ -12,8 +12,9 @@ def resolve_node_id[T](
     *,
     name_of: Callable[[T], str],
     is_proxy: Callable[[T], bool],
+    is_specification: Callable[[T], bool] | None = None,
 ) -> str | None:
-    """Prefer exact IDs, then concrete declarations, then proxy fallback.
+    """Prefer exact IDs, then definitions, standalone specifications and proxies.
 
     Within each non-ID group, rank exact names before colon and dot suffixes.
     Positioned declarations also match their base name, ID, and ID suffixes.
@@ -24,7 +25,7 @@ def resolve_node_id[T](
         return reference
 
     best_id: str | None = None
-    best_rank = (True, 3)
+    best_rank = (True, True, 3)
     for node_id, node in nodes.items():
         name = name_of(node)
         base_id = _POSITION_SUFFIX.sub("", node_id)
@@ -40,7 +41,7 @@ def resolve_node_id[T](
             match_rank = 2
         else:
             continue
-        rank = (is_proxy(node), match_rank)
+        rank = (is_proxy(node), is_specification is not None and is_specification(node), match_rank)
         if rank < best_rank:
             best_id, best_rank = node_id, rank
     return best_id
