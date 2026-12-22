@@ -51,10 +51,82 @@ def test_nested_comments_and_lexical_binders(tmp_path: Path) -> None:
     )
     graph = parse_file(str(path), "rocq", strict=True)
     assert not any(n.name in {"fake", "hidden"} for n in graph.nodes.values())
-    assert not any(e.kind == EdgeKind.REFERENCES for e in graph.edges)
+    assert [(e.source_id, e.target_id) for e in graph.edges if e.kind == EdgeKind.REFERENCES] == [
+        ("Scope:Scope.section_use", "Scope:Scope.target@8:0")
+    ]
     path.write_text("(* unfinished (* nested *)\nDefinition fake := 0.")
     with pytest.raises(ValueError, match="diagnostic"):
         parse_file(str(path), "rocq", strict=True)
+
+
+@pytest.mark.mutation_fast
+def test_section_siblings_resolve_only_their_own_grouped_variables(tmp_path: Path) -> None:
+    source = tmp_path / "Dec.v"
+    source.write_text(
+        "Section First.\nVariables (A : Type) (dec : A -> A).\n"
+        "Definition use : A -> A := dec.\nEnd First.\n"
+        "Section Second.\nVariables (A : Type) (dec : A -> A).\n"
+        "Definition other : A -> A := dec.\n"
+        "Definition local (dec : A) := dec.\nEnd Second.\n"
+        "Definition outside := dec.\n"
+    )
+    graph = parse_file(str(source), "rocq", strict=True)
+    refs = [e for e in graph.edges if e.kind == EdgeKind.REFERENCES]
+    assert [(e.source_id, e.target_id) for e in refs] == [
+        ("Dec:Dec.dec", "Dec:Dec.A"),
+        ("Dec:Dec.dec", "Dec:Dec.A"),
+        ("Dec:Dec.use", "Dec:Dec.A"),
+        ("Dec:Dec.use", "Dec:Dec.A"),
+        ("Dec:Dec.use", "Dec:Dec.dec"),
+        ("Dec:Dec.dec@6:0", "Dec:Dec.A@6:0"),
+        ("Dec:Dec.dec@6:0", "Dec:Dec.A@6:0"),
+        ("Dec:Dec.other", "Dec:Dec.A@6:0"),
+        ("Dec:Dec.other", "Dec:Dec.A@6:0"),
+        ("Dec:Dec.other", "Dec:Dec.dec@6:0"),
+        ("Dec:Dec.local", "Dec:Dec.A@6:0"),
+    ]
+    assert all(
+        dict(e.attributes)["reference_context"] == "type"
+        for e in refs
+        if e.source_id.startswith("Dec:Dec.dec")
+    )
+
+
+def test_section_context_types_do_not_leak_to_sibling_binders_or_imports(tmp_path: Path) -> None:
+    (tmp_path / "Lib.v").write_text(
+        "Section S.\nContext (A B : Type) {h : A} (v : B).\n"
+        "Hypotheses (a : A) (b c : B).\nDefinition inside : A := h.\nEnd S.\n"
+    )
+    (tmp_path / "Use.v").write_text(
+        "Require Import Lib.\nDefinition hidden := Lib.A.\n"
+        "Definition bare := h.\nDefinition exported := inside.\n"
+    )
+    graph = parse_directory(str(tmp_path), "rocq", strict=True)
+    assert {(e.source_id, e.target_id) for e in graph.edges if e.kind == EdgeKind.REFERENCES} == {
+        ("Lib:Lib.h", "Lib:Lib.A"),
+        ("Lib:Lib.v", "Lib:Lib.B"),
+        ("Lib:Lib.a", "Lib:Lib.A"),
+        ("Lib:Lib.b", "Lib:Lib.B"),
+        ("Lib:Lib.c", "Lib:Lib.B"),
+        ("Lib:Lib.inside", "Lib:Lib.A"),
+        ("Lib:Lib.inside", "Lib:Lib.h"),
+        ("Use:Use.exported", "Lib:Lib.inside"),
+    }
+
+
+def test_nested_sections_restore_the_enclosing_assumption_and_module(tmp_path: Path) -> None:
+    source = tmp_path / "Nested.v"
+    source.write_text(
+        "Definition value := 0.\nSection Outer.\nVariable value : nat.\n"
+        "Section Inner.\nVariable value : nat.\nDefinition inner := value.\nEnd Inner.\n"
+        "Definition outer := value.\nEnd Outer.\nDefinition after := value.\n"
+    )
+    graph = parse_file(str(source), "rocq", strict=True)
+    assert [(e.source_id, e.target_id) for e in graph.edges if e.kind == EdgeKind.REFERENCES] == [
+        ("Nested:Nested.inner", "Nested:Nested.value@5:0"),
+        ("Nested:Nested.outer", "Nested:Nested.value@3:0"),
+        ("Nested:Nested.after", "Nested:Nested.value"),
+    ]
 
 
 @pytest.mark.mutation_fast

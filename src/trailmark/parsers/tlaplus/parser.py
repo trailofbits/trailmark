@@ -13,6 +13,7 @@ from trailmark.parsers.tlaplus._proofs import extract_proof, link_proofs
 
 _OPAQUE = frozenset({"terminal_proof", "non_terminal_proof"})
 _SKIP = _OPAQUE | frozenset({"comment", "block_comment", "string"})
+_VALUE_NAMES = frozenset({"identifier_ref", "nat_number_set"})
 _DECLARATIONS = {
     "operator_definition": "operator",
     "function_definition": "function",
@@ -34,6 +35,12 @@ _IGNORED = frozenset(
 
 def _spelling(node: Node) -> str | None:
     parent = node.parent
+    if node.type not in _VALUE_NAMES and (
+        parent is None
+        or parent.type != "bound_infix_op"
+        or parent.child_by_field_name("symbol") != node
+    ):
+        return None
     if parent is not None and (
         parent.type == "except_update_record_field"
         or (parent.type == "record_value" and node == parent.named_children[-1])
@@ -46,7 +53,9 @@ def _spelling(node: Node) -> str | None:
 
 
 def _names(node: Node) -> frozenset[str]:
-    return frozenset(node_text(n) for n in walk(node) if n.type == "identifier")
+    return frozenset(
+        node_text(n) for n in walk(node) if n.type in {"identifier", "infix_op_symbol"}
+    )
 
 
 def _bound(node: Node) -> list[Scope]:
@@ -107,9 +116,25 @@ def _parameters(node: Node) -> tuple[Parameter, ...]:
     return parameters
 
 
-def _prefixed(node: Node, env: Namespace) -> dict[int, str]:
-    prefixed = {}
+def _reference_forms(
+    node: Node, env: Namespace, scopes: tuple[Scope, ...]
+) -> tuple[frozenset[str], dict[int, str | None]]:
+    """Collect operator tokens without consuming their operands as part of the name."""
+    identifiers = set(_VALUE_NAMES)
+    spellings: dict[int, str | None] = {}
     for part in walk(node, _SKIP):
+        if part.type == "bound_infix_op":
+            symbol = part.child_by_field_name("symbol")
+            if symbol is not None and symbol.is_named and not symbol.named_child_count:
+                identifiers.add(symbol.type)
+                # The shared resolver splits dotted names at the first dot.
+                # Range operators such as '..' are single lexical names.
+                name = node_text(symbol)
+                if name.startswith(".") and any(
+                    s.start <= symbol.start_byte < s.end and name in s.names for s in scopes
+                ):
+                    spellings[symbol.start_byte] = None
+            continue
         if part.type != "prefixed_op":
             continue
         prefix, op = part.child_by_field_name("prefix"), part.child_by_field_name("op")
@@ -117,9 +142,13 @@ def _prefixed(node: Node, env: Namespace) -> dict[int, str]:
             continue
         head = op.child_by_field_name("name") or op
         instance = node_text(prefix).rstrip("!")
-        if instance in env.aliases:
-            prefixed[head.start_byte] = f"{env.aliases[instance]}.{node_text(head)}"
-    return prefixed
+        if instance in env.aliases and not any(
+            scope.blocks(instance, prefix.start_byte) for scope in scopes
+        ):
+            spellings[head.start_byte] = f"{env.aliases[instance]}.{node_text(head)}"
+        else:
+            spellings[head.start_byte] = None
+    return frozenset(identifiers), spellings
 
 
 @dataclass(frozen=True)
@@ -199,7 +228,7 @@ def _local_references(
     body: Node, owner: str, source: Source, lets: list[_LetScope], binders: tuple[Scope, ...]
 ) -> None:
     for node in walk(body, _SKIP | frozenset(_DECLARATIONS)):
-        if node.type != "identifier_ref" or (name := _spelling(node)) is None:
+        if (name := _spelling(node)) is None:
             continue
         if _prefixed_head(node):
             continue
@@ -214,7 +243,8 @@ def _local_references(
             continue
         scope = max(active, key=lambda scope: scope.node.start_byte)
         if any(
-            binding.start >= scope.node.start_byte and binding.blocks(name, node.start_byte)
+            scope.node.start_byte <= binding.start <= node.start_byte < binding.end
+            and name in binding.names
             for binding in binders
         ):
             continue
@@ -294,14 +324,6 @@ class TLAPlusParser(FormalParser):
         env = replace(env, name=namespace, opens=(*env.opens, *own_opens))
         env.source.module_name(namespace)
         env.source.reexports(namespace, own_opens)
-        instances = {}
-        for child in module.named_children:
-            if child.type == "module_definition":
-                instance = child.child_by_field_name("definition")
-                name = child.child_by_field_name("name")
-                if instance and name and instance.named_children:
-                    instances[node_text(name)] = node_text(instance.named_children[0])
-        env = replace(env, aliases={**env.aliases, **instances})
         for node in module.named_children:
             self._member(node, env)
             inner = (
@@ -309,7 +331,13 @@ class TLAPlusParser(FormalParser):
                 if node.type == "local_definition" and node.named_children
                 else node
             )
-            if inner.type == "instance" and inner.named_children:
+            if inner.type == "module_definition":
+                instance = inner.child_by_field_name("definition")
+                alias = inner.child_by_field_name("name")
+                if instance and alias and instance.named_children:
+                    target = node_text(instance.named_children[0])
+                    env = replace(env, aliases={**env.aliases, node_text(alias): target})
+            elif inner.type == "instance" and inner.named_children:
                 target = node_text(inner.named_children[0])
                 env = replace(env, opens=(*env.opens, target))
                 if node.type != "local_definition":
@@ -437,8 +465,8 @@ class TLAPlusParser(FormalParser):
                     child, "TLA+ proof steps retain source syntax only; proofs are not checked"
                 )
                 extract_proof(node, child, owner, env, _spelling)
-        prefixed = _prefixed(node, env)
         scopes = _scopes(node)
+        identifiers, spellings = _reference_forms(node, env, scopes)
         binders = _scopes(node, bind_lets=False)
         locals_, lets = _local_definitions(node, owner, env.source)
         for declaration, declaring_owner in [(node, owner), *locals_]:
@@ -449,12 +477,12 @@ class TLAPlusParser(FormalParser):
                 env.source.references(
                     declaring_owner,
                     body,
-                    frozenset({"identifier_ref"}),
+                    identifiers,
                     namespace=env.name,
                     opens=env.opens,
                     scopes=scopes,
                     skip=_SKIP | frozenset(_DECLARATIONS),
                     context="specification",
-                    spelling=lambda n: prefixed.get(n.start_byte, _spelling(n)),
+                    spelling=lambda n: spellings.get(n.start_byte, _spelling(n)),
                 )
                 _local_references(body, declaring_owner, env.source, lets, binders)

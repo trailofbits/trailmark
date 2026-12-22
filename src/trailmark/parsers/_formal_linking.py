@@ -16,7 +16,7 @@ from trailmark.parsers._call_sites import finalize_call_sites
 from trailmark.parsers._resolution import SymbolIndex, module_visibility
 
 
-class _Symbols:
+class FormalSymbols:
     def __init__(self, graph: CodeGraph, qualified_prefixes: tuple[str, ...] = ()) -> None:
         self.graph = graph
         self.qualified_prefixes = qualified_prefixes
@@ -51,6 +51,10 @@ class _Symbols:
         }
         self.imports = self.link_imports()
         self.visible = module_visibility(self.imports)
+
+    def linked_references(self) -> list[LinkedReference]:
+        """Resolve names before checking whether each application is executable."""
+        return [linked for edge in self.graph.edges if (linked := _link(edge, self)) is not None]
 
     def link_imports(self) -> dict[str, set[str]]:
         imports: dict[str, set[str]] = {module: set() for module in self.files.values()}
@@ -146,9 +150,9 @@ class _Symbols:
                 for name, unit in units
                 if (self.files[unit.location.file_path] in visible or name in qualified)
                 and not (
-                    self.graph.language == "rocq"
+                    self.graph.language in {"rocq", "dafny"}
                     and (unit.kind in {NodeKind.MODULE, NodeKind.NAMESPACE})
-                    != (dict(edge.attributes).get("reference_context") == "module")
+                    != (dict(edge.attributes).get("reference_context") in {"module", "refinement"})
                 )
                 and self.available(unit, edge, source_file)
                 and (
@@ -229,11 +233,16 @@ class _Symbols:
             return exported is None or dict(unit.attributes).get("qualified_name") in exported
         if source_file not in self.ordered:
             return True
-        group = dict(unit.attributes).get("recursive_group")
+        attrs = dict(unit.attributes)
+        group = attrs.get("recursive_group")
         if group is not None and group == dict(self.graph.nodes[edge.source_id].attributes).get(
             "recursive_group"
         ):
             return True
+        # A nonrecursive WhyML program binding is not yet visible in its
+        # own body or contract. An opened logic declaration can still match.
+        if self.graph.language == "whyml" and unit.id == edge.source_id and attrs.get("executable"):
+            return False
         if edge.location is None:
             return False
         return (unit.location.start_line, unit.location.start_col or 0) <= (
@@ -261,14 +270,15 @@ class _Symbols:
 
 
 @dataclass(frozen=True)
-class _Linked:
+class LinkedReference:
     edge: CodeEdge
     application: bool = False
     position: int | None = None
     enclosing: str | None = None
+    field: str | None = None
 
 
-def _link(edge: CodeEdge, symbols: _Symbols) -> _Linked | None:
+def _link(edge: CodeEdge, symbols: FormalSymbols) -> LinkedReference | None:
     attrs = dict(edge.attributes)
     key = attrs.pop("_lookup", None)
     pending = symbols.graph._parse_state.references.get(str(key), PendingReference())
@@ -340,11 +350,12 @@ def _link(edge: CodeEdge, symbols: _Symbols) -> _Linked | None:
         if lookup is not None
         else edge.confidence,
     )
-    return _Linked(
+    return LinkedReference(
         linked,
         application is True,
         pending.position,
         pending.enclosing,
+        pending.field,
     )
 
 
@@ -367,7 +378,7 @@ def _argument_evaluated(unit: CodeUnit | None, argument: int | str | None) -> bo
 
 
 def _runtime(
-    reference: _Linked,
+    reference: LinkedReference,
     evaluated: dict[tuple[str, int | None, int | str | None], bool | None],
     parents: dict[str, dict[str, ArgumentScope]],
     cache: dict[tuple[str, str], bool | None],
@@ -397,9 +408,14 @@ def _runtime(
     return value
 
 
-def link_symbols(graph: CodeGraph, *, qualified_prefixes: tuple[str, ...] = ()) -> None:
-    symbols = _Symbols(graph, qualified_prefixes)
-    references = [linked for edge in graph.edges if (linked := _link(edge, symbols)) is not None]
+def link_symbols(
+    graph: CodeGraph,
+    *,
+    qualified_prefixes: tuple[str, ...] = (),
+    symbol_table: type[FormalSymbols] = FormalSymbols,
+) -> None:
+    symbols = symbol_table(graph, qualified_prefixes)
+    references = symbols.linked_references()
     callees = {
         (reference.edge.source_id, reference.position): graph.nodes[reference.edge.target_id]
         for reference in references

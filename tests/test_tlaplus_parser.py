@@ -7,6 +7,82 @@ from trailmark.parse import parse_directory, parse_file
 
 
 @pytest.mark.mutation_fast
+def test_infix_operands_and_nat_follow_local_instance_visibility(tmp_path: Path) -> None:
+    (tmp_path / "Base.tla").write_text(
+        "---- MODULE Base ----\nNat == {}\na .. b == {a, b}\na + b == {a, b}\n====\n"
+    )
+    (tmp_path / "Use.tla").write_text(
+        "---- MODULE Use ----\n"
+        "Before == 1..Nat\nLOCAL INSTANCE Base\n"
+        "Seq == {x \\in Nat : x \\in 1..Nat}\n"
+        "s \\o t == <<s, t>>\nAppend(s) == s \\o Seq\n"
+        "Sum == LET Next == 1 + 2 IN Next\n====\n"
+    )
+    (tmp_path / "Other.tla").write_text(
+        "---- MODULE Other ----\nEXTENDS Use\nHidden == 1..Nat\n====\n"
+    )
+    graph = parse_directory(str(tmp_path), "tlaplus", strict=True)
+    assert [
+        (edge.source_id, edge.target_id, edge.location.start_line, edge.location.start_col)
+        for edge in graph.edges
+        if edge.kind == EdgeKind.REFERENCES and edge.location and edge.target_id.startswith("Base:")
+    ] == [
+        ("Use:Use.Seq", "Base:Base.Nat", 4, 14),
+        ("Use:Use.Seq", "Base:Base...", 4, 27),
+        ("Use:Use.Seq", "Base:Base.Nat", 4, 29),
+        ("Use:Use.Sum.<let@7:7>.Next", "Base:Base.+", 7, 21),
+    ]
+    assert [
+        e.target_id
+        for e in graph.edges
+        if e.kind == EdgeKind.REFERENCES and e.source_id == "Use:Use.Append"
+    ] == ["Use:Use.\\o", "Use:Use.Seq"]
+    assert not any(e.kind == EdgeKind.CALLS for e in graph.edges)
+
+
+@pytest.mark.mutation_fast
+def test_symbolic_parameters_and_let_bindings_hide_module_operators(tmp_path: Path) -> None:
+    source = tmp_path / "Scope.tla"
+    source.write_text(
+        "---- MODULE Scope ----\nNat == {}\na \\o b == <<a, b>>\na .. b == {a,b}\n"
+        "Typed(Nat) == Nat\nBound == \\A Nat \\in {1}: Nat = 1\n"
+        "Apply(_ \\o _, x, y) == x \\o y\nRange(_ .. _, a, b) == a .. b\n"
+        "Local == LET a \\o b == <<b,a>> IN 1 \\o 2\n"
+        "Values == LET Nat == {} IN Nat\n"
+        "Span == LET a .. b == a IN 1..2\n"
+        "Field(rec) == rec.Nat\n====\n"
+    )
+    graph = parse_file(str(source), "tlaplus", strict=True)
+    refs = [edge for edge in graph.edges if edge.kind == EdgeKind.REFERENCES]
+    assert [(graph.nodes[e.source_id].name, graph.nodes[e.target_id].name) for e in refs] == [
+        ("Local", "\\o"),
+        ("Values", "Nat"),
+        ("Span", ".."),
+    ]
+    assert all(dict(graph.nodes[e.target_id].attributes)["lexical"] for e in refs)
+
+
+def test_nat_requires_a_unique_visible_operator_or_instance(tmp_path: Path) -> None:
+    for module in ("Base", "Second"):
+        (tmp_path / f"{module}.tla").write_text(
+            f"---- MODULE {module} ----\nNat == {{}}\na + b == {{a,b}}\n====\n"
+        )
+    (tmp_path / "Use.tla").write_text(
+        "---- MODULE Use ----\n"
+        "Before == I!Nat\nI == INSTANCE Base\nNamed == I!Nat\n"
+        "Unqualified == Nat\nShadowed(I) == I!Nat\n"
+        "LOCAL INSTANCE Base\nUnknown == UnknownModule!Nat\n"
+        "LOCAL INSTANCE Second\nAmbiguous == Nat + 1\n====\n"
+    )
+    graph = parse_directory(str(tmp_path), "tlaplus", strict=True)
+    assert [
+        (e.source_id, e.target_id)
+        for e in graph.edges
+        if e.kind == EdgeKind.REFERENCES and e.target_id.startswith(("Base:", "Second:"))
+    ] == [("Use:Use.Named", "Base:Base.Nat")]
+
+
+@pytest.mark.mutation_fast
 def test_records_parameters_and_private_local_operators(tmp_path: Path) -> None:
     (tmp_path / "Base.tla").write_text(
         "---- MODULE Base ----\nVARIABLES field, records\n"

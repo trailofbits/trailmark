@@ -5,12 +5,126 @@ from pathlib import Path
 import pytest
 
 from tests.parse_work import parse_work
+from trailmark.models.annotations import AnnotationKind
 from trailmark.models.edges import EdgeKind
-from trailmark.models.nodes import NodeOrigin
+from trailmark.models.nodes import NodeOrigin, SourceLocation
 from trailmark.parse import parse_directory, parse_file
 from trailmark.query.api import QueryEngine
 
 FIXTURE = Path(__file__).parent / "fixtures/kat/fstar/taxonomy.fst"
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("interface", [False, True])
+def test_only_explicit_signature_clauses_get_contracts(tmp_path: Path, interface: bool) -> None:
+    signature = (
+        "val check : x:int -> Pure int\n"
+        "  (requires (x > 0))\n"
+        "  (ensures (fun r ->\n     r == x))\n"
+        "  (decreases x)\n"
+    )
+    path = tmp_path / "Demo.fst"
+    path.write_text("module Demo\n" + ("" if interface else signature) + "let check x = x\n")
+    if interface:
+        path = path.with_suffix(".fsti")
+        path.write_text("module Demo\n" + signature)
+    graph = parse_directory(str(tmp_path), "fstar", strict=True)
+    (owner,) = graph.annotations
+    assert dict(graph.nodes[owner].attributes)["signature"] is True
+    clauses = graph.annotations[owner]
+    assert {a.source for a in clauses} == {"parser:fstar"}
+    assert [(a.kind, a.description) for a in clauses] == [
+        (AnnotationKind.PRECONDITION, "requires (x > 0)"),
+        (AnnotationKind.POSTCONDITION, "ensures (fun r ->\n     r == x)"),
+    ]
+    assert clauses[0].location == SourceLocation(str(path), 3, 3, 3, 19)
+    assert clauses[1].location == SourceLocation(str(path), 4, 5, 3, 12)
+
+
+@pytest.mark.mutation_fast
+def test_explicit_result_clauses_follow_their_own_binding(tmp_path: Path) -> None:
+    path = tmp_path / "Group.fst"
+    path.write_text(
+        "module Group\n"
+        "let rec first x : Lemma (requires True) = ()\n"
+        "and second x : Lemma (ensures False) = ()\n"
+        "val wrapped : (a:int -> (M.Lemma ((requires True)) (ensures True)))\n"
+    )
+    graph = parse_file(str(path), strict=True)
+    assert {
+        owner: [a.description for a in items] for owner, items in graph.annotations.items()
+    } == {
+        "Group:Group.first": ["requires True"],
+        "Group:Group.second": ["ensures False"],
+        "Group:Group.wrapped": ["requires True", "ensures True"],
+    }
+
+
+@pytest.mark.mutation_fast
+def test_nested_clauses_and_assertions_are_not_declaration_contracts(tmp_path: Path) -> None:
+    path = tmp_path / "Scope.fst"
+    path.write_text(
+        "module Scope\n"
+        "val callback : f:(int -> Lemma (requires True) (ensures True)) -> Tot int\n"
+        "val nested : Tot (int -> Lemma (requires True) (ensures True))\n"
+        "let local x = let inner y : Lemma (requires True) (ensures True) = () in ()\n"
+        "let apply (h:int -> Lemma (requires True)) : Tot int = 0\n"
+        "let body () = (requires True)\nlet check () = assert True\n"
+        "val wrapped : M.wrapper (requires True)\n"
+        "val holes : Lemma (requires _) (ensures _)\n"
+        'let text = "ensures True"\n(* val ignored : Lemma (requires True) *)\n'
+    )
+    assert not parse_file(str(path), strict=True).annotations
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "val broken : Lemma (ensures )",
+        "let f (x:int) : Lemma (requires True) =",
+        "val quoted : Lemma (requires (`(True)))",
+        "let quoted = `(Lemma (requires True))",
+    ],
+)
+def test_recovered_and_quoted_clauses_are_excluded(tmp_path: Path, declaration: str) -> None:
+    path = tmp_path / "Broken.fst"
+    path.write_text(f"module Broken\n{declaration}\n")
+    graph = parse_file(str(path))
+    assert graph.parse_diagnostics
+    assert not graph.annotations
+
+
+@pytest.mark.mutation_fast
+def test_smt_pattern_keeps_proof_references_and_respects_binders(tmp_path: Path) -> None:
+    path = tmp_path / "Proof.fst"
+    path.write_text(
+        "module Proof\n"
+        "let test (x:int) = x\n"
+        "let shadow (x:int) = x\n"
+        "let check (n:int) =\n"
+        "  assert (forall shadow. {:pattern test shadow} test shadow == shadow);\n"
+        "  test n\n"
+    )
+    graph = parse_file(str(path), strict=True)
+    assert [
+        (
+            e.kind,
+            e.location.start_line,
+            e.location.start_col,
+            dict(e.attributes)["reference_context"],
+        )
+        for e in graph.edges
+        if e.source_id == "Proof:Proof.check" and e.location and e.target_id == "Proof:Proof.test"
+    ] == [
+        (EdgeKind.REFERENCES, 5, 35, "proof"),
+        (EdgeKind.REFERENCES, 5, 48, "proof"),
+        (EdgeKind.REFERENCES, 6, 2, "body"),
+        (EdgeKind.CALLS, 6, 2, "body"),
+    ]
+    assert not any(
+        e.target_id == "Proof:Proof.shadow" and e.kind != EdgeKind.CONTAINS for e in graph.edges
+    )
 
 
 @pytest.mark.mutation_fast

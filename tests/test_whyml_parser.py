@@ -2,8 +2,117 @@ from pathlib import Path
 
 import pytest
 
+from trailmark.models.annotations import AnnotationKind
 from trailmark.models.edges import EdgeKind
+from trailmark.models.nodes import SourceLocation
 from trailmark.parse import parse_directory, parse_file
+
+
+@pytest.mark.mutation_fast
+def test_contracts_keep_explicit_clauses_and_their_spans(tmp_path: Path) -> None:
+    path = tmp_path / "Demo.mlw"
+    path.write_text(
+        "module Demo\nexception Empty\nval take (x:int):int\n"
+        "  requires { x > 0 }\n"
+        "  ensures {\n    result = x }\n"
+        "  raises  { Empty -> x = 0 }\n"
+        "  raises { M.Bad n -> n = x }\n"
+        "  returns { r -> r = x }\nend\n"
+    )
+    graph = parse_file(str(path), strict=True)
+    assert set(graph.annotations) == {"Demo:Demo.take"}
+    clauses = graph.annotations["Demo:Demo.take"]
+    assert {a.source for a in clauses} == {"parser:whyml"}
+    assert [(a.kind, a.description) for a in clauses] == [
+        (AnnotationKind.PRECONDITION, "requires { x > 0 }"),
+        (AnnotationKind.POSTCONDITION, "ensures {\n    result = x }"),
+        (AnnotationKind.POSTCONDITION, "raises  { Empty -> x = 0 }"),
+        (AnnotationKind.POSTCONDITION, "raises { M.Bad n -> n = x }"),
+        (AnnotationKind.POSTCONDITION, "returns { r -> r = x }"),
+    ]
+    assert clauses[1].location == SourceLocation(str(path), 5, 6, 2, 16)
+
+
+@pytest.mark.mutation_fast
+def test_recursive_contracts_belong_to_their_own_binding(tmp_path: Path) -> None:
+    path = tmp_path / "Group.mlw"
+    path.write_text(
+        "module Group\nlet rec first (x:int):int requires { x > 0 } = x\n"
+        "with second (x:int):int = ensures { result = x } x\nend\n"
+    )
+    graph = parse_file(str(path), strict=True)
+    assert {
+        owner: [a.description for a in items] for owner, items in graph.annotations.items()
+    } == {
+        "Group:Group.first": ["requires { x > 0 }"],
+        "Group:Group.second": ["ensures { result = x }"],
+    }
+
+
+@pytest.mark.mutation_fast
+def test_patterns_empty_clauses_and_local_proofs_are_not_contracts(tmp_path: Path) -> None:
+    path = tmp_path / "Scope.mlw"
+    path.write_text(
+        "module Scope\ntype t = int invariant { true }\nval pick ():int\n"
+        "  raises { Empty } raises { E | F } returns { Some x } raises { E -> true | F }\n"
+        "  raises { M.value -> true } returns { (x > 0) -> true } requires { _ }\n"
+        "  requires { (* empty *) } ensures {} returns { x -> _ }\n"
+        "  reads { x } writes { x } variant { x }\n"
+        "let local () = while true do invariant { true } assert { true } done\n"
+        "let loop () = for x = 0 to 1 do ensures { x >= 0 } () done\n"
+        '(* val fake () ensures { false } *)\nlet text () = "requires { false }"\nend\n'
+    )
+    assert not parse_file(str(path), strict=True).annotations
+
+
+@pytest.mark.mutation_fast
+def test_sequence_slices_keep_the_contract_and_bound_references(tmp_path: Path) -> None:
+    path = tmp_path / "Queue.mlw"
+    path.write_text(
+        "module Queue\nval start (q:t):int\nval stop (q:t):int\n"
+        "val pop (q:t):t\n"
+        "  ensures { q = (old q)[1 ..] }\n"
+        "  ensures { result = q[..stop q] }\n"
+        "  ensures { result = q[start q..stop q] }\nend\n"
+    )
+    graph = parse_file(str(path), strict=True)
+    owner = "Queue:Queue.pop"
+    clauses = graph.annotations[owner]
+    assert all(a.kind == AnnotationKind.POSTCONDITION for a in clauses)
+    assert [a.description for a in clauses] == [
+        "ensures { q = (old q)[1 ..] }",
+        "ensures { result = q[..stop q] }",
+        "ensures { result = q[start q..stop q] }",
+    ]
+    assert not any(e.kind == EdgeKind.CALLS for e in graph.edges)
+    assert sorted(
+        (e.location.start_line, e.target_id, dict(e.attributes)["reference_context"])
+        for e in graph.edges
+        if e.source_id == owner and e.kind == EdgeKind.REFERENCES and e.location
+    ) == [
+        (6, "Queue:Queue.stop", "contract"),
+        (7, "Queue:Queue.start", "contract"),
+        (7, "Queue:Queue.stop", "contract"),
+    ]
+
+
+@pytest.mark.mutation_fast
+def test_malformed_contracts_do_not_mask_clean_siblings(tmp_path: Path) -> None:
+    path = tmp_path / "Queue.mlw"
+    path.write_text(
+        "module Queue\nval pop (q:t):int\n"
+        "  requires { q <> empty }\n  ensures { q = (old q)[..] }\n"
+        "  raises { Empty -> q = empty }\n"
+        "val bad (x:):int requires { true }\n"
+        "val missing ():int raises { Empty -> (* empty *) }\nend\n"
+    )
+    graph = parse_file(str(path))
+    assert graph.parse_diagnostics
+    assert set(graph.annotations) == {"Queue:Queue.pop"}
+    assert [a.description for a in graph.annotations["Queue:Queue.pop"]] == [
+        "requires { q <> empty }",
+        "raises { Empty -> q = empty }",
+    ]
 
 
 @pytest.mark.mutation_fast
@@ -154,6 +263,22 @@ def test_scope_import_opens_members(tmp_path: Path) -> None:
         and graph.nodes[e.target_id].name == "x"
         for e in graph.edges
     )
+
+
+@pytest.mark.mutation_fast
+def test_nonrecursive_contract_keeps_opened_predicate(tmp_path: Path) -> None:
+    path = tmp_path / "names.mlw"
+    path.write_text(
+        "module Logic\npredicate mem (x:int) = x > 0\nend\n"
+        "module Program\nuse Logic\n"
+        "let function mem (x:int) (y:int) : bool\n"
+        "  ensures { result <-> mem x } = x > 0\n"
+        "end\n"
+    )
+    graph = parse_file(str(path), strict=True)
+    assert {(e.kind, e.target_id) for e in graph.edges if e.source_id == "names:Program.mem"} == {
+        (EdgeKind.REFERENCES, "names:Logic.mem")
+    }
 
 
 def test_mutual_recursion_keeps_each_owner(tmp_path: Path) -> None:

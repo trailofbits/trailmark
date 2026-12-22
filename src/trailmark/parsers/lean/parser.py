@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from hashlib import sha256
 from pathlib import Path
 
 from tree_sitter import Node, Parser
@@ -39,6 +40,79 @@ from trailmark.parsers.lean._syntax import (
 from trailmark.parsers.lean._terms import TermExtractor
 
 
+def _where_attribute(error: Node) -> Node | None:
+    """The grammar can split an attributed helper out of its where clause."""
+    if not error.is_error or not error.children or error.children[0].type != "where":
+        return None
+    if error.child_count > 1:
+        return first_child_type(error, {"attributes"})
+    following = error.next_named_sibling
+    while following and following.type in {"doc_comment", "block_comment", "line_comment"}:
+        following = following.next_named_sibling
+    # A damaged tree may expose the attribute alongside the errors in the helper.
+    if following is not None and following.type == "attributes":
+        return following
+    if following is None or not following.has_error:
+        return None
+    return first_child_type(following, {"attributes"})
+
+
+def _mask_where_attributes(root: Node, masked: bytearray) -> set[tuple[int, int]]:
+    expected: set[tuple[int, int]] = set()
+    for error in root.named_children:
+        attr = _where_attribute(error)
+        if attr is None or attr.has_error or attr.start_point.row != attr.end_point.row:
+            continue
+        owner = error.prev_named_sibling
+        if (
+            owner is None
+            or owner.type != "declaration"
+            or attr.start_point.column <= owner.start_point.column
+        ):
+            continue
+        # An equal-width block comment preserves both indentation and byte positions.
+        width = attr.end_byte - attr.start_byte
+        if width < 5:
+            continue
+        masked[attr.start_byte : attr.end_byte] = b"/-" + b" " * (width - 4) + b"-/"
+        expected.add((owner.start_byte, error.start_byte))
+    return expected
+
+
+def _where_owners(root: Node) -> set[tuple[int, int]]:
+    owners = set()
+    for wrapper in root.named_children:
+        if wrapper.type != "declaration":
+            continue
+        definition = first_child_type(wrapper, DECLARATIONS)
+        helpers = first_child_type(definition, {"where_decls"}) if definition else None
+        if helpers and first_child_type(helpers, {"where_aux_def"}):
+            owners.add((wrapper.start_byte, helpers.start_byte))
+    return owners
+
+
+def _parse_root(parser: Parser, source: bytes) -> Node:
+    root = parser.parse(source).root_node
+    if not root.has_error:
+        return root
+    masked = bytearray(source)
+    expected: set[tuple[int, int]] = set()
+    # A file-wide ERROR can hide the next declaration. Allow one more pass
+    # when repairing the first batch exposes another attributed helper.
+    for _ in range(2):
+        found = _mask_where_attributes(root, masked)
+        if not found:
+            break
+        expected.update(found)
+        recovered = parser.parse(bytes(masked)).root_node
+        if not expected <= _where_owners(recovered):
+            break
+        root = recovered
+        if not root.is_error:
+            break
+    return root
+
+
 class LeanParser:
     """Parse Lean 4 without running Lean, Lake, elaboration, or tactics."""
 
@@ -56,13 +130,18 @@ class LeanParser:
 
     def _parse_file(self, file_path: str) -> CodeGraph:
         # Directory parsing retains pending lookups until inspected imports merge.
-        root = self._parser.parse(Path(file_path).read_bytes()).root_node
-        graph = CodeGraph(language="lean", root_path=file_path)
+        source = Path(file_path).read_bytes()
+        root = _parse_root(self._parser, source)
+        graph = CodeGraph(
+            language="lean",
+            root_path=file_path,
+            source_digests={file_path: sha256(source).hexdigest()},
+        )
         graph._parse_state.resolved_type_files.add(file_path)
         module = module_id_from_path(file_path)
         add_module_node(root, file_path, module, graph)
         _Extractor(graph, module, file_path).declarations(root)
-        collect_call_sites(root, file_path, graph)
+        collect_call_sites(root, file_path, graph, source=source)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:

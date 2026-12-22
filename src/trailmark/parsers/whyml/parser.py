@@ -10,12 +10,29 @@ from tree_sitter import Language, Node
 
 from trailmark.models.nodes import Attribute, NodeKind, TypeRef
 from trailmark.parsers._common import node_text
+from trailmark.parsers._contracts import add_contract
 from trailmark.parsers._formal import FormalParser, Namespace, Scope, Source, parse_regions, walk
 from trailmark.parsers.whyml._scopes import SKIP, parameters, scopes
 from trailmark.tree_sitter_custom._native import bundled_language
 
-_NAMES = frozenset({"identifier", "qualified_identifier", "constructor_identifier"})
+_NAMES = frozenset(
+    {"identifier", "qualified_identifier", "constructor_identifier", "operator", "operator_name"}
+)
 _KINDS = {"type_declaration": NodeKind.STRUCT, "field_declaration": NodeKind.STATE_VARIABLE}
+_PATTERN_ATOMS = frozenset({"identifier", "unit", "number", "boolean", "parenthesized_expression"})
+_PATTERN_NODES = _PATTERN_ATOMS | {
+    "application",
+    "constructor_identifier",
+    "qualified_identifier",
+    "comment",
+}
+
+
+def _name(node: Node) -> str:
+    """Use the parenthesized declaration spelling for infix and prefix uses."""
+    if node.type == "operator_name":
+        node = next((child for child in node.named_children if child.type == "operator"), node)
+    return f"({node_text(node)})" if node.type == "operator" else node_text(node)
 
 
 def _metadata(node: Node, path: str, group: int | None) -> tuple[str, tuple[Attribute, ...]]:
@@ -64,6 +81,50 @@ def _runtime_scopes(node: Node, env: Namespace) -> tuple[Scope, ...]:
         ):
             bindings += (Scope(frozenset(), right.start_byte, right.end_byte, context="proof"),)
     return bindings
+
+
+def _is_postcondition(body: Node, keyword: str) -> bool:
+    # The grammar also accepts bare exception lists and patterns in this slot.
+    parts = [child for child in body.children if child.type != "comment"]
+    if body.type != "binary_expression" or len(parts) != 3 or parts[1].type != "->":
+        return False
+    pattern, _, expression = parts
+    if node_text(expression) == "_" or any(
+        part.type == "operator" and node_text(part) == "|" for part in walk(expression)
+    ):
+        return False
+    if any(part.type not in _PATTERN_NODES for part in walk(pattern)):
+        return False
+    if keyword == "returns" and pattern.type in _PATTERN_ATOMS:
+        return True
+    head = pattern.child_by_field_name("function") or pattern
+    return head.type == "constructor_identifier" or (
+        head.type == "qualified_identifier" and node_text(head).rsplit(".", 1)[-1][0].isupper()
+    )
+
+
+def _add_contracts(node: Node, source: Source, owner: str) -> None:
+    if node.type not in {"val_declaration", "let_declaration", "recursive_binding"}:
+        return
+    # A malformed sibling clause need not obscure a clean, independently delimited one.
+    if node.has_error and any(
+        child.has_error and child.type not in {"contract", "recursive_binding"}
+        for child in node.children
+    ):
+        return
+    for child in node.named_children:
+        if child.type != "contract" or child.has_error:
+            continue
+        keyword = child.children[0].type
+        body = child.child_by_field_name("body")
+        if body is None or (body.type == "identifier" and node_text(body) == "_"):
+            continue
+        if any(part.type == "unsupported_keyword" for part in walk(body)):
+            continue
+        if keyword in {"requires", "ensures"} or (
+            keyword in {"returns", "raises"} and _is_postcondition(body, keyword)
+        ):
+            add_contract(source.graph, owner, child, source.path)
 
 
 class WhyMLParser(FormalParser):
@@ -167,7 +228,7 @@ class WhyMLParser(FormalParser):
         role, attrs = _metadata(node, source.path, group)
         owner = source.declare(
             node,
-            node_text(name),
+            _name(name),
             role,
             namespace=namespace,
             parent=parent,
@@ -175,6 +236,7 @@ class WhyMLParser(FormalParser):
             parameters=parameters(node),
             attributes=attrs,
         )
+        _add_contracts(node, source, owner)
         self._references(node, owner, env, executable=dict(attrs).get("executable") is True)
         typed = node.child_by_field_name("type")
         if typed is not None:
@@ -198,6 +260,7 @@ class WhyMLParser(FormalParser):
                 opens=env.opens,
                 aliases=env.aliases,
                 context="specification",
+                spelling=_name,
             )
 
     def _references(self, node: Node, owner: str, env: Namespace, *, executable: bool) -> None:
@@ -206,7 +269,7 @@ class WhyMLParser(FormalParser):
         heads = frozenset(
             head.start_byte
             for n in walk(node, SKIP)
-            if n.type == "application"
+            if n.type in {"application", "binary_expression"}
             if (head := n.child_by_field_name("function")) is not None and head.type in _NAMES
         )
         for child in node.named_children:
@@ -238,13 +301,17 @@ class WhyMLParser(FormalParser):
         types = {p.name: p.type_ref.name for p in parameters(root) if p.type_ref is not None}
 
         def spelling(node: Node) -> str:
+            if node.type == "operator" and (
+                node.parent is None or node.parent.has_error or node_text(node) in {".", "..", "|"}
+            ):
+                return "_"
             if (
                 node.parent
                 and node.parent.type == "record_assignment"
                 and node == node.parent.child_by_field_name("name")
             ):
                 return "_"
-            value = node_text(node)
+            value = _name(node)
             base, dot, member = value.partition(".")
             if dot and base in types:
                 return f"{env.name}.{types[base]}.{member}"

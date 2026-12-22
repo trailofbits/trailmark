@@ -10,6 +10,52 @@ from trailmark.parse import parse_directory, parse_file
 from trailmark.query.api import QueryEngine
 
 
+@pytest.mark.mutation_fast
+def test_custom_operators_retain_operands_and_proof_context(tmp_path: Path) -> None:
+    path = tmp_path / "Lists.mlw"
+    path.write_text(
+        "module Append\n"
+        "let rec function ( ++ ) (x y:int) = if x = 0 then y else (x - 1) ++ y\n"
+        "lemma Identity: forall x:int. x ++ 0 = x\n"
+        'meta "operation" function (++)\n'
+        "end\n"
+        "module Uses\nuse Append\n"
+        "let combine (a b:int) = a ++ b\n"
+        "let prefix (a b:int) = (++) a b\n"
+        "let sum (a b:int) = a + b\n"
+        "end\n"
+    )
+    graph = parse_file(str(path), "whyml", strict=True)
+    operation = "Lists:Append.(++)"
+    assert {(e.source_id, e.target_id) for e in graph.edges if e.kind == EdgeKind.CALLS} == {
+        (operation, operation),
+        ("Lists:Uses.combine", operation),
+        ("Lists:Uses.prefix", operation),
+    }
+    assert {
+        e.source_id
+        for e in graph.edges
+        if e.kind == EdgeKind.REFERENCES and e.target_id == operation
+    } >= {"Lists:Append.Identity", "Lists:Append"}
+    engine = QueryEngine.from_graph(graph)
+    (site,) = engine.call_sites("Lists:Uses.combine")
+    assert site["syntax"] == "a ++ b"
+    assert [arg["expression"] for arg in site["arguments"]] == ["a", "b"]
+
+
+@pytest.mark.mutation_fast
+def test_custom_operator_ghost_operand_suppresses_nested_call(tmp_path: Path) -> None:
+    path = tmp_path / "Ops.mlw"
+    path.write_text(
+        "module Ops\nlet value (x:int) = x\n"
+        "let (++) (ghost x:int) (y:int) = y\n"
+        "let run () = (value 1) ++ (value 2)\nend\n"
+    )
+    graph = parse_file(str(path), "whyml", strict=True)
+    sites = QueryEngine.from_graph(graph).call_sites("Ops:Ops.run")
+    assert [s["syntax"] for s in sites] == ["(value 1) ++ (value 2)", "value 2"]
+
+
 def test_unavailable_callee_and_nested_calls_retain_uncertainty(tmp_path: Path) -> None:
     path = tmp_path / "Program.mlw"
     path.write_text(

@@ -109,6 +109,7 @@ _HANDLERS = {
     "match_case": _pattern,
     "quantifier": _quantifier,
     "application": _arguments,
+    "binary_expression": _arguments,
     "label_expression": lambda n: [
         Scope(
             frozenset(node_text(c) for c in n.named_children if c.type == "constructor_identifier"),

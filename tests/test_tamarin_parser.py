@@ -32,6 +32,29 @@ def test_rule_and_formula_symbol_references() -> None:
 
 
 @pytest.mark.mutation_fast
+def test_parenthesized_predicate_and_parenthesized_term(tmp_path: Path) -> None:
+    path = tmp_path / "groups.spthy"
+    path.write_text(
+        "theory Groups begin\n"
+        "functions: f/1\n"
+        "predicates: Equal(x,y) <=> x = y\n"
+        'lemma different: "All x y. not (Equal(x,y))"\n'
+        'lemma fixed: "All x. (f(x)) = x"\n'
+        "end\n"
+    )
+    graph = parse_file(str(path), strict=True)
+    assert {
+        (e.source_id, e.target_id, e.location.start_line)
+        for e in graph.edges
+        if e.kind == EdgeKind.REFERENCES and e.location
+    } == {
+        ("groups:Groups.lemma.different", "groups:Groups.predicate.Equal", 4),
+        ("groups:Groups.lemma.fixed", "groups:Groups.function.f", 5),
+    }
+    assert not any(e.kind == EdgeKind.CALLS for e in graph.edges)
+
+
+@pytest.mark.mutation_fast
 def test_fact_arity_and_bare_constants(tmp_path: Path) -> None:
     path = tmp_path / "arity.spthy"
     path.write_text(

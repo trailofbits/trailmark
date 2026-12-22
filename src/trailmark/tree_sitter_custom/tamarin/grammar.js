@@ -20,6 +20,9 @@ module.exports = grammar({
     $.multiline_comment
   ],
 
+  // After (P(x)) the following token distinguishes a formula from a term.
+  conflicts: $ => [[$.app, $.fact]],
+
   rules: {
     source_file: $ => choice($.security_protocol_theory, optional($.body)),
 
@@ -679,7 +682,7 @@ module.exports = grammar({
 
     // Include Tamarin's encryption/signature shorthand f{message}key.
     app: $ => choice(
-      prec.left(2, seq($.ident, '(', optional(seq($._msetterm, repeat(seq(',', $._msetterm)))), ')')),
+      seq($.ident, '(', optional(seq($._msetterm, repeat(seq(',', $._msetterm)))), ')'),
       prec.right(3, seq($.ident, '{', $._msetterm, repeat(seq(',', $._msetterm)), '}', $.term))
     ),
 

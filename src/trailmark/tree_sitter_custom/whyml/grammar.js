@@ -212,7 +212,7 @@ module.exports = grammar({
         field("name", $.constructor_identifier),
         optional($._type),
       ),
-    meta_declaration: ($) => seq("meta", $.string, comma(seq(optional(choice("type", "function", "predicate", "axiom", "lemma", "goal", "val")), choice($.identifier, $.constructor_identifier, $.qualified_identifier, $.string, $.number)))),
+    meta_declaration: ($) => seq("meta", $.string, comma(seq(optional(choice("type", "function", "predicate", "axiom", "lemma", "goal", "val")), choice($.identifier, $.constructor_identifier, $.qualified_identifier, $.operator_name, $.string, $.number)))),
     binder: ($) =>
       seq(
         "(",
@@ -290,9 +290,21 @@ module.exports = grammar({
     record_assignment: ($) => seq(field("name", $.identifier), "=", field("value", $._expression)),
     unit: ($) => "()",
     parenthesized_expression: ($) => seq("(", comma($._expression), optional(";"), ")"),
-    operator: ($) => token(prec(-1, /[!$%&*+\-./:<=>?@^|~]+/)),
+    // Prefer the longest token for user-defined operators such as ++.
+    // Equal-length built-in literals keep their existing precedence.
+    operator: ($) => token(/[!$%&*+\-./:<=>?@^|~]+/),
     operator_name: ($) => seq("(", choice($.operator, "[]", "[]<-"), ")"),
-    index_expression: ($) => prec.left(14, seq(field("object", choice($.identifier, $.qualified_identifier, $.parenthesized_expression, $.index_expression)), "[", $._expression, optional(seq("<-", $._expression)), "]")),
+    index_expression: ($) =>
+      prec.left(14, seq(
+        field("object", choice($.identifier, $.qualified_identifier, $.parenthesized_expression, $.index_expression)),
+        "[",
+        choice(
+          seq($._expression, optional(seq("<-", $._expression))),
+          seq($._expression, "..", optional($._expression)),
+          seq("..", $._expression),
+        ),
+        "]",
+      )),
     label_expression: ($) => prec.right(seq("label", $.constructor_identifier, "in", field("body", $._expression))),
     at_expression: ($) => prec.left(13, seq($._expression, "at", $.constructor_identifier)),
     raise_expression: ($) => prec.right(seq(choice("raise", "return"), field("body", $._expression))),
@@ -307,7 +319,11 @@ module.exports = grammar({
         prec.right(1, seq($._expression, ";", $._expression)),
         prec.right(2, seq($._expression, choice("<-", ":="), $._expression)),
         prec.right(3, seq($._expression, choice("->", "<->", "by", "so"), $._expression)),
-        prec.left(7, seq($._expression, $.operator, $._expression)),
+        prec.left(7, seq(
+          field("argument", $._expression),
+          field("function", $.operator),
+          field("argument", $._expression),
+        )),
         prec.left(4, seq($._expression, choice("\\/", "||"), $._expression)),
         prec.left(5, seq($._expression, choice("/\\", "&&"), $._expression)),
         prec.left(
