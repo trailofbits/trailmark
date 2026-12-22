@@ -83,6 +83,7 @@ fn regular() { let note = "requires true ensures true"; }
 // verus! { fn fake() requires true {} }
 verus! {
     trait NoContract { fn absent(); }
+    fn $placeholder() requires true;
     pub assume_specification [other::check](x: int);
     fn body() {
         while false ensures true {}
@@ -95,6 +96,21 @@ verus! {
     assert {"sample:regular", "sample:body", "sample:empty"} <= graph.nodes.keys()
     assert not graph.annotations
     assert all(n.kind != NodeKind.SPECIFICATION for n in graph.nodes.values())
+
+
+def test_verus_aliases_skip_empty_and_non_module_blocks(tmp_path: Path) -> None:
+    path = tmp_path / "aliases.rs"
+    path.write_text("""\
+use verus as v;
+v!{}
+const _: () = { use verus as local; local! { fn hidden() {} } };
+v! {fn visible() requires true {}}
+""")
+    _, visible = parse_syntax_roots(path.read_bytes(), str(path))
+    assert visible.text == b"fn visible() requires true {}"
+    graph = parse_file(str(path), "rust", strict=True)
+    assert set(graph.annotations) == {"aliases:visible"}
+    assert "aliases:hidden" not in graph.nodes
 
 
 def test_bodyless_contracts_are_visible_without_creating_call_targets(tmp_path: Path) -> None:
@@ -118,6 +134,7 @@ verus! {
         "other::check": "assume_specification",
         "split": "axiom",
     }
+    assert all(dict(unit.attributes)["declaration_only"] is True for unit in specs.values())
     assert specs["check"].id == "spec:T.check#specification"
     assert specs["split"].return_type and specs["split"].return_type.name == "(int, int)"
     assert [p.name for p in specs["other::check"].parameters] == ["x"]
@@ -203,6 +220,7 @@ def test_verus_requires_an_intact_original_header(tmp_path: Path) -> None:
     path = tmp_path / "sample.rs"
     path.write_text("""\
 verus! {
+    fn unterminated() requires true
     fn good() requires true ensures true { ?? }
     fn malformed(x: ) requires true ensures true {}
     fn invalid() requires 1 < , ensures false {}

@@ -38,7 +38,13 @@ def test_cfg_alternatives_keep_their_calls_and_do_not_choose_a_body(
         (site,) = engine.call_sites(choice.id)
         assert site["location"]["start_line"] == choice.location.start_line
         assert site["bindings"][0]["target_id"] == f"variants:{target}"
-    assert len(engine.unresolved_calls("variants:run")) == 3
+    unresolved = engine.unresolved_calls("variants:run")
+    assert len(unresolved) == 3
+    by_name = {call["raw_target"]: call for call in unresolved}
+    assert by_name["select_impl"]["confidence"] == "uncertain"
+    assert by_name["select_impl"]["attributes"]["binding_blocked"] is True
+    assert by_name["self::select_impl"]["confidence"] == "inferred"
+    assert by_name["crate::select_impl"]["confidence"] == "inferred"
 
 
 @pytest.mark.parametrize("kind", [EdgeKind.REFERENCES, EdgeKind.READS])
@@ -64,14 +70,16 @@ def test_call_resolution_preserves_other_unresolved_relationships(
     assert graph.edges[-1] == relationship
 
 
+@pytest.mark.mutation_fast
 def test_syntax_roots_include_top_level_verus_without_opening_function_macros() -> None:
     source = (
-        b"verus! { fn visible() {} }\n"
+        b"vstd::prelude::verus! { fn visible() {} }\n"
         b"fn host() { verus! { fn hidden() {} } }\n"
         b"opaque! { verus! { fn opaque() {} } }\n"
     )
     roots = parse_syntax_roots(source, "syntax.rs")
     assert len(roots) == 2
+    assert roots[1].text == b"verus! { fn visible() {} }"
     pending = [roots[1]]
     names = []
     while pending:

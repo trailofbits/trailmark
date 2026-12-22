@@ -112,6 +112,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/languages.md", "Loop clauses and closures are excluded"),
     ("docs/languages.md", "use verus as checked;"),
     ("docs/languages.md", "`signature`, `axiom` or `assume_specification`"),
+    ("docs/languages.md", "Trailmark omits bodyless signatures that lack explicit preconditions"),
     ("docs/graph-model.md", "A `specification` node owns source clauses"),
     ("docs/python-api.md", "A bodyless Verus declaration can own clauses"),
     ("docs/languages.md", "in the result computation type remain"),

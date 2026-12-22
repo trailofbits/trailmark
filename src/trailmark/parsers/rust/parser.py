@@ -189,24 +189,26 @@ class RustParser:
             return None
         name = _macro_name(node)
         if name is not None:
-            if node_text(name) == "verus":
-                return self._parse_verus_block(source, node, file_path, graph)
-            if b"verus" in source and self._is_verus_alias(node, name):
-                return self._parse_verus_block(source, node, file_path, graph, aliased=True)
+            spelling = node_text(name)
+            if spelling == "verus":
+                return self._parse_verus_block(source, node, file_path, graph, keyword=name)
+            if b"verus" in source and spelling in self._visible_verus_aliases(node, name):
+                return self._parse_verus_block(source, node, file_path, graph, keyword=None)
         _warn_hidden_verus(node, file_path, "inside an opaque macro", graph)
         return None
 
-    def _is_verus_alias(self, node: Node, name: Node) -> bool:
+    def _visible_verus_aliases(self, node: Node, name: Node) -> frozenset[str]:
+        """Only an unqualified invocation can use aliases from the surrounding module."""
         if name.type != "identifier" or name != node.child_by_field_name("macro"):
-            return False
+            return frozenset()
         scope = node.parent
         if scope is not None and scope.type == "expression_statement":
             scope = scope.parent
         if scope is None or scope.type not in {"source_file", "declaration_list"}:
-            return False
+            return frozenset()
         if scope not in self._verus_aliases:
             self._verus_aliases[scope] = verus_aliases(scope)
-        return node_text(name) in self._verus_aliases[scope]
+        return self._verus_aliases[scope]
 
     def _load_verus_parser(self) -> Parser | None:
         if self._verus_parser is None and not self._verus_load_failed:
@@ -224,9 +226,9 @@ class RustParser:
         source: bytes,
         node: Node,
         file_path: str,
-        graph: CodeGraph | None = None,
+        graph: CodeGraph | None,
         *,
-        aliased: bool = False,
+        keyword: Node | None,
     ) -> Tree | None:
         """Parse one block independently so error recovery cannot consume its neighbors."""
         token_tree = next(
@@ -240,7 +242,7 @@ class RustParser:
         if parser is None:
             _record_skipped(node, file_path, "Verus grammar unavailable", graph)
             return None
-        if aliased:
+        if keyword is None:
             # Parse the contents directly. A short alias cannot hold a replacement
             # "verus" token without shifting the original source coordinates.
             end = token_tree.child(token_tree.child_count - 1)
@@ -253,8 +255,8 @@ class RustParser:
                 return None
             span = Range(opening.end_point, end.start_point, opening.end_byte, end.start_byte)
         else:
-            start = _macro_name(node) or node
-            span = Range(start.start_point, node.end_point, start.start_byte, node.end_byte)
+            # Start at the keyword, excluding any Rust path such as vstd::prelude::.
+            span = Range(keyword.start_point, node.end_point, keyword.start_byte, node.end_byte)
         parser.included_ranges = [span]
         masked = _mask_unsupported_verus(source, node, file_path)
         if masked != source:
@@ -682,10 +684,9 @@ def _verus_contracts(node: Node, source: bytes) -> list[Node]:
     qualifier = next((n for n in node.named_children if n.type == "fn_qualifier"), None)
     if qualifier is None or qualifier.text != source[qualifier.start_byte : qualifier.end_byte]:
         return []
-    # Recovery in the body does not invalidate a complete, unmodified signature.
+    # A function_item has a required block. A bodyless declaration parses as a
+    # signature item, so a missing terminator still invalidates its header.
     body = node.child_by_field_name("body")
-    if node.type == "function_item" and (body is None or body.is_missing):
-        return []
     if any(n.has_error for n in node.children if n != body):
         return []
     return [

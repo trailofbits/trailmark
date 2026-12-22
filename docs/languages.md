@@ -275,8 +275,10 @@ same-name local macro definition prevent alias resolution.
 - Trailmark does not expand arbitrary macros. Literal Verus invocations inside
   opaque macros or function bodies are skipped with a warning, and uninvoked
   `macro_rules!` definitions are not expanded.
-- Function signatures without bodies are not extracted.
-- Calls in `requires` and `ensures` clauses are not extracted.
+- Trailmark omits bodyless signatures that lack explicit preconditions
+  or postconditions.
+- Expressions inside `requires` and `ensures` remain in the clause text.
+  They create no runtime call edges.
 
 ## Zig
 
