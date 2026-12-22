@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.parse_work import count_work
 from trailmark.models.edges import CodeEdge, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import NodeOrigin
@@ -67,7 +68,11 @@ def test_positional_count_can_exclude_inapplicable_overloads(
 @pytest.mark.mutation_fast
 @pytest.mark.parametrize("call", ["Add();", 'Add(1, "x");'])
 def test_impossible_arity_cannot_bind_to_local_namesake(tmp_path: Path, call: str) -> None:
-    graph, edge = _parse(tmp_path, "void Add(string x) {}", call, base=": ExternalBase")
+    # Lookup must stop once it has searched the global namespace for ExternalBase.
+    (graph, edge), _ = count_work(
+        lambda: _parse(tmp_path, "void Add(string x) {}", call, base=": ExternalBase"),
+        max_work=100_000,
+    )
     assert graph.nodes[edge.target_id].origin == NodeOrigin.PROXY
 
 
