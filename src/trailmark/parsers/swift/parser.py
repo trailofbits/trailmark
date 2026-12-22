@@ -53,6 +53,7 @@ from trailmark.parsers.swift._recovery import recover_declarations
 from trailmark.parsers.swift._type_calls import (
     bind_type_calls,
     guard_type_receiver,
+    may_have_implicit_initializers,
     type_call_attributes,
 )
 
@@ -208,6 +209,11 @@ def _extract_class_like(
     while "<" in class_name and re.search(r"<[^<>]*>", class_name):
         class_name = re.sub(r"<[^<>]*>", "", class_name)
     class_id = f"{container_id}.{class_name}" if container_id else f"{module_id}:{class_name}"
+    extension = any(c.type == "extension" for c in node.children)
+    if may_have_implicit_initializers(node, extension=extension):
+        # A conformance can be declared in a different file, even in an empty
+        # extension. Use the same nominal path as the extension index.
+        graph._parse_state.swift_implicit_initializers.add(class_id.split(":", 1)[-1])
     unit = CodeUnit(
         id=class_id,
         name=class_name,
@@ -215,7 +221,6 @@ def _extract_class_like(
         location=make_location(node, file_path),
         type_parameters=extract_type_parameters(node),
     )
-    extension = any(c.type == "extension" for c in node.children)
     if not extension or class_id not in graph.nodes:
         if extension:
             unit = replace(
@@ -449,6 +454,9 @@ def _swift_call_name(node: Node) -> str:
         # Swift parses unsafe (x, y) as a marker on a tuple, but unsafe(x) as a call.
         if callee.text == b"unsafe" and callee.end_byte < args.start_byte:
             return ""
+    if callee.type == "self_expression":
+        # A callable instance uses the same lookup as self.callAsFunction(...).
+        return "self.callAsFunction"
     if callee.type == "prefix_expression":
         operation = callee.child_by_field_name("operation")
         target = callee.child_by_field_name("target")
@@ -496,7 +504,12 @@ def _add_call_edges(
         elif (
             call_name.startswith(("self.", "self?.")) and call_name.partition(".")[2].isidentifier()
         ):
-            attributes = (("swift_self_method", call_name.partition(".")[2]),)
+            if call_name == "self.init" and graph.nodes[source_id].name == "init":
+                # Delegation needs the argument labels collected from the call site.
+                attributes = (("swift_type_call", call_name),)
+                confidence = EdgeConfidence.UNCERTAIN
+            else:
+                attributes = (("swift_self_method", call_name.partition(".")[2]),)
             if _self_binding_blocked(call_node):
                 attributes += (("binding_blocked", True),)
                 confidence = EdgeConfidence.UNCERTAIN
@@ -696,7 +709,10 @@ def _self_binding_blocked(call: Node) -> bool:
     """Do not infer lexical self across capture rebinding or syntax recovery."""
     ancestor = call.parent
     while ancestor is not None and ancestor.type != "class_declaration":
-        if ancestor.type in {"lambda_literal", "function_declaration"} and ancestor.has_error:
+        if (
+            ancestor.type in {"lambda_literal", "function_declaration", "init_declaration"}
+            and ancestor.has_error
+        ):
             return True
         captures = ancestor.child_by_field_name("captures")
         if captures is not None:

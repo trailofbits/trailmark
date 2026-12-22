@@ -473,7 +473,8 @@
     },
     "taxonomy:Dog.init": {
       "attributes": {
-        "swift_init_labels": "name,breed"
+        "swift_init_labels": "name,breed",
+        "swift_variable_arity": true
       },
       "branches": [],
       "cyclomatic_complexity": 1,

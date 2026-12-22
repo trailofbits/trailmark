@@ -277,10 +277,11 @@ invocation's span. Subscripts and unapplied references such as `load(id:)`
 do not count as calls.
 
 An explicit `self.method()` call resolves to a unique method on its nearest
-lexical type, including merged extensions. Capture rebinding, syntax recovery,
-and lexical binding barriers block this inference. Overloads and other value
-receivers remain unresolved. These local method bindings have `inferred`
-confidence.
+lexical type, including merged extensions. For a callable instance,
+`self(...)` uses the same lookup for `callAsFunction`. Capture rebinding,
+syntax recovery, and lexical binding barriers block this inference. Overloads
+and other value receivers remain unresolved. These local method bindings have
+`inferred` confidence.
 
 A unique explicit initializer can match `Box(value: x)` or `Box<Int>(value: x)`
 when all external labels match. `Self.make(...)` and `Box.make(...)` can
@@ -290,6 +291,16 @@ arguments on type methods and a final trailing closure. Shadowed type names,
 incompatible labels and overloads can prevent a match. Directory merging can
 retract a per-file match. Trailmark does not type-check Swift or infer
 inherited implementations.
+
+For initializer delegation through `self.init(...)`, Trailmark can distinguish
+overloads by their external labels after merging extensions. It requires one
+exact match other than the caller and a non-convenience initializer in the
+type's original declaration. An initializer in a struct extension alone leaves
+the compiler free to supply a memberwise initializer. An inheritance clause
+on a type or any merged extension can introduce inherited, raw-value or
+protocol initializers. Trailmark skips this inference in those cases.
+Overloads that share labels or allow default or variadic arguments can leave
+the call unresolved. The proxy then identifies the owning type.
 
 When every parse error is inside another function's braced body, a clean
 Swift caller can still resolve a type method or initializer. Its call sites

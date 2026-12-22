@@ -1456,10 +1456,14 @@ def test_swift_self_and_cleanup_resolution_contract() -> None:
     assert "`call_sites()` uses the method's final node ID" in text
     assert "preserves the location of each call in the extension file" in text
     assert "`self.method()` call resolves to a unique method" in text
+    assert "`self(...)` uses the same lookup for `callAsFunction`" in text
     assert "Capture rebinding, syntax recovery" in text
     assert "`extension Result` cannot attach to `PathMonitor.Result`" in text
     assert "`Self.make(...)` and `Box.make(...)`" in text
     assert "when all external labels match" in text
+    assert "initializer delegation through `self.init(...)`" in text
+    assert "on a type or any merged extension can introduce inherited" in text
+    assert "Overloads that share labels or allow default or variadic arguments" in text
     assert "A Swift `defer` body belongs to its enclosing function or method" in text
     assert "a clean Swift caller can still resolve a type method or initializer" in text
     assert "retain the file's `source_parse_errors` gap" in text

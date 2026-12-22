@@ -76,6 +76,170 @@ def test_swift_operator_actor_and_initializer_bodies(tmp_path: Path) -> None:
     assert restored.call_sites("Uses:build") == [first, second, third]
 
 
+@pytest.mark.parametrize("overloaded", [False, True])
+def test_swift_callable_self_is_distinct_from_construction_and_subscripts(
+    tmp_path: Path, overloaded: bool
+) -> None:
+    (tmp_path / "Box.swift").write_text(
+        "struct Box {\n"
+        "    init(_ x: Int) {}\n"
+        "    func callAsFunction(_ value: Int) {}\n"
+        "    subscript(i: Int) -> Int { i }\n"
+        "    func run() { self(1); _ = Self(2); _ = self[3] }\n"
+        "}\n"
+    )
+    if overloaded:
+        (tmp_path / "More.swift").write_text(
+            "extension Box { func callAsFunction(_ value: String) {} }\n"
+        )
+    graph = parse_directory(str(tmp_path), "swift", strict=True)
+    invocation, construction = QueryEngine.from_graph(graph).call_sites("Box:Box.run")
+    assert invocation["syntax"] == "self(1)"
+    assert construction["syntax"] == "Self(2)"
+    assert construction["bindings"] == [{"target_id": "Box:Box.init", "confidence": "inferred"}]
+    if overloaded:
+        assert invocation["bindings"][0]["target_id"].startswith("proxy.")
+    else:
+        assert invocation["bindings"] == [
+            {"target_id": "Box:Box.callAsFunction", "confidence": "inferred"}
+        ]
+
+
+def test_swift_delegation_uses_external_labels_across_extensions(tmp_path: Path) -> None:
+    (tmp_path / "Box.swift").write_text(
+        "struct Box {\n"
+        "    let value: Int\n"
+        "    init(value number: Int) { self.value = number }\n"
+        "    init() { self.init(value: 42) }\n"
+        "}\n"
+    )
+    (tmp_path / "Copy.swift").write_text(
+        "extension Box {\n    init(copy: Box) { self.init(value: copy.value) }\n}\n"
+    )
+    graph = parse_directory(str(tmp_path), "swift", strict=True)
+    engine = QueryEngine.from_graph(graph)
+    restored = QueryEngine.from_snapshot(engine.to_snapshot(), verify_sources=True)
+    (target,) = [
+        n for n in graph.nodes.values() if dict(n.attributes).get("swift_init_labels") == "value"
+    ]
+    assert {s.syntax for s in graph.call_sites.values()} == {
+        "self.init(value: 42)",
+        "self.init(value: copy.value)",
+    }
+    for site in graph.call_sites.values():
+        (call,) = restored.call_sites(site.caller_id)
+        assert call["bindings"] == [{"target_id": target.id, "confidence": "inferred"}]
+        assert call["location"]["file_path"] == site.location.file_path
+
+
+@pytest.mark.parametrize(
+    "overload",
+    [
+        "init(value number: Int) {}",
+        "init(other: Bool = false, value number: Int) {}",
+        "init(_ parts: String..., value number: Int) {}",
+    ],
+)
+def test_swift_delegation_does_not_guess_after_merging_overloads(
+    tmp_path: Path, overload: str
+) -> None:
+    (tmp_path / "Box.swift").write_text(
+        "struct Box {\n    init(value text: String) {}\n    init() { self.init(value: 42) }\n}\n"
+    )
+    (tmp_path / "More.swift").write_text(f"extension Box {{ {overload} }}\n")
+    graph = parse_directory(str(tmp_path), "swift", strict=True)
+    (call,) = [edge for edge in graph.edges if edge.kind == EdgeKind.CALLS]
+    assert graph.nodes[call.target_id].kind == NodeKind.PROXY
+    assert call.target_id == "proxy.unresolved:Box:Box.init@overload"
+    assert call.confidence == EdgeConfidence.UNCERTAIN
+
+
+def test_swift_memberwise_delegation_is_not_a_recursive_call(tmp_path: Path) -> None:
+    (tmp_path / "Box.swift").write_text(
+        "struct Box { let value: Int }\n"
+        "extension Box { init(_ number: Int) { self.init(value: number) } }\n"
+    )
+    graph = parse_directory(str(tmp_path), "swift", strict=True)
+    (call,) = [edge for edge in graph.edges if edge.kind == EdgeKind.CALLS]
+    assert call.source_id == "Box:Box.init"
+    assert graph.nodes[call.target_id].kind == NodeKind.PROXY
+    assert call.confidence == EdgeConfidence.UNCERTAIN
+
+
+def test_swift_protocol_delegation_keeps_the_protocol_on_the_proxy(tmp_path: Path) -> None:
+    (tmp_path / "Shape.swift").write_text("protocol Shape { init(value: Int) }\n")
+    (tmp_path / "More.swift").write_text("extension Shape { init() { self.init(value: 0) } }\n")
+    graph = parse_directory(str(tmp_path), "swift", strict=True)
+    (call,) = [edge for edge in graph.edges if edge.kind == EdgeKind.CALLS]
+    assert call.target_id == "proxy.unresolved:Shape:Shape.init@overload"
+    assert call.confidence == EdgeConfidence.UNCERTAIN
+
+
+@pytest.mark.parametrize("conformance", ["primary", "before", "after", "separate"])
+def test_swift_protocol_can_supply_a_label_matching_initializer(
+    tmp_path: Path, conformance: str
+) -> None:
+    (tmp_path / "Zero.swift").write_text(
+        "protocol Zero { init() }\nextension Zero { init(value: Bool) { self.init() } }\n"
+    )
+    source = (
+        "struct Box {\n"
+        "    init() {}\n"
+        "    init(value: Int) {}\n"
+        "    init(flag: Bool) { self.init(value: flag) }\n"
+        "}\n"
+    )
+    extension = "extension Box: Zero {}\n"
+    if conformance == "primary":
+        source = source.replace("struct Box", "struct Box: Zero")
+    elif conformance == "before":
+        source = extension + source
+    elif conformance == "after":
+        source += extension
+    else:
+        (tmp_path / "More.swift").write_text(extension)
+    (tmp_path / "Box.swift").write_text(source)
+    graph = parse_directory(str(tmp_path), "auto", strict=True)
+    (site,) = [s for s in graph.call_sites.values() if s.syntax == "self.init(value: flag)"]
+    (call,) = QueryEngine.from_graph(graph).call_sites(site.caller_id)
+    assert call["bindings"] == [
+        {"target_id": "proxy.unresolved:Box:Box.init@overload", "confidence": "uncertain"}
+    ]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "struct Point { var x: Double; var y: Double }\n"
+        "extension Point {\n"
+        "    init(x: Int, y: Int) { self.init(x: Double(x), y: Double(y)) }\n"
+        "    init() { self.init(x: 0.5, y: 0.5) }\n"
+        "}\n",
+        "enum Level: Int {\n"
+        "    case first = 1\n"
+        "    init?(rawValue s: String) { self.init(rawValue: Int(s) ?? 0) }\n"
+        "    init?(number: Int) { self.init(rawValue: number) }\n"
+        "}\n",
+        "class Base { init(value: Int) {} }\n"
+        "class Child: Base {\n"
+        "    convenience init(value: String) { self.init(value: 42) }\n"
+        "    convenience init() { self.init(value: 2) }\n"
+        "}\n",
+    ],
+    ids=["memberwise", "raw-value", "inherited"],
+)
+def test_swift_delegation_cannot_exclude_implicit_initializers(tmp_path: Path, source: str) -> None:
+    (tmp_path / "Types.swift").write_text(source)
+    graph = parse_directory(str(tmp_path), "swift", strict=True)
+    delegations = [
+        e for e in graph.edges if dict(e.attributes).get("swift_type_call") == "self.init"
+    ]
+    assert len(delegations) == 2
+    for edge in delegations:
+        assert graph.nodes[edge.target_id].kind == NodeKind.PROXY
+        assert edge.confidence == EdgeConfidence.UNCERTAIN
+
+
 def test_swift_method_and_initializer_revisited_after_merging(tmp_path: Path) -> None:
     (tmp_path / "Box.swift").write_text(
         "struct Box {\n"

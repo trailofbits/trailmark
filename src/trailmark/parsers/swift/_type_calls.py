@@ -72,6 +72,20 @@ def _modifiers(node: Node) -> set[str]:
     return {node_text(m) for m in modifiers.named_children} if modifiers else set()
 
 
+def may_have_implicit_initializers(node: Node, *, extension: bool) -> bool:
+    """A superclass, raw type or protocol extension can supply other overloads."""
+    if first_child_by_type(node, "inheritance_specifier") is not None:
+        return True
+    if extension:
+        return False
+    # Only an init in the original struct suppresses its memberwise initializer.
+    body = node.child_by_field_name("body")
+    return body is None or not any(
+        member.type == "init_declaration" and "convenience" not in _modifiers(member)
+        for member in body.named_children
+    )
+
+
 def type_call_attributes(node: Node) -> tuple[Attribute, ...]:
     """Swift calls use external labels, which can differ from parameter names."""
     if node.type not in {"init_declaration", "function_declaration"} or node.has_error:
@@ -99,6 +113,12 @@ def type_call_attributes(node: Node) -> tuple[Attribute, ...]:
         labels.append(label)
     key = "swift_init_labels" if initializer else "swift_static_labels"
     attributes: list[Attribute] = [(key, ",".join(labels))]
+    if initializer and any(
+        child.type == "="
+        or (child.type == "parameter" and any(c.type == "..." for c in child.children))
+        for child in node.children
+    ):
+        attributes.append(("swift_variable_arity", True))
     parent = node.parent
     while parent is not None and parent.type != "source_file":
         if parent.type == "class_declaration":
@@ -204,14 +224,49 @@ def _compatible(site: CallSite, method: CodeUnit, caller: CodeUnit) -> bool:
     return index == len(site.arguments)
 
 
-def _enclosing_type(caller: str, owners: dict[str, str], graph: CodeGraph) -> str | None:
+def _enclosing_type(
+    caller: str, owners: dict[str, str], graph: CodeGraph, *, include_protocol: bool
+) -> str | None:
     seen = set()
     while caller in owners and caller not in seen:
         seen.add(caller)
         caller = owners[caller]
-        if graph.nodes[caller].kind in {NodeKind.CLASS, NodeKind.STRUCT, NodeKind.ENUM}:
+        kind = graph.nodes[caller].kind
+        if kind == NodeKind.INTERFACE:
+            return caller if include_protocol else None
+        if kind in {NodeKind.CLASS, NodeKind.STRUCT, NodeKind.ENUM}:
             return caller
     return None
+
+
+def _unique_target(
+    graph: CodeGraph,
+    candidates: list[CodeUnit],
+    site: CallSite | None,
+    *,
+    delegation_owner: str | None,
+) -> CodeUnit | None:
+    if site is None or not candidates:
+        return None
+    if delegation_owner is not None and (
+        graph.nodes[delegation_owner].kind == NodeKind.INTERFACE
+        or delegation_owner.split(":", 1)[-1] in graph._parse_state.swift_implicit_initializers
+    ):
+        return None
+    if len(candidates) > 1:
+        if delegation_owner is None:
+            return None
+        # A default or variadic parameter can make another initializer callable
+        # with the same labels. Resolving that competition requires type checking.
+        for candidate in candidates:
+            attrs = dict(candidate.attributes)
+            if "swift_init_labels" not in attrs or attrs.get("swift_variable_arity"):
+                return None
+    caller = graph.nodes[site.caller_id]
+    matches = [candidate for candidate in candidates if _compatible(site, candidate, caller)]
+    if len(matches) != 1 or (delegation_owner is not None and matches[0].id == caller.id):
+        return None
+    return matches[0]
 
 
 def bind_type_calls(graph: CodeGraph, root: Node | None = None) -> None:
@@ -259,20 +314,23 @@ def bind_type_calls(graph: CodeGraph, root: Node | None = None) -> None:
                 )
                 continue
         type_ids = types.get(name, [])
+        delegation = qualified == "self.init"
         owner = None
-        if name == "Self":
-            owner = _enclosing_type(edge.source_id, owners, graph)
+        if name == "Self" or delegation:
+            owner = _enclosing_type(edge.source_id, owners, graph, include_protocol=delegation)
         elif len(type_ids) == 1 and name not in functions and type_ids[0].split(":", 1)[-1] == name:
             owner = type_ids[0]
         candidates = methods.get((owner, method), []) if owner else []
         site = sites.get((edge.source_id, edge.location))
-        if (
-            len(candidates) == 1
-            and site is not None
-            and _compatible(site, candidates[0], graph.nodes[edge.source_id])
-        ):
+        target = _unique_target(
+            graph, candidates, site, delegation_owner=owner if delegation else None
+        )
+        if target is not None:
+            graph.edges[i] = replace(edge, target_id=target.id, confidence=EdgeConfidence.INFERRED)
+        elif delegation and len(candidates) > 1:
+            # Keep the owner-specific proxy used for other overloaded self calls.
             graph.edges[i] = replace(
-                edge, target_id=candidates[0].id, confidence=EdgeConfidence.INFERRED
+                edge, target_id=f"{owner}.init@overload", confidence=EdgeConfidence.UNCERTAIN
             )
         elif current is not None:
             # An overload can appear in another file. A module with the same
