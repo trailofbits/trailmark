@@ -10,10 +10,14 @@ module.exports = grammar({
 
   conflicts: $ => [
     [$.membership],
+    [$.fn_name, $.ref_arg],
     [$.rule_body, $.assignment_operator],
     [$.rule_body_v1_tail, $.assignment_operator],
     [$.rule_head, $.rule_head_v1],
     [$.rule_head],
+    [$.fact_head, $.rule_head],
+    [$.fact_head, $.rule_head, $.rule_head_v1],
+    [$.rule_head, $.string],
   ],
 
   rules: {
@@ -53,20 +57,39 @@ module.exports = grammar({
           $.rule_head,
           prec.left(repeat1($.rule_body)),
         ),
+        alias($.fact_head, $.rule_head),
         // OPA v1 comp+if rule: `x := 1 if <body>`. The value lives in the
         // head, and the first body is a braced query or a single literal —
         // never a v0 `:= term` body — so a following v0 rule whose head
         // happens to be named `if` cannot be fused in. Dynamic precedence
         // prefers this one-rule parse over "value rule followed by a rule
         // named if".
-        prec.dynamic(1, seq(
+        prec.dynamic(2, seq(
           optional($.default),
           alias($.rule_head_v1, $.rule_head),
           prec.left(seq(
-            alias($.rule_body_v1, $.rule_body),
+            choice(
+              repeat1(alias($.braced_rule_body_v1, $.rule_body)),
+              alias($.literal_rule_body_v1, $.rule_body),
+            ),
             repeat(alias($.rule_body_v1_tail, $.rule_body)),
           )),
         )),
+      ),
+
+    // A static dotted prefix names one rule. Selectors following the first
+    // bracket are keys within that rule, even when a later key uses a dot.
+    _rule_path: $ => seq($.var, repeat($.ref_arg_dot)),
+
+    // A fact needs no body. In particular, a following fact is a new
+    // clause rather than a call in the first clause's body.
+    fact_head: $ =>
+      seq(
+        $._rule_path,
+        choice(
+          seq($.open_paren, $.rule_args, $.close_paren),
+          seq($.contains, $.term),
+        ),
       ),
 
     // rule-head       = var ( rule-head-set | rule-head-obj | rule-head-func | "if" )
@@ -77,31 +100,38 @@ module.exports = grammar({
     // literals.
     rule_head: $ =>
       seq(
-        $.var,
+        $._rule_path,
         optional(prec.dynamic(1, choice(
           // rule-head-set   = ( "contains" term [ "if" ] ) | ( "[" term "]" )
           seq($.contains, $.term, optional($.if)),
-          // rule-head-obj   = "[" term "]" [ rule-head-comp ] [ "if" ]
+          // Index chains can produce a value or an indexed set.
           seq(
-            $.open_bracket,
-            $.term,
-            $.close_bracket,
-            optional($.rule_head_comp),
+            $.open_bracket, $.term, $.close_bracket,
+            repeat(choice(seq($.open_bracket, $.term, $.close_bracket), $.ref_arg_dot)),
+            optional(choice($.rule_head_comp, seq($.contains, $.term))),
             optional($.if),
           ),
-          // rule-head-func  = "(" rule-args ")" [ rule-head-comp ]
+          // A static function member may use a quoted key before its arguments.
           seq(
-            seq($.open_paren, $.rule_args, $.close_paren),
-            optional($.rule_head_comp),
-            optional($.if),
+            optional(seq($.open_bracket, field('member', $.quoted_string), $.close_bracket)),
+            $.open_paren,
+            $.rule_args,
+            $.close_paren,
+            optional(choice(seq($.rule_head_comp, optional($.if)), prec.dynamic(2, $.if))),
           ),
-          // if
-          $.if,
+          // Keep a parenthesized condition attached to its named rule.
+          prec.dynamic(2, $.if),
         ))),
       ),
 
     // OPA v1 rule head with the value bound in the head: `x := 1 if`
-    rule_head_v1: $ => seq($.var, $.rule_head_comp, $.if),
+    rule_head_v1: $ =>
+      seq(
+        $._rule_path,
+        optional(seq($.open_paren, $.rule_args, $.close_paren)),
+        $.rule_head_comp,
+        $.if,
+      ),
 
     // The body of a v1 comp+if rule: braced query or single literal —
     // but a top-level assignment/unification may not have a parenthesized
@@ -113,11 +143,8 @@ module.exports = grammar({
     // path and the two-rule parse is the only one left standing. Ordinary
     // assignment bodies keep their one-rule parse (`a := 1 if x := 2`,
     // `a := 1 if input.x = 1`), as does everything braced.
-    rule_body_v1: $ =>
-      choice(
-        $._braced_query,
-        alias($.literal_v1, $.literal),
-      ),
+    braced_rule_body_v1: $ => $._braced_query,
+    literal_rule_body_v1: $ => alias($.literal_v1, $.literal),
 
     // literal, minus assignment/unification infix expressions whose lhs
     // is a parenthesized expression or an array. Nested assignments
@@ -233,36 +260,26 @@ module.exports = grammar({
             $.set_compr,
             $.expr_call,
           ),
-          repeat($.ref_arg),
+          optional($._ref_args),
         ),
       ),
 
     infix_operator_assign_v1: $ => prec.left(2, $.assignment_operator),
 
-    // Follow-on bodies of a comp+if rule: else clauses (which may carry
-    // their own value) and further braced/literal bodies — but never a
-    // bare `:= term` value body, since the rule's value already lives in
-    // the head. Without this, `a := 1` + `if(x) := x` fused as head
-    // `a := 1 if`, first body `(x)`, second body `:= x`.
+    // A braced body may repeat. A single literal may only be followed by
+    // an else branch. Otherwise `a := 1` followed by `if(x) { x }` would
+    // become one rule with bodies `(x)` and `{ x }`. Prefer a terminal
+    // else value to swallowing the following rule as another literal.
     rule_body_v1_tail: $ =>
-      choice(
-        seq(
-          $.else,
-          optional(
-            seq(
-              $.assignment_operator,
-              $.term,
-            ),
-          ),
-          optional($.if),
-          choice(
-            $._braced_query,
-            $.literal,
-            seq(choice($.assignment, $.unification), $.term),
-          ),
+      seq(
+        $.else,
+        optional(seq($.assignment_operator, $.term)),
+        optional(prec.dynamic(2, $.if)),
+        choice(
+          $._braced_query,
+          prec.dynamic(-2, $.literal),
+          seq(choice($.assignment, $.unification), $.term),
         ),
-        $._braced_query,
-        $.literal,
       ),
 
     infix_operator_v1: $ =>
@@ -303,14 +320,19 @@ module.exports = grammar({
               ),
             ),
             // OPA v1 else clauses: `else := 2 if { ... }` / `else if { ... }`
-            optional($.if),
+            optional(prec.dynamic(2, $.if)),
           ),
         ),
         choice(
           $._braced_query,
-          $.literal,
+          // Prefer a complete value or a separate fact over consuming the
+          // next declaration as a literal continuation of this body.
+          prec.dynamic(-2, $.literal),
           // The bound value of a constant rule: `x := 1` or `x = 1`.
-          seq(choice($.assignment, $.unification), $.term),
+          seq(
+            choice($.assignment, $.unification),
+            choice($.term, $.expr_infix, $.expr_parens, $.expr_unary),
+          ),
         ),
       ),
 
@@ -463,8 +485,10 @@ module.exports = grammar({
         $.close_paren,
       ),
 
-    fn_name: $ => seq($.var, optional(seq('.', $.var))),
-    fn_args: $ => seq($.expr, repeat(seq(',', $.expr))),
+    // Retain the full path. Delay choosing between a reference and a
+    // qualified function until its argument list can be seen.
+    fn_name: $ => prec(3, seq($.var, repeat($.ref_arg_dot))),
+    fn_args: $ => seq($.expr, repeat(seq(',', $.expr)), optional(',')),
 
     // expr-infix = expr infix-operator expr
     expr_infix: $ => prec.left(1, seq($.expr, $.infix_operator, $.expr)),
@@ -574,7 +598,7 @@ module.exports = grammar({
 
     // ref             = ( var | array | object | set | array-compr | object-compr | set-compr | expr-call ) { ref-arg }
     ref: $ =>
-      prec.left(
+      prec.right(
         2,
         seq(
           choice(
@@ -587,9 +611,13 @@ module.exports = grammar({
             $.set_compr,
             $.expr_call,
           ),
-          repeat($.ref_arg),
+          optional($._ref_args),
         ),
       ),
+
+    // Keep the entire index chain on its receiver across a rule-head
+    // boundary such as `f(x) := x.values[0] if { ... }`.
+    _ref_args: $ => prec.right(seq($.ref_arg, optional($._ref_args))),
 
     // ref-arg         = ref-arg-dot | ref-arg-brack
     ref_arg: $ =>
@@ -598,13 +626,14 @@ module.exports = grammar({
         $.ref_arg_brack,
       ),
 
-    // ref-arg-brack   = "[" ( scalar | var | array | object | set | "_" ) "]"
+    // Bracket selectors include references and computed indices.
     ref_arg_brack: $ =>
       seq(
         $.open_bracket,
         choice(
           $.scalar,
           $.ref,
+          $.expr_infix,
           $.array,
           $.object,
           $.set,
@@ -699,37 +728,35 @@ module.exports = grammar({
     // interpolation-escape = '\{' | '\}'
     interpolation_escape: $ => token.immediate(/\\[{}]/),
 
-    // array           = "[" term { "," term } "]"
+    // Array and object literals may be empty or end in a trailing comma.
     array: $ =>
       seq(
         $.open_bracket,
-        $.term,
-        repeat(
-          seq(',', $.term),
-        ),
-        optional(','),
+        optional(seq($._item_value, repeat(seq(',', $._item_value)), optional(','))),
         $.close_bracket,
       ),
 
-    // object          = "{" object-item { "," object-item } "}"
     object: $ =>
       seq(
         $.open_curly,
-        $.object_item,
-        repeat(
-          seq(',', $.object_item),
-        ),
-        optional(','),
+        optional(seq($.object_item, repeat(seq(',', $.object_item)), optional(','))),
         $.close_curly,
       ),
 
-    // object-item     = ( scalar | ref | var ) ":" term
+    // Restrict unparenthesized set operators to literal set operands so
+    // that the bar introducing a comprehension keeps its usual meaning.
     object_item: $ =>
       seq(
         field('key', choice($.scalar, $.ref, $.var)),
         ':',
-        field('value', $.term),
+        field('value', choice($._item_value, alias($.set_operation, $.expr_infix))),
       ),
+
+    set_operation: $ => prec.left(1, seq($.set, $.bin_operator, $.expr)),
+    _item_value: $ =>
+      choice($.term, $.expr_unary, $.expr_parens, alias($.value_infix, $.expr_infix)),
+    value_infix: $ =>
+      prec.left(1, seq(choice($.term, $.expr_parens), $.arith_operator, $.expr)),
 
     // set             = empty-set | non-empty-set
     set: $ => choice($.empty_set, $.non_empty_set),
@@ -763,7 +790,7 @@ module.exports = grammar({
           $.term,
           optional(seq(',', $.term)),
           $.in,
-          $.term,
+          choice($.term, $.expr_parens),
         ),
       ),
 

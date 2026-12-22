@@ -20,7 +20,7 @@ module.exports = grammar({
       seq(optional($.moduledoc), repeat($.form)),
 
     form: ($) =>
-      choice($.import, $.reexport, $.constant, $.procedure, $.entrypoint, $.type_decl, $.adv_map_decl),
+      choice($.import, $.reexport, $.module_decl, $.constant, $.procedure, $.entrypoint, $.type_decl, $.adv_map_decl),
 
     // ── Comments & docs ────────────────────────────────────────────
 
@@ -41,6 +41,13 @@ module.exports = grammar({
       seq(
         field("docs", optional($.doc_comment)),
         "pub", "use", field("path", $.path),
+      ),
+
+    module_decl: ($) =>
+      seq(
+        field("docs", optional($.doc_comment)),
+        field("visibility", optional("pub")),
+        "mod", field("name", $._ident),
       ),
 
     constant: ($) =>
@@ -112,7 +119,7 @@ module.exports = grammar({
     param_list: ($) =>
       seq(
         "(",
-        optional(seq($.param, repeat(seq(",", $.param)))),
+        optional(seq($.param, repeat(seq(",", $.param)), optional(","))),
         ")",
       ),
 
@@ -128,14 +135,17 @@ module.exports = grammar({
     type_expr: ($) =>
       choice(
         $.tuple_type,
+        $.pointer_type,
         $.type_ident,
       ),
+
+    pointer_type: ($) => seq("ptr", "<", $.type_expr, ">"),
 
     tuple_type: ($) =>
       seq("(", $._tuple_element, repeat1(seq(",", $._tuple_element)), ")"),
 
     _tuple_element: ($) =>
-      seq($.type_ident, optional(seq(":", $.type_ident))),
+      seq(choice($.type_ident, $.pointer_type), optional(seq(":", choice($.type_ident, $.pointer_type)))),
 
     type_ident: (_) => /[a-zA-Z_][a-zA-Z0-9_]*/,
 
@@ -205,7 +215,7 @@ module.exports = grammar({
         // Merkle tree
         "mtree_get", "mtree_set", "mtree_merge",
         // Memory/advice
-        "mem_stream", "adv_loadw", "adv_pipe",
+        "mem_stream", "adv_loadw", "adv_pushw", "adv_pipe",
         // Misc
         "sdepth", "pow2", "is_odd", "ilog2",
         "fri_ext2fold4", "horner_eval_base", "horner_eval_ext",

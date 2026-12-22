@@ -400,7 +400,7 @@
     },
     "taxonomy:Taxonomy.Dog.Bark": {
       "attributes": {
-        "csharp_optional_signature": "{\"parameters\": [[\"bool\", true]], \"context\": 1697}"
+        "csharp_optional_signature": "{\"parameters\": [[\"bool\", true]], \"context\": 1697, \"inheritable\": true}"
       },
       "branches": [
         {
@@ -516,7 +516,7 @@
     },
     "taxonomy:Taxonomy.Dog.Greet": {
       "attributes": {
-        "csharp_optional_signature": "{\"parameters\": [[\"string\", false]], \"context\": 1697}"
+        "csharp_optional_signature": "{\"parameters\": [[\"string\", false]], \"context\": 1697, \"inheritable\": true}"
       },
       "branches": [],
       "cyclomatic_complexity": 1,
@@ -622,7 +622,7 @@
     },
     "taxonomy:Taxonomy.Math.Add": {
       "attributes": {
-        "csharp_optional_signature": "{\"parameters\": [[\"int\", false], [\"int\", false]], \"context\": 295}",
+        "csharp_optional_signature": "{\"parameters\": [[\"int\", false], [\"int\", false]], \"context\": 295, \"inheritable\": false}",
         "csharp_static": true
       },
       "branches": [],
@@ -667,7 +667,7 @@
     },
     "taxonomy:Taxonomy.Math.Branchy": {
       "attributes": {
-        "csharp_optional_signature": "{\"parameters\": [[\"int\", false], [\"string\", false]], \"context\": 295}",
+        "csharp_optional_signature": "{\"parameters\": [[\"int\", false], [\"string\", false]], \"context\": 295, \"inheritable\": false}",
         "csharp_static": true
       },
       "branches": [
@@ -835,7 +835,7 @@
     },
     "taxonomy:Taxonomy.Math.FetchAsync": {
       "attributes": {
-        "csharp_optional_signature": "{\"parameters\": [[\"string\", false]], \"context\": 295}",
+        "csharp_optional_signature": "{\"parameters\": [[\"string\", false]], \"context\": 295, \"inheritable\": false}",
         "csharp_static": true
       },
       "branches": [],

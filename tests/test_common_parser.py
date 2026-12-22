@@ -172,6 +172,28 @@ def test_body_scan_returns_nested_callables_separately_from_outer_calls() -> Non
 
 
 @pytest.mark.mutation_fast
+@pytest.mark.parametrize("call_type", [None, "call_expression"])
+def test_named_body_scan_keeps_branches_when_calls_are_excluded(call_type: str | None) -> None:
+    root = get_parser("cpp").parse(b"void outer(bool x){ if(x) work(); }").root_node
+    branches: list[BranchInfo] = []
+    calls: list[tuple[str, Node]] = []
+    collect_body_info(
+        root,
+        "outer.cpp",
+        frozenset({"if_statement"}),
+        call_type,
+        frozenset(),
+        branches,
+        [],
+        calls,
+        skip_types=frozenset({"call_expression"}) if call_type else frozenset(),
+        named_types=True,
+    )
+    assert [branch.condition for branch in branches] == ["(x)"]
+    assert calls == []
+
+
+@pytest.mark.mutation_fast
 def test_boolean_branch_collection_preserves_the_operator_kind() -> None:
     root = get_parser("python").parse(b"def choose(a, b):\n    return a and b\n").root_node
     branches: list[BranchInfo] = []

@@ -187,6 +187,111 @@ do local require = custom require("also_fake") end
     assert imports == ["one", "two"]
 
 
+_MODULE = "local M = {}\nfunction M.work() end\nfunction M:other() end\nreturn M\n"
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("file", ["core/api.lua", "core/api/init.lua"])
+def test_imported_table_calls_respect_lexical_binding_and_require_capture(
+    tmp_path: Path, file: str
+) -> None:
+    provider = tmp_path / file
+    provider.parent.mkdir(parents=True)
+    provider.write_text(_MODULE)
+    _source(
+        tmp_path,
+        """local type, require = type, require
+local service = require("core.api")
+local require = nil
+local function caller() service.work(); service:other() end
+local function shadow(service) service.work() end
+""",
+    )
+    graph = parse_directory(str(tmp_path), language="auto")
+    module = file.removesuffix(".lua").replace("/", ".")
+    assert graph.dependencies == ["core.api"]
+    assert [e.target_id for e in graph.edges if e.kind == EdgeKind.IMPORTS] == [module]
+    assert _calls(graph, "sample:caller") == [
+        (f"{module}:M.work", EdgeConfidence.INFERRED),
+        (f"{module}:M.other", EdgeConfidence.INFERRED),
+    ]
+    assert _calls(graph, "sample:shadow")[0][1] == EdgeConfidence.UNCERTAIN
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    "setup",
+    [
+        "local require = other",
+        "local require = other; local require = require",
+        "local _ENV = other",
+        "require = other",
+        "_G['require'] = loader",
+        "function _ENV.require(name) end",
+        "package.loaded.api = other",
+        "function package.preload.api() end",
+        "package.path = other",
+    ],
+)
+def test_custom_require_or_loader_prevents_imported_table_links(tmp_path: Path, setup: str) -> None:
+    (tmp_path / "api.lua").write_text(_MODULE)
+    _source(tmp_path, f"{setup}\nlocal api = require 'api'\nlocal function caller() api.work() end")
+    graph = parse_directory(str(tmp_path), language="lua")
+    assert _calls(graph, "sample:caller")[0][1] == EdgeConfidence.UNCERTAIN
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "api = other",
+        "api.work = other",
+        "function api.work() end",
+        "api[key] = other",
+        "local alias = api",
+        "change(api)",
+        "local copy = require 'api'; copy.work = other",
+    ],
+)
+def test_imported_table_writes_and_escapes_block_calls(tmp_path: Path, mutation: str) -> None:
+    (tmp_path / "api.lua").write_text(_MODULE)
+    _source(
+        tmp_path, f"local api = require 'api'\n{mutation}\nlocal function caller() api.work() end"
+    )
+    graph = parse_directory(str(tmp_path), language="lua")
+    assert _calls(graph, "sample:caller")[0][1] == EdgeConfidence.UNCERTAIN
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    "body",
+    [
+        "if flag then return other end; return M",
+        "return other",
+        "M.work = other; return M",
+        "function M.work() end; return M",
+        "change(M); return M",
+        "M = other; return M",
+        "return M, other",
+    ],
+)
+def test_require_needs_stable_returned_module_members(tmp_path: Path, body: str) -> None:
+    (tmp_path / "api.lua").write_text(_MODULE.replace("return M", body))
+    _source(tmp_path, "local api = require 'api'\nlocal function caller() api.work() end")
+    graph = parse_directory(str(tmp_path), language="lua")
+    assert _calls(graph, "sample:caller")[0][1] == EdgeConfidence.UNCERTAIN
+
+
+@pytest.mark.mutation_fast
+def test_require_does_not_choose_between_file_and_directory(tmp_path: Path) -> None:
+    (tmp_path / "api.lua").write_text(_MODULE)
+    (tmp_path / "api").mkdir()
+    (tmp_path / "api/init.lua").write_text(_MODULE)
+    _source(tmp_path, "local api = require 'api'\nlocal function caller() api.work() end")
+    graph = parse_directory(str(tmp_path), language="lua")
+    assert _calls(graph, "sample:caller")[0][1] == EdgeConfidence.UNCERTAIN
+
+
 @pytest.mark.mutation_fast
 def test_anonymous_bodies_are_owned_and_table_fields_are_named(tmp_path: Path) -> None:
     path = _source(

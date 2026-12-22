@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 from tree_sitter import Node, Parser
@@ -38,6 +39,7 @@ from trailmark.parsers._declarations import (
     callable_scope,
 )
 from trailmark.parsers._evidence import collect_source_evidence
+from trailmark.parsers._jvm import QualifiedCalls
 from trailmark.parsers._nesting import bounded_nesting
 from trailmark.parsers._walk import walk_owned
 
@@ -80,9 +82,15 @@ class JavaParser:
     def __init__(self) -> None:
         self._parser = Parser(get_language("java"))
 
-    @binding_scope
     def parse_file(self, file_path: str) -> CodeGraph:
         """Parse a single Java file into a CodeGraph."""
+        calls = QualifiedCalls()
+        graph = self._parse_file(calls, file_path)
+        calls.link(graph)
+        return graph
+
+    @binding_scope
+    def _parse_file(self, calls: QualifiedCalls, file_path: str) -> CodeGraph:
         source = Path(file_path).read_bytes()
         tree = self._parser.parse(source)
         graph = CodeGraph(language="java", root_path=file_path)
@@ -93,16 +101,23 @@ class JavaParser:
         bind_lexical_calls(graph)
         _bind_constructors(graph)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
+        calls.collect(graph, tree.root_node, _package_of(graph, module_id))
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
         """Parse all .java files under dir_path into a merged graph."""
+        calls = QualifiedCalls()
+
+        def link(graph: CodeGraph) -> None:
+            _bind_constructors(graph)
+            calls.link(graph)
+
         return parse_directory(
-            self.parse_file,
+            partial(self._parse_file, calls),
             "java",
             dir_path,
             _EXTENSIONS,
-            link_calls=_bind_constructors,
+            link_calls=link,
         )
 
 
@@ -173,7 +188,12 @@ def _extract_class(
         location=location,
         type_parameters=extract_type_parameters(node),
         docstring=_extract_docstring(node),
-        attributes=(("java_servlet_base", _servlet_base(node)),),
+        attributes=(("java_servlet_base", _servlet_base(node)),)
+        + (
+            (("java_package_private", True),)
+            if parent_id is None and "public" not in _modifiers(node)
+            else ()
+        ),
     )
     add_type(graph, class_unit)
     add_contains_edge(graph, parent_id or module_id, class_id)
@@ -803,13 +823,18 @@ def _package_of(graph: CodeGraph, ident: str) -> str:
     return str(dict(module.attributes).get("java_package", "")) if module is not None else ""
 
 
-def _package_private(node: Node) -> bool:
-    flags = {
-        flag
+def _modifiers(node: Node) -> set[str]:
+    # Some grammars wrap the keyword in a named visibility or modifier node.
+    return {
+        node_text(flag)
         for child in node.named_children
         if child.type == "modifiers"
-        for flag in node_text(child).split()
+        for flag in child.children
+        if not flag.is_named or flag.type in {"visibility", "modifier"}
     }
+
+
+def _package_private(node: Node, flags: set[str]) -> bool:
     owner = node.parent.parent if node.parent is not None else None
     return not flags & {"public", "protected", "private"} and (
         owner is None or owner.type not in {"interface_declaration", "annotation_type_declaration"}
@@ -910,6 +935,7 @@ def _function_unit(
     node: Node, file_path: str, *, func_id: str, func_name: str, kind: NodeKind
 ) -> tuple[CodeUnit, list[tuple[str, Node]]]:
     params = _extract_parameters(node)
+    flags = _modifiers(node)
     return_type = _extract_return_type(node)
     body = node.child_by_field_name("body")
     branches, exception_types, calls = _walk_body(
@@ -930,21 +956,10 @@ def _function_unit(
         branches=tuple(branches),
         docstring=_extract_docstring(node),
         attributes=(
-            (
-                "java_private",
-                any(
-                    c.type == "modifiers" and "private" in node_text(c).split()
-                    for c in node.named_children
-                ),
-            ),
-            (
-                "java_static",
-                any(
-                    c.type == "modifiers" and "static" in node_text(c).split()
-                    for c in node.named_children
-                ),
-            ),
+            ("java_private", "private" in flags),
+            ("java_static", "static" in flags),
         )
-        + ((("java_package_private", True),) if _package_private(node) else ()),
+        + ((("java_package_private", True),) if _package_private(node, flags) else ())
+        + ((("java_protected", True),) if "protected" in flags else ()),
     )
     return unit, calls

@@ -28,7 +28,7 @@ from trailmark.parsers._common import (
 )
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._walk import walk_owned
-from trailmark.parsers.erlang._symbols import exported, imported, module_symbols
+from trailmark.parsers.erlang._symbols import exported, imported, module_export, module_symbols
 
 _BRANCH_NODE_TYPES = frozenset({"cr_clause", "if_clause", "catch_clause", "receive_after"})
 
@@ -536,6 +536,16 @@ def _erlang_call_target(
     source_id: str,
     module_id: str,
 ) -> tuple[str, EdgeConfidence, bool]:
+    if call_node.type == "remote" and not call_node.has_error and call_name.startswith("?MODULE:"):
+        name = call_name.removeprefix("?MODULE:")
+        function = call_node.child_by_field_name("fun")
+        # A macro in argument position may expand to more than one argument.
+        if (
+            function is not None
+            and module_export(name, call_node.start_byte)
+            and not any(n.type == "macro_call_expr" for n in walk_owned(function))
+        ):
+            return f"{module_id}:{name}", EdgeConfidence.CERTAIN, False
     target_id = imported(call_name) or _resolve_call_target(call_name, module_id)
     dynamic = _dynamic_call(call_name, call_node)
     confidence = EdgeConfidence.UNCERTAIN if dynamic else _call_confidence(call_name)

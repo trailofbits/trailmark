@@ -88,6 +88,10 @@ print(engine.entrypoint_paths_to("verify_signature"))
 - [**Attach findings**](https://github.com/trailofbits/trailmark/blob/main/docs/augmenting.md).
   Import SARIF or weAudit results, add annotations, and run
   preanalysis for blast radius, privilege boundaries, and coarse taint.
+- [**Read source contracts**](https://github.com/trailofbits/trailmark/blob/main/docs/python-api.md#source-contracts).
+  Inspect explicit preconditions and postconditions with source spans in
+  Dafny, F*, WhyML, Verus and Move. Verus specifications without bodies
+  have distinct, non-callable owners.
 - [**Review input constraints**](https://github.com/trailofbits/trailmark/blob/main/docs/constraints.md).
   Save portable claims and typed preconditions;
   summarize callers and wrappers under explicit assumptions.

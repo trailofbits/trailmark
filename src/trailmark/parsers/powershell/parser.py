@@ -113,6 +113,50 @@ def _literal(node: Node) -> str | None:
     return None
 
 
+def _open_assigned_if(statement: Node) -> bool:
+    if statement.type != "pipeline":
+        return False
+    assignment = first_child_type(statement, {"assignment_expression"})
+    value = assignment.child_by_field_name("value") if assignment is not None else None
+    return (
+        value is not None
+        and value.type == "if_statement"
+        and value.child_by_field_name("else_clause") is None
+    )
+
+
+def _split_clause(statement: Node) -> tuple[Node | None, Node] | None:
+    """The grammar can split an assigned if before a newline-leading else."""
+    if statement.type != "pipeline" or statement.named_child_count != 1:
+        return None
+    chain = statement.named_children[0]
+    if chain.type != "pipeline_chain" or chain.named_child_count != 1:
+        return None
+    command = chain.named_children[0]
+    name = command.child_by_field_name("command_name")
+    elements = command.child_by_field_name("command_elements")
+    if name is None or name.type != "command_name" or elements is None:
+        return None
+    keyword = node_text(name).casefold()
+    if keyword not in {"else", "elseif"}:
+        return None
+    args = []
+    for arg in elements.named_children:
+        if arg.type == "command_argument_sep":
+            continue
+        while (
+            arg.type in {"array_literal_expression", "unary_expression"}
+            and arg.named_child_count == 1
+        ):
+            arg = arg.named_children[0]
+        args.append(arg)
+    if len(args) != (2 if keyword == "elseif" else 1) or args[-1].type != "script_block_expression":
+        return None
+    if keyword == "elseif" and args[0].type != "parenthesized_expression":
+        return None
+    return (args[0] if keyword == "elseif" else None), args[-1]
+
+
 class PowerShellParser:
     """Parse scripts/modules, functions, filters, classes and script blocks."""
 
@@ -136,6 +180,7 @@ class PowerShellParser:
         bindings: dict[tuple[str, str], list[tuple[str, Node, bool]]] = defaultdict(list)
         parents: dict[str, str] = {}
         calls: list[tuple[str, Node]] = []
+        conditional_blocks: set[int] = set()
         mutated = False
         script = f"{module}:<script>"
 
@@ -167,6 +212,30 @@ class PowerShellParser:
 
             def scan(current: Node) -> None:
                 nonlocal mutated
+                if current.type == "statement_list":
+                    pending = False
+                    for statement in current.named_children:
+                        if statement.type == "comment":
+                            continue
+                        clause = _split_clause(statement) if pending else None
+                        if clause is None:
+                            scan(statement)
+                            pending = _open_assigned_if(statement)
+                            continue
+                        condition, body = clause
+                        pending = condition is not None
+                        if condition is not None:
+                            branches.append(
+                                BranchInfo(
+                                    make_location(statement, file_path), node_text(condition)
+                                )
+                            )
+                            scan(condition)
+                        block = first_child_type(body, {"script_block"})
+                        if block is not None:
+                            conditional_blocks.add(block.id)
+                            scan(block)
+                    return
                 if current.type in {"function_statement", "class_method_definition"}:
                     method = current.type == "class_method_definition"
                     name_node = first_child_type(
@@ -199,6 +268,10 @@ class PowerShellParser:
                         and parent.type == "statement_list"
                         and parent.parent is not None
                         and parent.parent.type in {"program", "script_block_body"}
+                        and (
+                            parent.parent.parent is None
+                            or parent.parent.parent.id not in conditional_blocks
+                        )
                     )
                     if not method:
                         bindings[child_owner, raw.casefold()].append((child_id, current, direct))

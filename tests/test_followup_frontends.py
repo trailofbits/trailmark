@@ -14,6 +14,51 @@ def _calls(graph: CodeGraph, source: str) -> list[CodeEdge]:
     return [e for e in graph.edges if e.kind == EdgeKind.CALLS and e.source_id == source]
 
 
+@pytest.mark.mutation_fast
+def test_move_inline_spec_calls_are_not_runtime_calls(tmp_path: Path) -> None:
+    path = tmp_path / "data.move"
+    path.write_text(
+        "module std::data {\n"
+        "  fun valid(n: u64): bool { n > 0 }\n"
+        "  fun run(n: u64): bool {\n"
+        "    spec { assert valid(n); };\n"
+        "    while ({spec { invariant valid(n); }; n > 1}) { n = n - 1; };\n"
+        "    valid(n)\n"
+        "  }\n"
+        "}\n"
+    )
+    graph = parse_file(str(path), strict=True)
+    calls = _calls(graph, "data:std::data:run")
+    assert [(e.target_id, e.location.start_line) for e in calls if e.location] == [
+        ("data:std::data:valid", 6)
+    ]
+    assert [s.location.start_line for s in graph.call_sites.values()] == [6]
+
+
+@pytest.mark.mutation_fast
+def test_circom_tracks_only_direct_inspected_includes_through_cycles(tmp_path: Path) -> None:
+    (tmp_path / "impl").mkdir()
+    (tmp_path / "impl/value.circom").write_text(
+        'include "../lib.circom";\nfunction width(n) { return n; }\n'
+    )
+    (tmp_path / "lib.circom").write_text(
+        'include "./impl/value.circom";\ninclude "external.circom";\n'
+    )
+    (tmp_path / "unrelated.circom").write_text("function width(n) { return 0; }\n")
+    (tmp_path / "app.circom").write_text(
+        'include "lib.circom";\ntemplate Main(n) { var size = width(n); }\n'
+    )
+    graph = parse_directory(str(tmp_path), "auto", strict=True)
+    imports = {
+        (e.source_id, e.target_id, e.location.start_line)
+        for e in graph.edges
+        if e.kind == EdgeKind.IMPORTS and e.location
+    }
+    assert imports == {("app", "lib", 1), ("lib", "impl.value", 1), ("impl.value", "lib", 1)}
+    assert "external.circom" in graph.dependencies
+    assert [e.target_id for e in _calls(graph, "app:Main")] == ["impl.value:width"]
+
+
 def test_move_error_does_not_poison_unrelated_calls(tmp_path: Path) -> None:
     path = tmp_path / "err.move"
     path.write_text(
@@ -219,3 +264,12 @@ def test_circom_same_file_calls_stay_certain_with_include(tmp_path: Path) -> Non
     graph = parse_directory(str(tmp_path), "circom", strict=True)
     calls = {e.target_id: e.confidence for e in _calls(graph, "app:Main")}
     assert calls == {"app:Local": EdgeConfidence.CERTAIN, "dep:Other": EdgeConfidence.INFERRED}
+
+
+def test_circom_duplicate_template_in_one_include_remains_ambiguous(tmp_path: Path) -> None:
+    (tmp_path / "dep.circom").write_text("template Box() {} template Box() {}")
+    (tmp_path / "app.circom").write_text('include "dep.circom"; component main = Box();')
+    graph = parse_directory(str(tmp_path), "circom", strict=True)
+    (call,) = _calls(graph, "app:main")
+    assert call.confidence == EdgeConfidence.UNCERTAIN
+    assert call.target_id.startswith("proxy.")

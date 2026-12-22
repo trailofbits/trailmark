@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from collections import defaultdict
+from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 
 from tree_sitter import Node, Parser
@@ -22,6 +24,7 @@ from trailmark.parsers._common import (
     add_contains_edge,
     add_module_node,
     compute_complexity,
+    link_cross_file_calls,
     make_location,
     module_id_from_path,
     node_text,
@@ -48,22 +51,29 @@ class HaskellParser:
 
     def parse_file(self, file_path: str) -> CodeGraph:
         """Parse a single Haskell file into a CodeGraph."""
+        return self._parse_file(None, file_path)
+
+    def _parse_file(self, imports: _Imports | None, file_path: str) -> CodeGraph:
         source = Path(file_path).read_bytes()
         tree = self._parser.parse(source)
         graph = CodeGraph(language="haskell", root_path=file_path)
         module_id = module_id_from_path(file_path)
         _visit_module(tree.root_node, file_path, module_id, graph)
+        if imports is not None and not tree.root_node.has_error:
+            imports.record(tree.root_node, module_id, file_path)
         _link_lexical_calls(graph)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
         """Parse all .hs files under dir_path into a merged graph."""
+        imports = _Imports()
         return parse_directory(
-            self.parse_file,
+            partial(self._parse_file, imports),
             "haskell",
             dir_path,
             _EXTENSIONS,
+            link_calls=imports.link,
         )
 
 
@@ -806,6 +816,130 @@ def _resolve_call_target(
 
 
 # ── Import extraction ───────────────────────────────────────────────
+
+
+def _value_names(node: Node | None) -> frozenset[str] | None:
+    if node is None:
+        return None
+    return frozenset(
+        _callee_name(value)
+        for item in node.named_children
+        for field in ("variable", "operator")
+        if (value := item.child_by_field_name(field)) is not None
+    )
+
+
+@dataclass(frozen=True)
+class _Import:
+    module: str
+    qualifier: str
+    qualified: bool
+    names: frozenset[str] | None
+    hiding: bool
+    external: bool
+    location: SourceLocation
+
+    def exposes(self, name: str) -> bool:
+        return self.names is None or ((name in self.names) != self.hiding)
+
+
+class _Imports:
+    """Match source module declarations, independent of filesystem layout."""
+
+    def __init__(self) -> None:
+        self.modules: dict[str, str | None] = {}
+        self.exports: dict[str, frozenset[str] | None] = {}
+        self.imports: dict[str, list[_Import]] = defaultdict(list)
+
+    def record(self, root: Node, module: str, path: str) -> None:
+        for group in root.named_children:
+            if group.type == "header":
+                declaration = group.child_by_field_name("module")
+                if declaration is not None:
+                    name = node_text(declaration)
+                    self.modules[name] = module if name not in self.modules else None
+                    self.exports[module] = _value_names(group.child_by_field_name("exports"))
+            elif group.type == "imports":
+                for node in group.named_children:
+                    target = node.child_by_field_name("module")
+                    if node.type != "import" or target is None:
+                        continue
+                    self.imports[module].append(
+                        _Import(
+                            node_text(target),
+                            node_text(node.child_by_field_name("alias") or target),
+                            any(c.type == "qualified" for c in node.children),
+                            _value_names(node.child_by_field_name("names")),
+                            any(c.type == "hiding" for c in node.children),
+                            node.child_by_field_name("package") is not None,
+                            make_location(node, path),
+                        )
+                    )
+
+    def link(self, graph: CodeGraph) -> None:
+        link_cross_file_calls(graph)
+        for module, imports in self.imports.items():
+            for spec in imports:
+                provider = self.modules.get(spec.module)
+                if provider is not None and not spec.external:
+                    graph.edges.append(
+                        CodeEdge(module, provider, EdgeKind.IMPORTS, location=spec.location)
+                    )
+        for index, edge in enumerate(graph.edges):
+            if edge.kind != EdgeKind.CALLS:
+                continue
+            module = edge.source_id.partition(":")[0]
+            imports = self.imports.get(module)
+            if not imports:
+                continue
+            if edge.target_id in graph.nodes:
+                # The generic unique-name fallback cannot cross a qualified-only
+                # import or a list that excludes the unqualified value.
+                provider, _, name = edge.target_id.partition(":")
+                if provider == module or "." in name:
+                    continue
+                direct = [spec for spec in imports if self.modules.get(spec.module) == provider]
+                exports = self.exports.get(provider)
+                if direct and (
+                    (exports is not None and name not in exports)
+                    or not any(
+                        not spec.qualified and not spec.external and spec.exposes(name)
+                        for spec in direct
+                    )
+                ):
+                    graph.edges[index] = replace(
+                        edge,
+                        target_id=f"{module}:{name}",
+                        confidence=EdgeConfidence.UNCERTAIN,
+                        attributes=(*edge.attributes, ("binding_blocked", True)),
+                    )
+                continue
+            qualifier, _, name = edge.target_id.rpartition(".")
+            if not qualifier or ":" in qualifier or not name:
+                continue
+            sources = {
+                None if spec.external else self.modules.get(spec.module)
+                for spec in imports
+                if spec.qualifier == qualifier and spec.exposes(name)
+            }
+            if len(sources) != 1:
+                continue
+            provider = next(iter(sources))
+            if provider is None:
+                continue
+            exports = self.exports.get(provider)
+            target = graph.nodes.get(f"{provider}:{name}")
+            if (
+                target is not None
+                and target.kind == NodeKind.FUNCTION
+                and (exports is None or name in exports)
+            ):
+                graph.edges[index] = replace(
+                    edge,
+                    target_id=target.id,
+                    confidence=EdgeConfidence.INFERRED,
+                    attributes=tuple(a for a in edge.attributes if a[0] != "binding_blocked"),
+                )
 
 
 def _extract_imports(imports_node: Node, graph: CodeGraph) -> None:

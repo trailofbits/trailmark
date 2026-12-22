@@ -91,6 +91,49 @@ main() = f(1)
 
 
 @pytest.mark.mutation_fast
+def test_positional_arity_distinguishes_wrapper_and_optional_arguments(tmp_path: Path) -> None:
+    path = _source(
+        tmp_path,
+        """function f(x, y, z=0)
+    x + y + z
+end
+f(x) = f(x, #= comment =# 0)
+main() = (f(1), f(2, 3, 4))
+""",
+    )
+    graph = parse_file(str(path))
+    assert _calls(graph, "sample:f@4_0") == [("sample:f@1_0", EdgeConfidence.INFERRED)]
+    assert _calls(graph, "sample:main") == [
+        ("sample:f@4_0", EdgeConfidence.INFERRED),
+        ("sample:f@1_0", EdgeConfidence.INFERRED),
+    ]
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    ("extra", "call"),
+    [
+        ("", "f(1, 2)"),
+        ("f(x, y=0) = y", "f(1)"),
+        ("f(x, y) = y", "f(xs...)"),
+        ("f(x, y) = y", "f(1; y=2)"),
+        ("f(x, y) = y", "f(1, y=2)"),
+        ("f(x, y) = y", "f(1) do x\nx\nend"),
+        ("f(xs...) = xs", "f(1)"),
+        ("f(xs::Vararg{Int}) = xs", "f(1)"),
+        ("if flag\nf(x, y) = y\nend", "f(1)"),
+    ],
+)
+def test_positional_arity_requires_unambiguous_arguments_and_bindings(
+    tmp_path: Path, extra: str, call: str
+) -> None:
+    graph = parse_file(str(_source(tmp_path, f"f(x) = x\n{extra}\nmain() = {call}\n")))
+    target, confidence = _calls(graph, "sample:main")[0]
+    assert confidence == EdgeConfidence.UNCERTAIN
+    assert graph.nodes[target].kind == NodeKind.PROXY
+
+
+@pytest.mark.mutation_fast
 def test_closures_and_do_blocks_own_calls_and_branches(tmp_path: Path) -> None:
     path = _source(
         tmp_path,

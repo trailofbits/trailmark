@@ -80,3 +80,34 @@ def test_nested_helper_does_not_become_an_unconditional_script_binding(tmp_path:
     graph, calls = _helpers(tmp_path, "outer() { helper() { :; }; }\nhelper\n")
     call = next(edge for edge in calls if edge.source_id == "nested:<script>")
     assert graph.nodes[call.target_id].origin == NodeOrigin.PROXY
+
+
+@pytest.mark.mutation_fast
+def test_brace_group_keeps_definitions_and_delays_function_effects(tmp_path: Path) -> None:
+    graph, calls = _helpers(
+        tmp_path,
+        "{\n helper() { :; }\n cleanup() { unset -f helper; }\n helper\n cleanup\n helper\n}\n",
+    )
+    first, last = [edge for edge in calls if edge.source_id == "nested:<script>"]
+    assert first.target_id == "nested:helper"
+    assert graph.nodes[last.target_id].origin == NodeOrigin.PROXY
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    "source",
+    [
+        "( helper() { :; } )\nhelper\n",
+        "if true; then { helper() { :; }; }; fi\nhelper\n",
+        "helper() { :; } &\nhelper\n",
+        "{ helper() { :; }; } &\nhelper\n",
+        "{ { helper() { :; }; } & }\nhelper\n",
+        "coproc JOB { helper() { :; }; }\nhelper\n",
+        "helper() { :; }\nfor x in 1 2; do helper; unset -f helper; done\n",
+    ],
+)
+def test_nonpersistent_or_repeated_shell_bindings_stay_uncertain(
+    tmp_path: Path, source: str
+) -> None:
+    graph, calls = _helpers(tmp_path, source)
+    assert calls and all(edge.target_id != "nested:helper" for edge in calls)

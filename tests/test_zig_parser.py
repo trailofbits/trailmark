@@ -232,3 +232,45 @@ def test_capture_blocks_typed_local_receiver_inference(tmp_path: Path) -> None:
     calls = [e for e in graph.edges if e.kind == EdgeKind.CALLS]
     assert len(calls) == 2
     assert all(graph.nodes[e.target_id].kind == NodeKind.PROXY for e in calls)
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("nested", [False, True])
+def test_this_alias_binds_calls_within_its_own_container(tmp_path: Path, nested: bool) -> None:
+    body = (
+        "const Pool = @This();\n"
+        "fn lookup(pool: *Pool) void { pool.read(); Pool.helper(); }\n"
+        "fn read(value: *const Pool) void { _ = value; }\n"
+        "fn helper() void {}\n"
+    )
+    path = _source(tmp_path, f"const Cache = struct {{\n{body}}};\n" if nested else body)
+    graph = parse_file(str(path), "zig", strict=True)
+    prefix = "sample:Cache." if nested else "sample:"
+    sites = QueryEngine.from_graph(graph).call_sites(prefix + "lookup")
+    assert [site["bindings"] for site in sites] == [
+        [{"target_id": prefix + name, "confidence": "inferred"}] for name in ("read", "helper")
+    ]
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    "source",
+    [
+        'const Pool = @import("other.zig"); fn lookup(pool: *Pool) void { pool.read(); }',
+        "const Pool = @This(); fn lookup(pool: *const Pool) void { pool.read(); }",
+        "const Pool = @This(); fn lookup(pool: anytype) void { pool.read(); }",
+        "const Pool = @This(); fn lookup(pool: *Pool) void { pool.child.read(); }",
+        "const Pool = @This(); fn lookup(pool: *Pool) void { if (item) |pool| pool.read(); }",
+        "const Pool = @This(); fn lookup(pool: *Pool) void { const pool = item; pool.read(); }",
+        "const Pool = @This(); fn lookup(comptime Pool: type) void { Pool.read(); }",
+        "const Pool = @This(); fn lookup(pool: *Pool) void { pool.staticOnly(); }",
+        "const Pool = @This(); fn lookup(pool: *Pool) void { pool.read(); } fn read() void {}",
+    ],
+)
+def test_unproven_this_alias_calls_remain_uncertain(tmp_path: Path, source: str) -> None:
+    path = _source(
+        tmp_path, source + "\nfn read(p: *Pool) void { _ = p; }\nfn staticOnly() void {}\n"
+    )
+    graph = parse_file(str(path), "zig")
+    (site,) = QueryEngine.from_graph(graph).call_sites("sample:lookup")
+    assert site["bindings"][0]["target_id"].startswith("proxy.")

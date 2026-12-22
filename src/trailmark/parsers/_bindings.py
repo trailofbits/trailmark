@@ -49,6 +49,16 @@ _SCOPES = frozenset(
 )
 _SCOPE_POLICIES = {
     "python": frozenset({"function_definition", "lambda"}),
+    "solidity": _SCOPES
+    | {
+        "constructor_definition",
+        "modifier_definition",
+        "fallback_receive_definition",
+        "block_statement",
+        "for_statement",
+        "try_statement",
+        "catch_clause",
+    },
     **dict.fromkeys(
         ("kotlin", "swift", "dart"), _SCOPES | {"class_body", "enum_class_body", "enum_body"}
     ),
@@ -57,6 +67,11 @@ _SCOPE_POLICIES = {
         _SCOPES
         | {
             "program",
+            "catch_clause",
+            "class_static_block",
+            "for_statement",
+            "for_in_statement",
+            "switch_body",
             "method_definition",
             "function",
             "generator_function",
@@ -79,6 +94,8 @@ _DECLARATIONS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "javascript": (
         ("formal_parameters", ""),
+        ("catch_clause", "parameter"),
+        ("for_in_statement", "left"),
         ("variable_declarator", "name"),
         ("function_declaration", "name"),
         ("generator_function_declaration", "name"),
@@ -87,6 +104,8 @@ _DECLARATIONS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "typescript": (
         ("formal_parameters", ""),
+        ("catch_clause", "parameter"),
+        ("for_in_statement", "left"),
         ("variable_declarator", "name"),
         ("function_declaration", "name"),
         ("generator_function_declaration", "name"),

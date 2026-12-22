@@ -67,6 +67,74 @@ lapply(xs, function(helper) helper())
 
 
 @pytest.mark.mutation_fast
+def test_package_siblings_share_unshadowed_closure_bindings(tmp_path: Path) -> None:
+    directory = tmp_path / "R"
+    directory.mkdir()
+    _file(
+        directory,
+        """helper()
+caller <- function(x = helper()) { helper(); pkg::helper(); obj$helper() }
+shadow <- function(helper) helper()
+local <- function() { helper <- unknown; helper() }
+""",
+    )
+    (directory / "other.R").write_text("helper <- function() 1")
+    for parent in (tmp_path, tmp_path / "another" / "R"):
+        parent.mkdir(parents=True, exist_ok=True)
+        (parent / "unrelated.R").write_text("caller <- function() helper()")
+    graph = parse_directory(str(tmp_path), language="auto")
+    calls = [
+        (e.source_id, e.confidence)
+        for e in graph.edges
+        if e.kind == EdgeKind.CALLS and e.target_id == "R.other:helper"
+    ]
+    assert calls == [("R.sample:caller", EdgeConfidence.INFERRED)] * 2
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "helper <- function() 2",
+        "helper <- fallback",
+        "if (flag) helper <- function() 2",
+        'assign("helper", fallback)',
+        "mutate <- function() helper <<- fallback",
+        "eval(code)",
+    ],
+)
+def test_package_duplicates_and_mutation_prevent_inference(tmp_path: Path, extra: str) -> None:
+    directory = tmp_path / "R"
+    directory.mkdir()
+    _file(directory, "caller <- function() helper()")
+    (directory / "other.R").write_text("helper <- function() 1")
+    (directory / "extra.R").write_text(extra)
+    graph = parse_directory(str(tmp_path), language="r")
+    assert all(
+        graph.nodes[e.target_id].kind == NodeKind.PROXY
+        for e in graph.edges
+        if e.kind == EdgeKind.CALLS and e.source_id == "R.sample:caller"
+    )
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    ("folder", "declaration"),
+    [("scripts", "helper <- function() 1"), ("R", "if (flag) helper <- function() 1")],
+)
+def test_package_requires_unconditional_definition_in_r_directory(
+    tmp_path: Path, folder: str, declaration: str
+) -> None:
+    directory = tmp_path / folder
+    directory.mkdir()
+    _file(directory, "caller <- function() helper()")
+    (directory / "other.R").write_text(declaration)
+    graph = parse_directory(str(tmp_path), language="r")
+    call = next(e for e in graph.edges if e.kind == EdgeKind.CALLS)
+    assert graph.nodes[call.target_id].kind == NodeKind.PROXY
+
+
+@pytest.mark.mutation_fast
 @pytest.mark.parametrize(
     "setup",
     [

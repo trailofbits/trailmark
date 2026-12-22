@@ -26,7 +26,6 @@ from trailmark.parsers._c_conditional_recovery import (
     recover_conditional_profiles,
 )
 from trailmark.parsers._c_exports import CALLABLE_NODES, index_c_declarations
-from trailmark.parsers._c_headers import header_facts
 from trailmark.parsers._c_signature_macros import (
     _expander,
     recover_signature_macros,
@@ -49,6 +48,7 @@ from trailmark.parsers._common import (
     module_id_from_path,
     node_text,
     parse_directory,
+    planned_root,
     with_body_boundaries,
 )
 from trailmark.parsers._declarations import (
@@ -85,6 +85,12 @@ from trailmark.parsers.cpp._export_markers import (
     ExportMarker,
     mark_recovered_classes,
     recover_export_markers,
+)
+from trailmark.parsers.cpp._qualified_calls import (
+    bind_namespace_calls,
+    cpp_header_facts,
+    guard_qualified_macros,
+    wrapper_attributes,
 )
 
 _BRANCH_NODE_TYPES = frozenset(
@@ -128,6 +134,7 @@ _INDEXED_SYNTAX = (
         "system_lib_string",
         "preproc_def",
         "preproc_function_def",
+        "namespace_definition",
     }
     | _BRANCH_NODE_TYPES
     | _THROW_TYPES
@@ -203,7 +210,7 @@ class CppParser:
         graph._parse_state.c_declarations[file_path] = index_c_declarations(
             tree.root_node, self._parser.language, "cpp", source
         )
-        graph._parse_state.c_headers[file_path] = header_facts("cpp", physical, original.root_node)
+        graph._parse_state.c_headers[file_path] = cpp_header_facts(physical, original.root_node)
         module_id = module_id_from_path(file_path)
         recovered, markers, declaration_markers, bodies = _recover_syntax(
             self._parser, source, tree
@@ -222,9 +229,14 @@ class CppParser:
             _bind_out_of_line_methods(graph)
             resolve_local_method_calls(graph)
             bind_lexical_calls(graph)
+            bind_namespace_calls(graph, recovered.root_node, module_id)
+            # Directory lookup must wait for the selected headers, including #undef.
+            if planned_root() is None:
+                guard_qualified_macros(graph)
             bind_cast_calls(graph)
             collect_function_references(recovered.root_node, module_id, graph)
             collect_source_evidence(recovered.root_node, file_path, graph, source=physical)
+            _guard_excess_arguments(graph, recovered.root_node)
         unit = graph.nodes[module_id]
         graph.nodes[module_id] = replace(
             unit, location=make_location(original.root_node, file_path)
@@ -247,6 +259,7 @@ def _link_cpp_calls(graph: CodeGraph) -> None:
     _bind_out_of_line_methods(graph)
     resolve_local_method_calls(graph)
     bind_lexical_calls(graph)
+    guard_qualified_macros(graph)
     bind_cast_calls(graph)
     link_cross_file_calls(graph)
     mark_conditional_calls(graph)
@@ -771,6 +784,8 @@ def _add_call_edges(
             call_name=call_name,
         )
         extra = call_attributes(edge, call_node, graph)
+        if not qualified or "::" in call_name:
+            extra += wrapper_attributes(call_node, qualified=qualified)
         # Appending no attributes would copy an equal edge.
         graph.edges.append(replace(edge, attributes=(*edge.attributes, *extra)) if extra else edge)
 
@@ -857,6 +872,68 @@ def _find_func_declarator(node: Node | None) -> Node | None:
         if child.type == "function_declarator":
             return child
     return None
+
+
+def _fixed_limit(root: Node, unit: CodeUnit) -> int | None:
+    """Count all syntactic parameters, including unnamed and defaulted ones."""
+    loc = unit.location
+    if loc.start_col is None or loc.end_col is None:
+        return None
+    node = root.named_descendant_for_point_range(
+        (loc.start_line - 1, loc.start_col), (loc.end_line - 1, loc.end_col)
+    )
+    if node is None or node.type != "function_definition" or signature_for(node) is not None:
+        return None
+    decl = _find_func_declarator(node.child_by_field_name("declarator"))
+    params = decl.child_by_field_name("parameters") if decl else None
+    if params is None or params.has_error or b"..." in (params.text or b""):
+        return None
+    parameters = [p for p in params.named_children if p.type != "comment"]
+    if any(
+        p.type not in {"parameter_declaration", "optional_parameter_declaration"}
+        for p in parameters
+    ):
+        return None
+    return 0 if len(parameters) == 1 and parameters[0].text == b"void" else len(parameters)
+
+
+def _guard_excess_arguments(graph: CodeGraph, root: Node) -> None:
+    """A missing class or namespace boundary can make an unrelated overload look unique."""
+    counts = {
+        (site.caller_id, site.location): len(site.arguments)
+        for site in graph.call_sites.values()
+        if site.execution == "call"
+        and site.arguments
+        and not set(site.gaps) - {"source_parse_errors"}
+        and all(arg.kind == "positional" and "..." not in arg.expression for arg in site.arguments)
+    }
+    limits: dict[str, int | None] = {}
+    for index, edge in enumerate(graph.edges):
+        if edge.kind != EdgeKind.CALLS:
+            continue
+        count = counts.get((edge.source_id, edge.location))
+        target = graph.nodes.get(edge.target_id)
+        if (
+            not count
+            or target is None
+            or target.kind != NodeKind.FUNCTION
+            or count <= len(target.parameters)
+        ):
+            continue
+        attrs = dict(edge.attributes)
+        name = attrs.get("cpp_qualified_name", attrs.get("bare_name"))
+        if not isinstance(name, str) or attrs.get("binding_blocked"):
+            continue
+        if target.id not in limits:
+            limits[target.id] = _fixed_limit(root, target)
+        limit = limits[target.id]
+        if limit is not None and count > limit:
+            graph.edges[index] = replace(
+                edge,
+                target_id=name,
+                confidence=EdgeConfidence.UNCERTAIN,
+                attributes=(*edge.attributes, ("binding_blocked", True)),
+            )
 
 
 def _parse_param_declaration(node: Node) -> Parameter | None:

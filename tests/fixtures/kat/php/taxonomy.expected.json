@@ -77,12 +77,20 @@
       "target": "taxonomy:Taxonomy.Dog"
     },
     {
+      "attributes": {
+        "exact_target": true,
+        "php_type_target": "Taxonomy.Animal"
+      },
       "confidence": "inferred",
       "kind": "inherits",
       "source": "taxonomy:Taxonomy.Dog",
       "target": "taxonomy:Taxonomy.Animal"
     },
     {
+      "attributes": {
+        "exact_target": true,
+        "php_type_target": "Taxonomy.Greeter"
+      },
       "confidence": "inferred",
       "kind": "implements",
       "source": "taxonomy:Taxonomy.Dog",
@@ -95,6 +103,9 @@
       "target": "taxonomy:Taxonomy.Dog.__construct"
     },
     {
+      "attributes": {
+        "php_parent_target": "Taxonomy.Animal.__construct"
+      },
       "confidence": "inferred",
       "kind": "calls",
       "source": "taxonomy:Taxonomy.Dog.__construct",

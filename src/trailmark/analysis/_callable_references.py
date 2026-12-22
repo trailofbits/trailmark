@@ -51,7 +51,6 @@ Unsupported, and so never resolved (some are recorded as unresolved):
 from __future__ import annotations
 
 import re
-from bisect import bisect_right
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -65,6 +64,13 @@ from trailmark.models.entrypoints import EntrypointEvidence
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import Attribute, NodeKind, NodeOrigin
 from trailmark.parsers._common import make_location
+from trailmark.parsers._php_names import (
+    PHP_SUFFIXES,
+    PhpDeclarations,
+    PhpNames,
+    literal_method,
+    php_key,
+)
 from trailmark.parsers.php._callables import acquisition_form
 from trailmark.parsers.php._syntax import parse_php
 
@@ -73,7 +79,6 @@ _DISPATCH = "receiver_dispatch"
 _MAX_DEPTH = 8
 _CALLABLE_KINDS = frozenset({NodeKind.FUNCTION, NodeKind.METHOD})
 _CLASS_KINDS = frozenset({NodeKind.CLASS, NodeKind.INTERFACE, NodeKind.TRAIT, NodeKind.ENUM})
-_PHP_SUFFIXES = frozenset({".php", ".phtml"})
 
 
 def discover_callable_references(graph: CodeGraph) -> None:
@@ -86,18 +91,18 @@ def discover_callable_references(graph: CodeGraph) -> None:
     """
     index = _GraphIndex(graph)
     python = _PythonProject(index)
-    php: _PhpSymbols | None = None
+    php: PhpDeclarations | None = None
     for module_id, path in sorted(index.modules.items()):
         suffix = lower_suffix(path)
         if suffix == ".py":
             module = python.module(module_id)
             if module is not None:
                 module.discover()
-        elif suffix in _PHP_SUFFIXES:
+        elif suffix in PHP_SUFFIXES:
             root = _parse(path, "php")
-            php = php or _PhpSymbols(index)
+            php = php or PhpDeclarations(graph, index.container)
             if root is not None:
-                _PhpFile(php, module_id, path, root).discover()
+                _PhpFile(index, php, module_id, path, root).discover()
 
 
 @dataclass(frozen=True)
@@ -226,14 +231,12 @@ class _GraphIndex:
     def is_callable(self, node_id: str | None) -> bool:
         return self.kind(node_id) in _CALLABLE_KINDS
 
-    def members(self, container: str, name: str, *, fold: bool = False) -> list[str]:
+    def members(self, container: str, name: str) -> list[str]:
         """Return callables declared directly in ``container`` under ``name``."""
-        wanted = name.lower() if fold else name
         result = []
         for child in self.children.get(container, []):
             unit = self.graph.nodes[child]
-            actual = unit.name.lower() if fold else unit.name
-            if actual == wanted and unit.kind in _CALLABLE_KINDS:
+            if unit.name == name and unit.kind in _CALLABLE_KINDS:
                 result.append(child)
         return result
 
@@ -855,61 +858,6 @@ _PHP_IDENTIFIER = r"[^\W\d]\w*"
 _PHP_NAME = re.compile(rf"\\?{_PHP_IDENTIFIER}(?:\\{_PHP_IDENTIFIER})*(?:::{_PHP_IDENTIFIER})?")
 
 
-@dataclass
-class _PhpNamespace:
-    start: int
-    name: str
-    classes: dict[str, str] = field(default_factory=dict)
-    functions: dict[str, str] = field(default_factory=dict)
-
-
-def _php_key(qualified: str) -> str:
-    return qualified.lstrip("\\").replace("\\", ".").lower()
-
-
-def _php_qualify(namespace: str, name: str) -> str:
-    return f"{namespace}\\{name}" if namespace else name
-
-
-def _php_imports(statement: Node, namespace: _PhpNamespace) -> None:
-    if statement.type != "namespace_use_declaration":
-        return
-    if any(child.type == "const" for child in statement.children):
-        return
-    functions = any(child.type == "function" for child in statement.children)
-    table = namespace.functions if functions else namespace.classes
-    group = statement.child_by_field_name("body")
-    prefix = next((c for c in statement.named_children if c.type == "namespace_name"), None)
-    stem = _text(prefix) + "\\" if group is not None and prefix is not None else ""
-    clauses = (group if group is not None else statement).named_children
-    for clause in (c for c in clauses if c.type == "namespace_use_clause"):
-        alias = clause.child_by_field_name("alias")
-        name = next((c for c in clause.named_children if alias is None or c.id != alias.id), None)
-        if name is None:
-            continue
-        qualified = stem + _text(name).lstrip("\\")
-        local = _text(alias) if alias is not None else qualified.rsplit("\\", 1)[-1]
-        table[local.lower()] = qualified
-
-
-def _php_namespaces(root: Node) -> list[_PhpNamespace]:
-    """Namespace and ``use`` tables in effect from each starting byte."""
-    namespaces = [_PhpNamespace(0, "")]
-    for statement in root.named_children:
-        if statement.type != "namespace_definition":
-            _php_imports(statement, namespaces[-1])
-            continue
-        namespaces.append(
-            _PhpNamespace(statement.start_byte, _text(statement.child_by_field_name("name")))
-        )
-        body = statement.child_by_field_name("body")
-        if body is not None:
-            for inner in body.named_children:
-                _php_imports(inner, namespaces[-1])
-            namespaces.append(_PhpNamespace(statement.end_byte, ""))
-    return namespaces
-
-
 def _php_literal(node: Node) -> str | None:
     """Decode a plain quoted string; interpolation and other escapes are not names."""
     if node.type == "string":
@@ -963,46 +911,18 @@ def _php_consumer(parent: Node, child: Node) -> tuple[str, str, str]:
     return parent.type, "", ""
 
 
-class _PhpSymbols:
-    """Namespace-qualified PHP functions and classes from every PHP file in the graph."""
-
-    def __init__(self, index: _GraphIndex) -> None:
-        self.index = index
-        self.functions: dict[str, list[str]] = {}
-        self.classes: dict[str, list[str]] = {}
-        self.method_names: set[str] = set()
-        nodes = index.graph.nodes
-        for unit in nodes.values():
-            if lower_suffix(unit.location.file_path) not in _PHP_SUFFIXES:
-                continue
-            if unit.kind == NodeKind.METHOD:
-                self.method_names.add(unit.name.lower())
-            container = nodes.get(index.container.get(unit.id, ""))
-            if container is not None and container.kind not in {
-                NodeKind.MODULE,
-                NodeKind.NAMESPACE,
-            }:
-                continue
-            key = _php_key(_without_root(unit.id).split(":", 1)[-1])
-            if unit.kind == NodeKind.FUNCTION:
-                self.functions.setdefault(key, []).append(unit.id)
-            elif unit.kind in _CLASS_KINDS:
-                self.classes.setdefault(key, []).append(unit.id)
-
-
 class _PhpFile:
     """Resolve PHP callable values with the file's namespace and imports."""
 
-    def __init__(self, symbols: _PhpSymbols, module_id: str, path: str, root: Node) -> None:
-        self.index = symbols.index
-        self.functions = symbols.functions
-        self.classes = symbols.classes
-        self.method_names = symbols.method_names
+    def __init__(
+        self, index: _GraphIndex, symbols: PhpDeclarations, module_id: str, path: str, root: Node
+    ) -> None:
+        self.index = index
+        self.symbols = symbols
         self.module_id = module_id
         self.path = path
         self.root = root
-        self.namespaces = _php_namespaces(root)
-        self.starts = [namespace.start for namespace in self.namespaces]
+        self.names = PhpNames(root)
 
     def discover(self) -> None:
         consumed: set[int] = set()
@@ -1039,46 +959,46 @@ class _PhpFile:
             return
         name, _, method = value.lstrip("\\").partition("::")
         if method:
-            targets = self._methods(self.classes.get(_php_key(name), []), method, dispatch=False)
+            targets = self._methods(
+                self.symbols.classes.get(php_key(name), []), method, dispatch=False
+            )
         else:
-            ids = self.functions.get(_php_key(name), [])
-            targets = {_Target(node_id=i) for i in ids}
+            ids = self.symbols.functions.get(php_key(name), [])
+            targets = self._targets(ids)
         if targets:
             self._record(node, "string", targets, context)
 
-    def _namespace(self, node: Node) -> _PhpNamespace:
-        return self.namespaces[bisect_right(self.starts, node.start_byte) - 1]
-
-    def _class_name(self, name: str, node: Node) -> str:
-        namespace = self._namespace(node)
-        if name.startswith("\\"):
-            return name[1:]
-        head, separator, rest = name.partition("\\")
-        if head.lower() in namespace.classes:
-            return namespace.classes[head.lower()] + separator + rest
-        if head.lower() == "namespace" and separator:
-            return _php_qualify(namespace.name, rest)
-        return _php_qualify(namespace.name, name)
-
     def _function_ids(self, name: str, node: Node) -> list[str]:
-        namespace = self._namespace(node)
-        if name.startswith("\\") or "\\" in name:
-            return self.functions.get(_php_key(self._class_name(name, node)), [])
-        if name.lower() in namespace.functions:
-            return self.functions.get(_php_key(namespace.functions[name.lower()]), [])
-        local = self.functions.get(_php_key(_php_qualify(namespace.name, name)), [])
-        return local or self.functions.get(_php_key(name), [])
+        symbol, fallback = self.names.function_name(name, node)
+        ids = self.symbols.functions.get(php_key(symbol), [])
+        if fallback and not ids:
+            return self.symbols.functions.get(php_key(name), [])
+        return ids
+
+    def _targets(self, ids: list[str], *, dispatch: bool = False) -> set[_Target]:
+        targets = {_Target(node_id=i, dispatch=dispatch) for i in ids}
+        if any(i in self.symbols.duplicates for i in ids):
+            targets.add(_UNKNOWN_CALLABLE)
+        return targets
 
     def _methods(self, classes: list[str], method: str, *, dispatch: bool) -> set[_Target]:
-        return {
-            _Target(node_id=m, dispatch=dispatch)
+        ids = [
+            m
             for class_id in classes
-            for m in self.index.members(class_id, method, fold=True)
-        }
+            for m in self.symbols.methods.get((class_id, php_key(method)), [])
+        ]
+        targets = self._targets(ids, dispatch=dispatch)
+        if targets and not self.symbols.unique(classes):
+            # One declared method cannot select between two classes with the same name.
+            targets.add(_UNKNOWN_CALLABLE)
+        return targets
 
     def _enclosing_class(self, node: Node) -> str | None:
         current = node.parent
-        while current is not None and current.type != "anonymous_class":
+        while current is not None and current.type not in {
+            "anonymous_class",
+            "function_definition",
+        }:
             if current.type in _PHP_CLASSES:
                 return self.index.unit_at(self.path, current)
             current = current.parent
@@ -1087,7 +1007,9 @@ class _PhpFile:
     def _scope_classes(self, scope: Node, node: Node) -> tuple[list[str], bool] | None:
         """Classes named by a scope (``Type``, ``self``, ``static``, ``parent``)."""
         if scope.type in {"name", "qualified_name", "relative_name"}:
-            return self.classes.get(_php_key(self._class_name(_text(scope), node)), []), False
+            return self.symbols.classes.get(
+                php_key(self.names.class_name(_text(scope), node)), []
+            ), False
         if scope.type != "relative_scope":
             return None
         enclosing = self._enclosing_class(node)
@@ -1104,7 +1026,9 @@ class _PhpFile:
             if function is None or function.type not in {"name", "qualified_name", "relative_name"}:
                 return {_UNKNOWN_CALLABLE}
             ids = self._function_ids(_text(function), node)
-            return {_Target(node_id=i) for i in ids} or {_UNKNOWN_CALLABLE}
+            return self._targets(ids) or {_UNKNOWN_CALLABLE}
+        if not literal_method(node):
+            return {_UNKNOWN_CALLABLE}
         if node.type == "scoped_call_expression":
             scope = node.child_by_field_name("scope")
             found = self._scope_classes(scope, node) if scope is not None else None
@@ -1131,14 +1055,14 @@ class _PhpFile:
             return None
         literal = _php_literal(receiver)
         if literal is not None:
-            classes = self.classes.get(_php_key(literal), [])
+            classes = self.symbols.classes.get(php_key(literal), [])
             return self._methods(classes, method, dispatch=False) or None
         if receiver.type == "class_constant_access_expression":
             parts = receiver.named_children
             found = self._scope_classes(parts[0], node) if _text(parts[-1]) == "class" else None
             if found is not None:
                 return self._methods(found[0], method, dispatch=found[1]) or {_UNKNOWN_CALLABLE}
-        if receiver.type == "variable_name" and method.lower() in self.method_names:
+        if receiver.type == "variable_name" and php_key(method) in self.symbols.method_names:
             enclosing = self._enclosing_class(node) if _text(receiver) == "$this" else None
             targets = self._methods([enclosing] if enclosing else [], method, dispatch=True)
             return targets or {_Target(callable=True, dispatch=True)}

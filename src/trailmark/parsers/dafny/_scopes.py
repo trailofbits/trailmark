@@ -123,9 +123,28 @@ def _lambda(node: Node) -> list[Scope]:
     return [Scope(names, arrow.end_byte, node.end_byte)]
 
 
+def allocation(node: Node) -> tuple[Node, str] | None:
+    """Return the named allocation head and any selector after its type arguments."""
+    if node.type != "rhs" or node.has_error or not node.children or node.children[0].type != "new":
+        return None
+    if not any(c.type == "(" for c in node.children) or any(c.type == "[" for c in node.children):
+        return None
+    named = next((n for n in node.named_children if n.type == "named_type"), None)
+    if named is None:
+        return None
+    head = next((n for n in named.named_children if n.type == "qualified_name"), None)
+    # C.Init is already one qualified name. C<T>.Init has a separate identifier.
+    suffix = [n for n in node.named_children if n.type == "identifier"]
+    if head is None or len(suffix) > 1:
+        return None
+    return head, node_text(suffix[0]) if suffix else "<constructor>"
+
+
 def _argument(node: Node) -> list[Scope]:
     parent = node.parent
     head = parent.child_by_field_name("function") if parent else None
+    if parent and (constructed := allocation(parent)):
+        head = constructed[0]
     if head is None or parent is None:
         return [Scope(frozenset(), node.start_byte, node.end_byte, context="argument")]
     arguments = [n for n in parent.named_children if n.type == "actual_binding"]
@@ -212,7 +231,8 @@ def scopes(root: Node, constructors: frozenset[str] = frozenset()) -> tuple[Scop
                     scope for parameter in child.named_children for scope in _formal(parameter)
                 )
         ancestor = ancestor.parent
-    nodes = walk(root, SKIP)
+    # A quantifier trigger may bind additional names inside its expressions.
+    nodes = walk(root, SKIP - {"attribute"})
     for node in nodes:
         handler = _HANDLERS.get(node.type)
         if handler == _pattern_scope:

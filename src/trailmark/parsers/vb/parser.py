@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections import Counter, defaultdict
 from dataclasses import replace
 from pathlib import Path
@@ -49,6 +50,29 @@ _BRANCHES = {
 
 def _name(node: Node) -> str:
     return node_text(node).strip("[]")
+
+
+def _recovery_barriers(root: Node) -> tuple[set[str], set[int]]:
+    """Names hidden by damaged syntax and rows within conditional compilation."""
+    names: set[str] = set()
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        if node.is_error or node.is_missing:
+            damaged = node.parent if node.is_missing and node.parent is not None else node
+            names.update(re.findall(r"\w+", node_text(damaged).casefold()))
+        else:
+            pending.extend(child for child in node.children if child.has_error)
+
+    rows = set()
+    depth = 0
+    for row, line in enumerate((root.text or b"").split(b"\n"), root.start_point.row):
+        directive = re.match(rb"\s*#\s*(If|End\s+If)\b", line, re.I)
+        if directive is not None:
+            depth += 1 if directive[1].lower() == b"if" else -1
+        if depth:
+            rows.add(row)
+    return names, rows
 
 
 def _parameters(node: Node) -> tuple[Parameter, ...]:
@@ -201,6 +225,10 @@ class VisualBasicParser:
 
         collect(root, module)
         counts = Counter((owner, name.casefold()) for _, owner, name, _ in declarations)
+        damaged_names, conditional_rows = (
+            _recovery_barriers(root) if root.has_error else (set(), set())
+        )
+        intact: set[str] = set()
 
         def function(
             node: Node,
@@ -251,6 +279,7 @@ class VisualBasicParser:
             )
             shadows = (
                 set(inherited_shadows or ())
+                | import_aliases
                 | member_shadows.get(owner, set())
                 | {p.name.casefold() for p in params}
             )
@@ -355,6 +384,15 @@ class VisualBasicParser:
                 ident += f"@{node.start_point.row + 1}_{node.start_point.column}"
             function(node, ident, owner, name, property_node=property_node)
             methods[owner, name.casefold()].append(ident)
+            if (
+                root.has_error
+                and node.type == "method_declaration"
+                and not node.has_error
+                and node.parent is not None
+                and node.parent.type in {"module_block", "class_block", "structure_block"}
+                and node.start_point.row not in conditional_rows
+            ):
+                intact.add(ident)
         for caller, container, site, callee, shadows, is_static in calls:
             raw = node_text(callee)
             candidates: list[str] = []
@@ -381,7 +419,16 @@ class VisualBasicParser:
                         for ident in methods.get((next(iter(owners)), _name(member).casefold()), [])
                         if dict(graph.nodes[ident].attributes).get("vb_shared")
                     ]
-            target = candidates[0] if len(candidates) == 1 and not root.has_error else None
+            target = candidates[0] if len(candidates) == 1 else None
+            # A syntax error in an unrelated sibling need not erase an intact
+            # same-container call. Keep qualified and recovered sites uncertain.
+            if root.has_error and not (
+                callee.type == "identifier"
+                and caller in intact
+                and target in intact
+                and _name(callee).casefold() not in damaged_names
+            ):
+                target = None
             graph.edges.append(
                 CodeEdge(
                     caller,
@@ -391,7 +438,6 @@ class VisualBasicParser:
                     location=make_location(site, file_path),
                 )
             )
-        collect_source_evidence(root, file_path, graph)
         for caller, site, annotation in constructions:
             raw = node_text(annotation)
             # Generic arguments identify instantiation, not a different type body.
@@ -425,6 +471,7 @@ class VisualBasicParser:
                 )
             )
         _bind_constructions(graph)
+        collect_source_evidence(root, file_path, graph)
         return graph
 
 
@@ -443,6 +490,14 @@ def _bind_constructions(graph: CodeGraph) -> None:
     for edge in graph.edges:
         attributes = dict(edge.attributes)
         raw = attributes.get("constructor_type")
+        if isinstance(raw, str) and not attributes.get("binding_blocked"):
+            # Directory merging can expose another type with this same name.
+            edge = replace(
+                edge,
+                target_id=f"{edge.source_id}.<constructor>.{raw}",
+                confidence=EdgeConfidence.UNCERTAIN,
+                attributes=(*edge.attributes, ("binding_blocked", True)),
+            )
         if (
             isinstance(raw, str)
             and not attributes.get("constructor_shadowed")

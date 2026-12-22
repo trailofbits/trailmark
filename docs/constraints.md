@@ -377,6 +377,11 @@ grammar version 1. Only `precondition` annotations accept this payload; existing
 prose preconditions keep their interface. Policies can use only the selected
 callee parameter, including its slices.
 
+[Source contracts](python-api.md#source-contracts) preserve the written
+clauses for inspection. They have no typed policy, so `check_preconditions`
+skips them. To review a declared condition, use `annotations_of`. To check
+a supported predicate against caller evidence, add a typed policy explicitly.
+
 `check_preconditions(name, *, assumptions=(), max_depth=8)` returns each typed
 policy's description, source, requirement, status, gaps, summary status, and
 per-site results. A changed declaration signature makes the policy `stale`,

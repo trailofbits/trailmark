@@ -110,6 +110,32 @@ def test_local_bindings_quantifiers_and_comments_do_not_capture_globals(tmp_path
 
 
 @pytest.mark.mutation_fast
+def test_quantifier_trigger_keeps_only_free_proof_references(tmp_path: Path) -> None:
+    path = tmp_path / "Proof.dfy"
+    path.write_text(
+        "function Helper(x: int): int { x }\n"
+        "function Shadow(x: int): int { x }\n"
+        "function trigger(x: int): int { x }\n"
+        "predicate Good() {\n"
+        "  forall Shadow:int {:trigger Helper(Shadow), (forall Helper:int :: Helper == 1)}\n"
+        "    {:other Helper(0)} :: Helper(Shadow) == Shadow\n"
+        "}\n"
+    )
+    graph = parse_file(str(path), strict=True)
+    assert [
+        (e.kind, e.target_id, e.location.start_line, dict(e.attributes)["reference_context"])
+        for e in graph.edges
+        if e.source_id == "Proof:Good"
+        and e.location
+        and e.kind in {EdgeKind.REFERENCES, EdgeKind.CALLS}
+    ] == [
+        (EdgeKind.REFERENCES, "Proof:Helper", 5, "proof"),
+        (EdgeKind.REFERENCES, "Proof:Helper", 6, "body"),
+        (EdgeKind.CALLS, "Proof:Helper", 6, "body"),
+    ]
+
+
+@pytest.mark.mutation_fast
 def test_lemma_argument_evaluation_is_not_a_runtime_call(tmp_path: Path) -> None:
     path = tmp_path / "Erase.dfy"
     path.write_text("function f(x:int):int {x}\nlemma L(x:int) {}\nmethod Run() { L(f(0)); }\n")

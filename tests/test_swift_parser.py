@@ -105,6 +105,56 @@ class TestCallEdges:
 
 
 @pytest.mark.mutation_fast
+def test_cross_file_extension_call_sites_follow_overloaded_method(tmp_path: Path) -> None:
+    from trailmark.query.api import QueryEngine
+
+    (tmp_path / "Item.swift").write_text(
+        "struct Item {\n    func update(_ value: Int) { log(value) }\n    func save() {}\n}\n"
+    )
+    graph = _parse(
+        tmp_path, "extension Item {\n    func update() { self.save() }\n}\n", "Update.swift"
+    )
+    engine = QueryEngine.from_graph(graph)
+    caller = "Item:Item.update@2_4"
+    (site,) = engine.call_sites(caller)
+    assert site["caller_id"] == caller
+    assert site["source_key"] == ("root", "Update.swift")
+    assert site["location"]["file_path"] == str(tmp_path / "Update.swift")
+    assert site["location"]["start_line"] == 2
+    assert site["syntax"] == "self.save()"
+    assert site["bindings"] == [{"target_id": "Item:Item.save", "confidence": "inferred"}]
+    assert [s["syntax"] for s in engine.call_sites("Item:Item.update")] == ["log(value)"]
+    restored = QueryEngine.from_snapshot(engine.to_snapshot(), verify_sources=True)
+    assert restored.call_sites(caller) == [site]
+
+
+@pytest.mark.mutation_fast
+def test_extension_overloads_at_matching_positions_keep_distinct_callers(tmp_path: Path) -> None:
+    (tmp_path / "Item.swift").write_text("struct Item { func update() {} }\n")
+    for kind in ("Int", "String"):
+        (tmp_path / f"{kind}.swift").write_text(
+            "extension Item {\n"
+            f"    func update(_ value: {kind}) {{\n"
+            "        func save() { log(value) }\n"
+            "        save()\n"
+            "    }\n"
+            "}\n"
+        )
+    graph = SwiftParser().parse_directory(str(tmp_path))
+    calls = {
+        (site.caller_id, site.syntax, site.location.file_path)
+        for site in graph.call_sites.values()
+        if site.execution == "call"
+    }
+    for kind, caller in (("Int", "Item:Item.update@2_4"), ("String", "Item:Item.update@2_4_2")):
+        path = str(tmp_path / f"{kind}.swift")
+        assert graph.nodes[caller].location.file_path == path
+        assert graph.nodes[f"{caller}.save"].location.file_path == path
+        assert (caller, "save()", path) in calls
+        assert (f"{caller}.save", "log(value)", path) in calls
+
+
+@pytest.mark.mutation_fast
 def test_defer_keeps_calls_and_branches_in_enclosing_method(tmp_path: Path) -> None:
     from trailmark.models.edges import EdgeKind
 

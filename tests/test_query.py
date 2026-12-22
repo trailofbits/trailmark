@@ -912,6 +912,23 @@ class TestAnnotationToDict:
 
 class TestQueryEngineAnnotate:
     @pytest.mark.mutation_fast
+    def test_contract_on_a_separate_verus_signature(self, tmp_path: Path) -> None:
+        path = tmp_path / "sample.rs"
+        path.write_text(
+            "verus! {\n    axiom fn read(x: int) requires x > 0;\n    fn read(x: int) { }\n}\n"
+        )
+        engine = QueryEngine.from_directory(str(tmp_path), language="rust")
+        (owner,) = engine.nodes_with_annotation(AnnotationKind.PRECONDITION)
+        assert owner["kind"] == "specification"
+        assert owner["id"] == "sample:read#specification"
+        assert engine.annotations_of("read") == []
+        (clause,) = engine.annotations_of(owner["id"])
+        assert clause["source"] == "parser:verus"
+        assert clause["description"] == "requires x > 0"
+        assert clause["location"]["file_path"] == str(path)
+        assert clause["location"]["start_line"] == 2
+
+    @pytest.mark.mutation_fast
     def test_qualified_declaration_wins_over_materialized_proxy(self) -> None:
         graph = CodeGraph(
             nodes={

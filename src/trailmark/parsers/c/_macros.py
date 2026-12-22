@@ -1,4 +1,4 @@
-"""Bounded declaration-macro identities from literal source definitions."""
+"""Bounded declaration and forwarding macros from literal source definitions."""
 
 from __future__ import annotations
 
@@ -9,18 +9,23 @@ from pathlib import Path
 
 from tree_sitter import Node, Parser
 
+from trailmark.parsers._bindings import lexical_declaration
+from trailmark.parsers._c_headers import function_prototype_name
 from trailmark.parsers._common import node_text
 from trailmark.parsers._walk import walk_owned
 from trailmark.parsers.c._headers import HeaderSources
-from trailmark.parsers.c._recovery import _directive_text
+from trailmark.parsers.c._recovery import _TOKENS, _directive_text
 
 _IDENTIFIER = re.compile(r"[A-Za-z_]\w*\Z")
+_SPLIT_DIRECTIVE = re.compile(rb"#\s*(?:/\*|(?:define|undef)\s+\w+\\\r?\n)")
+_CALL_SCOPES = frozenset({"translation_unit", "function_definition", "compound_statement"})
 
 
 @dataclass(frozen=True)
 class _Macro:
     parameters: tuple[str, ...] | None
     body: str
+    forward: str | None = field(compare=False)
     pattern: re.Pattern[str] = field(compare=False, repr=False)
     parameter: re.Pattern[str] | None = field(compare=False, repr=False)
 
@@ -44,8 +49,14 @@ class DeclarationMacros:
         self._object_macros: set[str] = set()
         self._function_macros: set[str] = set()
         self._visited: set[Path] = set()
+        self._conditional_names: set[str] | None = None
         self._root, self._path = root, Path(path)
         self._loaded = False
+
+    def _load(self) -> None:
+        if not self._loaded:
+            self._collect(self._root, self._path, 0, 0)
+            self._loaded = True
 
     def _collect(self, root: Node, path: Path, position: int, depth: int) -> None:
         if depth > 16 or len(self._visited) >= 128:
@@ -53,7 +64,21 @@ class DeclarationMacros:
         resolved = self._headers.resolve(path)
         if resolved is None or resolved in self._visited:
             return
+        if self._macros:
+            first = next((n for n in root.named_children if n.type != "comment"), None)
+            if first is not None and _include_guard(first):
+                guard = first.child_by_field_name("name")
+                if guard is not None and node_text(guard) in self._macros:
+                    return
         self._visited.add(resolved)
+        source = root.text or b""
+        if _SPLIT_DIRECTIVE.search(source):
+            # A spliced name or leading comment can split a directive across AST nodes.
+            for token in _TOKENS.finditer(source):
+                if _SPLIT_DIRECTIVE.search(token[0]):
+                    match = re.match(rb"\s*#\s*(?:define|undef)\s+(\w+)", _directive_text(token[0]))
+                    if match:
+                        self._opaque_objects.add(match[1].decode())
         conditions = self._headers.conditions(root, path)
         unproven = range(_first_error(root), root.end_byte)
         for node in self._headers.directives(root, path):
@@ -79,10 +104,9 @@ class DeclarationMacros:
 
     def _record_definition(self, node: Node, position: int, conditions: dict[int, bool]) -> None:
         if node.type == "preproc_call":
-            # Preserve the name spelling recorded by tree-sitter, including UTF-8.
-            undef = re.match(rb"\s*#\s*undef\s+(\S+)", _directive_text(node.text or b""))
+            undef = _undef_name(node)
             if undef is not None:
-                self._record(undef[1].decode("utf-8", errors="replace"), None, position)
+                self._record(undef, None, position)
             return
         name = node.child_by_field_name("name")
         if name is None:
@@ -118,7 +142,7 @@ class DeclarationMacros:
 
     def expand_object(self, name: str, position: int) -> str | None:
         """Expand one unconditional, uniquely defined object signature within byte bounds."""
-        self._collect(self._root, self._path, 0, 0)
+        self._load()
         if name not in self._object_macros:
             return None
         text = name
@@ -162,15 +186,99 @@ class DeclarationMacros:
             text = pattern.sub(lambda _, replacement=body: replacement, text)
         return text
 
+    def forwarded_call(self, name: str, site: Node) -> str | None:
+        """Resolve one argument-preserving wrapper at its physical invocation."""
+        self._load()
+        macro, position = self._macros.get(name, (None, 0))
+        if (
+            macro is None
+            or macro.forward is None
+            or position >= site.start_byte
+            or self._definition_counts[name] != 1
+            or name in self._opaque_objects
+            or macro.forward in self._opaque_objects
+            or macro.forward in self._macros
+        ):
+            return None
+        language = self._headers.parser.language
+        if language is None or language.id_for_node_kind(macro.forward, False) is not None:
+            return None
+        if self._conditional_names is None:
+            self._conditional_names = self._conditional_header_macros()
+        if name in self._conditional_names or macro.forward in self._conditional_names:
+            return None
+        args = site.child_by_field_name("arguments")
+        if args is None or macro.parameters is None:
+            return None
+        arity = sum(child.type != "comment" for child in args.named_children)
+        return macro.forward if arity == len(macro.parameters) else None
+
+    def blocks_forwarding(self, site: Node, target: str) -> bool:
+        """Require a live invocation and exclude calls through a data declaration."""
+        child = site
+        while (parent := child.parent) is not None:
+            if _disabled_arm(parent, child):
+                return True
+            if parent.type == "argument_list" and self._opaque_wrapper(parent, site.start_byte):
+                return True
+            child = parent
+        declaration = lexical_declaration(
+            site,
+            target,
+            scopes=_CALL_SCOPES,
+            declarations=(("init_declarator", "declarator"), ("declaration", "declarator")),
+        )
+        if declaration is None or function_prototype_name(declaration) is not None:
+            return False
+        # Leave local declarations to guard_call so it retains lexical binding evidence.
+        owner = declaration.parent
+        while owner is not None and owner.type not in _CALL_SCOPES:
+            owner = owner.parent
+        return owner is not None and owner.type == "translation_unit"
+
+    def _opaque_wrapper(self, arguments: Node, position: int) -> bool:
+        """An outer macro can discard, stringify or paste its argument."""
+        call = arguments.parent
+        function = call.child_by_field_name("function") if call is not None else None
+        if function is None or function.type != "identifier":
+            return False
+        name = node_text(function)
+        if self._conditional_names and name in self._conditional_names:
+            return True
+        entry = self._macros.get(name)
+        if entry is None or entry[1] >= position:
+            return False
+        macro = entry[0]
+        if macro is None:
+            return True
+        if macro.forward is not None:
+            return macro.forward in self._macros
+        body = macro.body.strip()
+        if body.startswith("(") and body.endswith(")"):
+            body = body[1:-1].strip()
+        return macro.parameters != (body,)
+
+    def _conditional_header_macros(self) -> set[str]:
+        """A skipped conditional include can invalidate a wrapper or its target."""
+        names = set()
+        for path in map(Path, self._headers.included_files(str(self._path))):
+            if path in self._visited or (root := self._headers.get(path)) is None:
+                continue
+            for directive in self._headers.directives(root, path):
+                name = directive.child_by_field_name("name")
+                if name is not None:
+                    names.add(node_text(name))
+                elif directive.type == "preproc_call" and (undef := _undef_name(directive)):
+                    names.add(undef)
+        return names
+
     def wrapper(self, node: Node) -> tuple[str, str] | None:
         """Recognize untyped wrappers even when their macro headers are unavailable."""
         candidate = _wrapper_candidate(node)
         if candidate is None:
             return None
         wrapper, alias, unambiguous = candidate
-        if not self._loaded:
-            self._collect(self._root, self._path, 0, 0)
-            self._loaded = True
+        self._load()
         entry = self._macros.get(wrapper)
         if entry is not None and entry[1] <= node.start_byte:
             return wrapper, alias
@@ -255,6 +363,12 @@ class DeclarationMacros:
         return None if "#" in text else text
 
 
+def _undef_name(node: Node) -> str | None:
+    """Preserve the name spelling recorded by tree-sitter, including UTF-8."""
+    undef = re.match(rb"\s*#\s*undef\s+(\S+)", _directive_text(node.text or b""))
+    return undef[1].decode("utf-8", errors="replace") if undef is not None else None
+
+
 def _paste_tokens(text: str) -> str:
     """Trim only token-paste boundaries without rescanning whitespace runs."""
     parts = text.split("##")
@@ -331,7 +445,26 @@ def _unsupported_expansion(text: str) -> bool:
 def _macro(name: str, parameters: Node | None, body: str) -> _Macro:
     params = tuple(node_text(child) for child in parameters.named_children) if parameters else None
     pattern, parameter = _macro_patterns(name, params)
-    return _Macro(params, body, pattern, parameter)
+    forward = None
+    if (
+        parameters is not None
+        and params is not None
+        and not parameters.has_error
+        and b"..." not in (parameters.text or b"")
+    ):
+        forward = _forwarding_target(params, body)
+    return _Macro(params, body, forward, pattern, parameter)
+
+
+def _forwarding_target(params: tuple[str, ...], body: str) -> str | None:
+    """Accept only target(a, b) with exactly the wrapper's distinct formal parameters."""
+    if len(body) > 16_384 or len(set(params)) != len(params):
+        return None
+    match = re.fullmatch(r"\s*([A-Za-z_]\w*)\s*\(([^()]*)\)\s*", body)
+    if match is None or match[1] in params:
+        return None
+    arguments = tuple(arg.strip() for arg in match[2].split(",")) if match[2].strip() else ()
+    return match[1] if arguments == params else None
 
 
 @lru_cache(maxsize=16384)
@@ -371,6 +504,20 @@ def _replacement_size(macro: _Macro, match: re.Match[str]) -> int:
         return len(macro.body)
     return len(macro.body) + sum(
         len(match[1]) - len(parameter[0]) for parameter in macro.parameter.finditer(macro.body)
+    )
+
+
+def _disabled_arm(parent: Node, child: Node) -> bool:
+    """Recognize literal zero without guessing a configuration for feature tests."""
+    if parent.type not in {"preproc_if", "preproc_elif"}:
+        return False
+    condition = parent.child_by_field_name("condition")
+    while condition is not None and condition.type == "parenthesized_expression":
+        condition = condition.named_child(0)
+    return (
+        condition is not None
+        and condition.text == b"0"
+        and parent.child_by_field_name("alternative") != child
     )
 
 

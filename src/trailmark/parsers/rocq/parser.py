@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from tree_sitter import Language, Node
 
 from trailmark.models.nodes import NodeKind, Parameter, TypeRef
-from trailmark.parsers._common import node_text
+from trailmark.parsers._common import first_child_by_type, node_text
 from trailmark.parsers._formal import FormalParser, Namespace, Scope, Source, walk
 from trailmark.parsers.rocq._loadpath import logical_module
 from trailmark.parsers.rocq._recovery import sentences
@@ -137,7 +137,11 @@ def _spelling(node: Node) -> str | None:
 class _Context:
     env: Namespace
     bound: frozenset[str] = frozenset()
-    section: bool = False
+    section: str = ""
+
+    @property
+    def lookup_namespace(self) -> str:
+        return self.section or self.env.name
 
 
 class RocqParser(FormalParser):
@@ -182,11 +186,10 @@ class RocqParser(FormalParser):
             return stack.pop() if stack else context
         if node.type in {"require_command", "import_command", "export_command"}:
             return replace(context, env=self._imports(node, context.env))
-        if node.type == "assumption_command":
+        if node.type in {"assumption_command", "context_command"}:
             return self._assumptions(node, context)
         if node.type in _ROLES or node.type in {
             "record_command",
-            "context_command",
             "hint_command",
             "inductive_command",
         }:
@@ -200,22 +203,12 @@ class RocqParser(FormalParser):
             self._definitions(node, context)
         elif node.type == "record_command":
             self._record(node, context)
-        elif node.type == "context_command":
-            for binder in node.named_children:
-                for name in _binder_names(binder):
-                    self._declaration(
-                        binder,
-                        name,
-                        context,
-                        role="assumption",
-                        regions=tuple(binder.named_children),
-                    )
         elif node.type == "hint_command":
             context.env.source.references(
                 context.env.parent or context.env.source.module,
                 node,
                 _NAMES,
-                namespace=context.env.name,
+                namespace=context.lookup_namespace,
                 opens=context.env.opens,
                 context="proof",
             )
@@ -247,7 +240,11 @@ class RocqParser(FormalParser):
             return replace(context, env=replace(env, aliases=aliases, opens=opens))
         stack.append(context)
         if node.type == "section_command":
-            return replace(context, section=True)
+            # Assumptions disappear at End. Definitions still belong to the
+            # enclosing module and remain visible after section discharge.
+            return replace(
+                context, section=f"{context.lookup_namespace}.<section@{node.start_byte}>"
+            )
         owner = env.source.declare(
             node,
             node_text(name),
@@ -272,7 +269,7 @@ class RocqParser(FormalParser):
         if any(c.type == "Export" for c in node.children):
             env.source.reexports(env.name, (child.name,), qualified=False)
         env.source.module_name(child.name)
-        return replace(context, env=child, section=False)
+        return replace(context, env=child, section="")
 
     @staticmethod
     def _imports(node: Node, env: Namespace) -> Namespace:
@@ -306,11 +303,45 @@ class RocqParser(FormalParser):
         return replace(env, opens=tuple(opens))
 
     def _assumptions(self, node: Node, context: _Context) -> _Context:
-        names = [n for n in walk(node) if n.type == "ident_decl"]
-        for name in names:
-            self._declaration(
-                node, name, context, role="assumption", regions=tuple(node.named_children)
-            )
+        local = context.section and node.children[0].type in {
+            "Variable",
+            "Variables",
+            "Hypothesis",
+            "Hypotheses",
+            "Context",
+        }
+        for group in node.named_children:
+            if group.type == "assumpt":
+                names = tuple(c for c in group.named_children if c.type == "ident_decl")
+                regions = tuple(c for c in group.named_children if c.type == "of_type")
+                declaration = node
+            elif group.type == "binder":
+                names = _binder_names(group)
+                body = first_child_by_type(group, "implicit_binders") or group
+                regions = tuple(c for c in body.named_children if c not in names)
+                declaration = group
+            else:
+                continue
+            # A type annotation belongs only to its group. It can refer to
+            # earlier groups, but the names it introduces do not bind in it.
+            bound = context.bound | frozenset(node_text(name) for name in names)
+            for name in names:
+                owner = self._declaration(
+                    declaration,
+                    name,
+                    replace(context, bound=bound),
+                    role="assumption",
+                    regions=regions,
+                )
+                if local:
+                    # Keep the public node ID stable while giving the formal
+                    # linker a unique lexical name for this section.
+                    graph = context.env.source.graph
+                    unit = graph.nodes[owner]
+                    attributes = dict(unit.attributes)
+                    attributes["qualified_name"] = f"{context.section}.{unit.name}"
+                    attributes["private"] = True
+                    graph.nodes[owner] = replace(unit, attributes=tuple(attributes.items()))
         return context
 
     def _definitions(self, node: Node, context: _Context) -> None:
@@ -398,7 +429,7 @@ class RocqParser(FormalParser):
                 owner,
                 region,
                 _NAMES,
-                namespace=env.name,
+                namespace=context.lookup_namespace,
                 opens=env.opens,
                 aliases=env.aliases,
                 scopes=scopes,

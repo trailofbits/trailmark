@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 from trailmark.models.constraints import ConstraintClaim, ConstraintRequirement
+from trailmark.models.nodes import SourceLocation
 
 
 class AnnotationKind(Enum):
@@ -32,8 +33,11 @@ class Annotation:
     source: str
     constraint: ConstraintClaim | None = None
     requirement: ConstraintRequirement | None = field(default=None, kw_only=True)
+    location: SourceLocation | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
+        if self.location is not None and not isinstance(self.location, SourceLocation):
+            raise ValueError("Annotation location must be a SourceLocation")
         if self.constraint is not None and not isinstance(self.constraint, ConstraintClaim):
             raise ValueError("Constraint payload must be a ConstraintClaim")
         if (self.kind == AnnotationKind.CONSTRAINT) != (self.constraint is not None):

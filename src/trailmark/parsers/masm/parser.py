@@ -25,6 +25,7 @@ from trailmark.parsers._common import (
     parse_directory,
 )
 from trailmark.parsers._evidence import collect_source_evidence
+from trailmark.parsers.masm._modules import link_module_calls, record_modules
 
 _BRANCH_NODE_TYPES = frozenset(
     {
@@ -59,6 +60,7 @@ class MasmParser:
         graph = CodeGraph(language="masm", root_path=file_path)
         module_id = module_id_from_path(file_path)
         _visit_module(tree.root_node, file_path, module_id, graph)
+        record_modules(tree.root_node, file_path, module_id, graph)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
         return graph
 
@@ -69,6 +71,7 @@ class MasmParser:
             "masm",
             dir_path,
             _EXTENSIONS,
+            link_calls=link_module_calls,
         )
 
 

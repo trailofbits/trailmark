@@ -1160,7 +1160,7 @@ def test_invalid_grammar_is_rejected(factory: Callable[[], object]) -> None:
 def test_store_and_model_reject_forged_call_site_identity(engine: QueryEngine) -> None:
     graph = engine._store._graph
     site = engine._store.call_sites("app:left")[0]
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"Call-site caller does not exist.*missing.*app\.py:2"):
         graph.add_call_site(replace(site, caller_id="missing"))
     with pytest.raises(ValueError):
         graph.add_call_site(replace(site, syntax="different"))

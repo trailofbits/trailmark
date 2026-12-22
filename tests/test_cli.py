@@ -381,6 +381,30 @@ class TestMainHelpText:
 
 class TestAnalyzeCommand:
     @pytest.mark.mutation_fast
+    def test_auto_swift_extension_with_objc(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (tmp_path / "Item.swift").write_text("struct Item { func save() {} }\n")
+        (tmp_path / "Update.swift").write_text("extension Item { func update() { self.save() } }\n")
+        (tmp_path / "Bridge.h").write_text("@interface Bridge\n- (void)send;\n@end\n")
+        (tmp_path / "Bridge.m").write_text(
+            '#import "Bridge.h"\n@implementation Bridge\n- (void)send { notify(); }\n@end\n'
+        )
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(
+            sys, "argv", ["trailmark", "analyze", "--language", "auto", str(tmp_path)]
+        )
+        main()
+        data = json.loads(capsys.readouterr().out)
+        assert data["summary"]["source_file_counts"] == {"swift": 2, "objc": 2}
+        assert data["summary"]["parse_diagnostics"] == []
+        assert any(
+            edge["source"] == "Item:Item.update" and edge["target"] == "Item:Item.save"
+            for edge in data["edges"]
+            if edge["kind"] == "calls"
+        )
+
+    @pytest.mark.mutation_fast
     def test_analyze_json_output(self, tmp_path: Path) -> None:
         sample = tmp_path / "hello.py"
         sample.write_text("def greet():\n    return 'hi'\n")

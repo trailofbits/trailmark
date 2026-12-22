@@ -53,7 +53,7 @@ header handling, and cross-file linking are in [Graph model](graph-model.md).
 | Rego | `.rego` | `rego` | packages, imports, policy rules, rule calls |
 | Proto | `.proto` | `proto` | services, RPCs, messages, fields, enums |
 | Thrift | `.thrift` | `thrift` | services, functions, structs, fields, enums |
-| GraphQL | `.graphql`, `.gql`, `.graphqls` | `graphql` | object types, root operations, fields, enums |
+| GraphQL | `.graphql`, `.gql`, `.graphqls` | `graphql` | object types, root operations, fields, enums, scalars, unions |
 | SQL | `.sql` | `sql` | schemas, tables, views, functions, procedures |
 
 Pass `--language auto` to detect languages, or a comma-separated list such as
@@ -108,6 +108,13 @@ imports, and term-level `if`/`match` branches are retained. Implicit binders rem
 parameters; unnamed instance binders use `$instN`. Section variables are used to
 block false name resolution and retain explicit receiver types, but elaborated
 implicit parameters are not inferred.
+
+For an attributed `where` helper, a same-width reparse can restore the
+original helper declaration and owner. The helper must occur at the
+expected location. If the whole file still parses as an error, one further
+pass can recover a second exposed helper. Both helpers must keep their
+original owners. The parser retains recursive calls, source positions
+and the original diagnostics.
 
 Namespace IDs include their qualified path, for example `file:Outer.Inner` and
 `file:Outer.Inner.helper`. Sections do not add a namespace. Reopened namespaces
@@ -181,9 +188,11 @@ commands. Positional arguments do not become invented formal parameters.
 Unique top-level functions declared before a script call resolve as `inferred`;
 function bodies can also refer to those declarations. Conditional, nested or
 repeated definitions, aliases, dynamic commands, external programs, path calls,
-and cross-file names stay uncertain proxies. Sourcing or `eval` disables local
-inference throughout that file because it can change command bindings. This
-also applies through `builtin` and `command`; `command -v/-V` only inspects names.
+and cross-file names stay uncertain proxies. Brace groups retain the enclosing
+scope. A new definition can reach the next script call even when a deferred
+body contains a possible mutator. Intervening commands, sourcing or `eval`
+can prevent this inference. This also applies through `builtin` and `command`.
+`command -v/-V` only inspects names.
 Literal source dependencies are omitted when a same-file function or alias
 shadows the source command. Function redirects and non-brace function bodies
 retain their calls and branches under the function.
@@ -217,6 +226,8 @@ single-file parsing. Bash syntax errors warn that the graph may be incomplete.
   Associated items use paths such as `Type::method`.
 - Dotted calls resolve only when the receiver names a known struct or enum.
   Other value receivers, including `self.method()`, remain unresolved.
+- Repeated module functions keep separate bodies and positioned IDs.
+  A call with competing `#[cfg]` definitions stays unresolved.
 - Implicit destructor calls and receiver type inference are not modeled.
 
 These rules apply to ordinary Rust as well as Verus blocks. For the patterns
@@ -236,8 +247,21 @@ generated runtime dispatch is inferred.
 
 The Rust parser extracts ordinary, `spec`, and `proof` functions with bodies
 from `verus! { ... }` blocks, including qualified invocations such as
-`vstd::prelude::verus!`.
+`vstd::prelude::verus!`. An explicit import such as `use verus as checked;`
+or `use vstd::prelude::verus as checked;` also admits `checked! { ... }`
+in the same module. Competing imports, attributes on the import and a
+same-name local macro definition prevent alias resolution.
 
+- Explicit `requires` and `ensures` clauses retain their text and locations
+  as [source contracts](python-api.md#source-contracts). A function with a
+  body owns its clauses. Loop clauses and closures are excluded.
+- A bodyless signature, `axiom fn` or `assume_specification` with explicit
+  clauses gets its own `specification` node. Its `declaration_role` is
+  `signature`, `axiom` or `assume_specification`. Named signatures use
+  `#specification` in the ID. Repeated declarations and external specifications
+  use byte offsets to stay distinct. These nodes supply no executable target.
+  An external specification keeps the written target as its name. Trailmark
+  does not bind it to an implementation.
 - The Verus grammar supports only brace-delimited blocks. `verus!(...)` and
   `verus![...]` are skipped with a warning.
 - Each block is parsed independently. Blocks with syntax errors produce a
@@ -251,8 +275,10 @@ from `verus! { ... }` blocks, including qualified invocations such as
 - Trailmark does not expand arbitrary macros. Literal Verus invocations inside
   opaque macros or function bodies are skipped with a warning, and uninvoked
   `macro_rules!` definitions are not expanded.
-- Function signatures without bodies are not extracted.
-- Calls in `requires` and `ensures` clauses are not extracted.
+- Trailmark omits bodyless signatures that lack explicit preconditions
+  or postconditions.
+- Expressions inside `requires` and `ensures` remain in the clause text.
+  They create no runtime call edges.
 
 ## Zig
 
@@ -268,13 +294,22 @@ member calls within its lexical block after its declaration. The direct `.init()
 initializer of that typed local can bind to the same container; these bindings
 have `inferred` confidence. Simple pointer annotations are supported. Duplicate
 bindings, parameters and captures block this inference throughout the function.
-Other value receivers, imported modules, function pointers, and builtins remain
+A literal `const Self = @This()` can identify the current file or named
+container. `Self.helper()` and methods called on a first parameter of that
+type can resolve within it. A read-only receiver cannot supply a mutable
+pointer. Other value receivers, imported modules, function pointers, and builtins remain
 uncertain. Local bindings and captures conservatively shadow declarations.
 Comptime execution, generated/anonymous types, test blocks, and container methods
 declared inside function bodies are not analyzed. Zig syntax errors produce a
 warning; the resulting graph may be incomplete.
 
 ## Solidity persistent state
+
+Calls such as `Math.min(a, b)` can reach a library in the same file or
+an inspected relative named import, including an alias. The argument count
+must select one accessible member. Unnamed parameters count toward arity.
+Shadowed library names, competing imports and equal-arity overloads prevent
+this inference. The call span excludes surrounding operators.
 
 The Solidity parser records which functions read and write contract storage.
 
@@ -343,12 +378,18 @@ same-file validator handlers. Parameters and pattern bindings conservatively
 shadow names throughout a function. Anonymous functions get separate nodes
 with byte-offset IDs; their calls and branches belong to those nodes. Editing
 earlier source can change these IDs. Passing a function as an argument does not
-create a call edge to it. Imported/aliased calls and higher-order dispatch stay
-uncertain; Trailmark does not evaluate Plutus scripts or infer callback targets.
+create a call edge to it. Aiken can resolve public functions through exact
+`use` paths, aliases and selective imports, including in pipelines and
+anonymous functions. A module must be unique within the inspected source
+tree, package root or `lib` directory. Private functions, conflicting aliases
+and shadowed names cannot establish this binding. Higher-order dispatch
+stays uncertain.
 Aiken syntax errors produce a warning and can leave an incomplete graph.
 
 ## TypeScript
 
+TypeScript and TSX share JavaScript's handling of explicit relative default
+imports. A stable function, arrow or class export can supply a target.
 TypeScript resolves direct calls and straightforward receivers assigned with
 `new ConcreteClass()`. Interface dispatch through manifests, computed property
 names, dependency-injection containers, and other dynamic mechanisms is
@@ -366,9 +407,13 @@ execution, while anonymous subs own their bodies.
 
 Unique same-file package functions resolve as `inferred`, including explicit
 package-qualified calls. Lexical subs are retained but calls through their
-bindings stay uncertain; their names conservatively shadow package functions
-throughout the enclosing function. Coderefs, receiver methods, imported aliases,
-AUTOLOAD and cross-file names remain uncertain proxies. Typeglob assignment,
+bindings stay uncertain. They shadow package functions within their lexical
+scope. A preceding top-level `use` can identify a unique package at its
+matching `.pm` path. Qualified calls can then reach a declared subroutine.
+Bare named imports also require an explicit list, Exporter's `import` and
+a stable literal `our @EXPORT_OK`. Competing imports, dynamic exports,
+typeglob writes and custom import functions block this inference. Coderefs,
+receiver methods and AUTOLOAD remain uncertain. Typeglob assignment,
 subroutine undefinition and `eval` disable local inference throughout the file.
 No Perl or generated assembly is executed or analyzed as generated output;
 heredoc contents are data. Script execution needs an entrypoint override;
@@ -393,11 +438,14 @@ declarations do support recursion. Any reassignment makes calls through that
 binding uncertain throughout its scope. Calls to a unique same-file global
 function are `inferred`; global mutation can prevent that inference.
 
-Table/receiver dispatch, callbacks, aliases, metatables, `_ENV` behavior, and
-cross-file global/import binding are not resolved. These calls remain uncertain
-proxies even when a function elsewhere has the same name. A shadowed `require`
-does not create an import. Named `main` functions follow the generic entrypoint
-rule; chunk execution and host callbacks require entrypoint overrides. Lua
+An unmodified local `require` result can identify one selected `name.lua`
+or `name/init.lua` that returns a local table. Dot and colon calls can reach
+explicit methods on that table. A direct `local require = require` capture
+can keep this binding. A shadowed `require` does not create an import.
+Custom loaders, competing files, reassignment, escapes
+and dynamic member writes prevent inference. General metatable dispatch and
+callback targets remain uncertain. Named `main` functions follow the generic
+entrypoint rule. Chunk execution and host callbacks require overrides. Lua
 syntax errors produce a warning and can leave an incomplete graph.
 
 ## R
@@ -411,9 +459,11 @@ names gain byte-offset suffixes; nested functions retain their enclosing owner.
 
 Unique unreassigned lexical functions resolve as `inferred`. Parameters,
 assignments and loop variables conservatively shadow names throughout their
-function environment; top-level calls also respect declaration order. Namespace
-and object dispatch, aliases, S3/S4 methods, callbacks, cross-file bindings and
-nonstandard evaluation stay uncertain. Superassignment, dynamic assignment,
+function environment. Top-level calls also respect declaration order. An
+unshadowed bare call in a closure can reach a unique unconditional function
+in a sibling file under the same `R/` directory. This excludes script-level
+calls and other packages. Namespace and object dispatch, aliases, S3/S4
+methods, callbacks and nonstandard evaluation stay uncertain. Superassignment, dynamic assignment,
 source loading and environment evaluation disable inference throughout the file.
 A dynamic `character.only=TRUE` package argument is not a literal dependency.
 Promises and runtime environments are not evaluated. Script execution needs an
@@ -437,7 +487,9 @@ The `.ps1`/`.psm1` frontend extracts functions, filters, classes and methods,
 header and `param` parameters, type annotations/defaults, branches, literal
 `Import-Module`/`using module` dependencies, and command/pipeline calls.
 `file:<script>` owns top-level execution; anonymous script blocks own their
-bodies with byte-offset IDs. Repeated declarations also gain offset suffixes.
+bodies with byte-offset IDs. An `else` or `elseif` on a new line after an
+assigned `if` stays in its containing callable. Repeated declarations also
+gain offset suffixes.
 Unique lexical function names resolve case-insensitively as `inferred`, respecting
 script declaration order. Scoped names, receiver/static method dispatch, aliases,
 call operators and callbacks remain uncertain proxies. Alias/function-provider
@@ -510,6 +562,9 @@ overloads, unknown receivers, delegates, aliases, inheritance and cross-file
 calls stay uncertain; the compiler's overload/type resolution is not reproduced.
 Calls are extracted from explicit invocations and bare call statements; implicit
 property access and compiler-generated calls are not modeled.
+Constructor sites retain their arguments. When an unrelated declaration is
+damaged, intact ordinary methods can retain bare same-container links.
+Recovery does not infer qualified, conditional or ambiguous targets.
 
 Explicit Main methods are CLI entrypoints when they belong to a Module or are
 Shared, accept no parameters or one String() parameter, and return nothing or
@@ -521,20 +576,24 @@ incomplete-graph warning even for some valid VB.NET programs.
 ## Schema frontends and FunC/Sway declarations
 
 Tact traits retain their method and receiver declarations as owned nodes.
-Contract and trait `with` clauses produce `inherits` edges. Imported trait bodies
-and virtual dispatch are not expanded; unresolved inherited calls remain explicit.
+Contract and trait `with` clauses produce `inherits` edges. A unique concrete
+trait method can supply a `self` call. Receivers remain on their declaring
+trait. The parser does not expand virtual dispatch.
 
 Cairo qualified calls resolve to visible local module and impl declarations,
 including explicit `super` imports and aliases. Unknown imports, ambiguous
 aliases, and generic path heads remain unresolved rather than choosing a
-same-name local implementation. Cross-file crate and trait dispatch are not inferred.
+same-name local implementation. Explicit crate paths and module aliases can
+identify public sibling functions in inspected modules. General trait
+dispatch stays uncertain.
 
 Rego retains same-file bare, negated, and indexed rule dependencies as
 `references` from the owning clause to the rule aggregate. These policy
 dependencies can be traversed with clause dispatch edges; they do not claim
 runtime function calls. Parameters, `some` bindings, and local assignments block
 same-name rule binding. Recovery files retain diagnostics without guessing these
-bindings. Cross-file policy data resolution and OPA evaluation are not performed.
+bindings. Explicit `data` paths and file-local imports can identify rules
+in selected policies. The parser does not evaluate OPA policies.
 
 Proto retains nested messages/enums, map fields and oneof members; IDs include
 lexical owners, and public imports retain the actual filename. GraphQL honors
@@ -542,6 +601,8 @@ explicit schema root mappings and SDL extension fields in single-file and
 directory parses. List/non-null wrappers remain recursive TypeRefs so named
 leaf types retain dependency edges. GraphQL `implements` clauses retain interface
 relationships for object types, interfaces, and SDL extensions.
+GraphQL fields can name custom scalars and unions. Each union member can
+link to a unique inspected object type through `type_uses`.
 Thrift IDs use source-file identity instead
 of the first target-language namespace; namespaces remain metadata. Container
 arguments and declared throws are represented as type references.
@@ -564,6 +625,8 @@ ownership, conservative binding, schema identity changes and pinned grammar limi
 Dafny uses Dafny 4 function syntax. Modules, classes, traits, datatypes, fields,
 functions, methods and lemmas retain declaration roles. Contracts and proof statements
 produce references; ghost declarations and lemma uses do not create computational calls.
+A quantifier's `{:trigger ...}` expressions record proof references to visible
+declarations. Trigger expressions do not add computational calls.
 Generic-call lookahead consumes complete type identifiers, including qualified names
 longer than 63 characters, while bounding recursive type nesting.
 Proof expressions keep their computational continuations outside the proof context,
@@ -578,8 +641,26 @@ resolve against inspected imports, including sibling modules. Datatype destructo
 type-level aliases, and newtype members retain their own declarations. File includes resolve by their exact path relative to
 the including file, within the inspected sources; missing files remain dependencies. Receiver/type inference, export-set semantics,
 verification and compilation are not performed. Older function-syntax modes and
-compiler-specific options are not interpreted. Refinement/inheritance edges, constructor
-calls from `new`, receiver-dependent discriminators and export-set lookup remain incomplete.
+compiler-specific options are not interpreted.
+
+Named and default constructors in `new C(...)`, `new C.Init(...)` and
+`new C<T>.Init(...)` resolve against explicit class members. The graph
+retains the class reference when the name denotes a class. Ghost
+constructors and ghost arguments remain references. Array allocations and
+implicit default constructors supply no constructor call.
+
+An explicit `extends` clause links a unique visible trait with `inherits`.
+A module's `refines` clause references its parent. The refining module can
+use the parent's direct, concrete opened imports. Unique classes, traits
+and callable declarations of matching name, role and arity gain
+`corresponds_to` edges from the original to the refinement. Trailmark
+does not assemble a full refinement chain or infer member dispatch.
+
+Explicit `requires` and `ensures` clauses, including iterator yield clauses,
+stay on their declaring owner as [source contracts](python-api.md#source-contracts).
+Lambda requirements and quantified statement postconditions do not describe
+the enclosing declaration. Receiver-dependent discriminators and export-set
+lookup remain incomplete.
 
 ## F*
 
@@ -595,6 +676,9 @@ that signature into its unique implementation, pass
 `edge_kinds=("calls", "corresponds_to")` to `reachable_from`, `ancestors_of`, or
 `paths_between`. Default call-only traversal stops at the interface; correspondence
 records source evidence rather than another runtime call.
+Explicit `requires` and `ensures` in the result computation type remain
+[source contracts](python-api.md#source-contracts) on the declaration that states them.
+Quantifier patterns (`{:pattern ...}`) record proof references to visible declarations.
 Proof and type uses remain references. Ghost effect abbreviations and erased results do not
 produce calls. Inspected interfaces bound exports, and later opens take precedence. Lexical binders, including local patterns
 and dependent arrows, block unrelated global targets. Private declarations stay local;
@@ -616,8 +700,9 @@ functions; receiver-dependent field resolution remains incomplete.
 
 Rocq/Coq retains Gallina source references without claiming kernel proof dependencies.
 Definitions, fixpoints, inductives, records, fields, section assumptions and theorem statements
-keep their declaration roles. Explicit Require and Import statements bound cross-file
-visibility. Export propagates short-name openings without inventing qualified module
+keep their declaration roles. Each assumption group retains its own type. Section
+binders stop at the matching `End`, which restores any outer binding. Explicit
+Require and Import statements bound cross-file visibility. Export propagates short-name openings without inventing qualified module
 members. Selective imports and source Load commands are diagnosed as unsupported.
 Match scrutinees and branch bodies retain references with branch-local pattern binders.
 Module signature clauses retain references in the module namespace, separate from terms.
@@ -641,11 +726,19 @@ predicates, propositions, let/val declarations and contracts. Program applicatio
 distinguished from ghost and contract references. Unavailable program callees retain
 uncertain application sites; calls in their arguments also retain uncertain execution
 status. Known ghost callees and ghost argument positions suppress runtime calls.
-Parameters retain source order
-and types. Scope imports, nested comments and local binders are handled structurally.
+Explicit `requires` and `ensures` clauses become
+[source contracts](python-api.md#source-contracts). Single-pattern `returns`
+and `raises` clauses with an explicit result condition supply postconditions.
+Bare exception lists and ambiguous alternatives are excluded.
+Custom infix applications and parenthesized operator names retain both
+operands. Calls in contracts, lemmas and metas produce logical references.
+A nonrecursive declaration cannot capture an opened predicate in its own
+contract. Parameters retain source order and types. Scope imports, nested
+comments and local binders are handled structurally.
 Use export propagates inspected members; use import opens them only locally. The grammar
-accepts implicit file modules, array indexing and updates, labels, `raise`, `by`/`so`,
-metas, record literals, mutual `let rec ... with` groups and trailing semicolons.
+accepts implicit file modules, array indexing and updates, sequence slices
+such as `s[i ..]`, `s[.. j]` and `s[i .. j]`, labels, `raise`, `by`/`so`, metas,
+record literals, mutual `let rec ... with` groups and trailing semicolons.
 Complete later modules can be recovered after an unsupported body without promoting
 its local lets to declarations. Clone expansion is diagnosed. Inductive declarations,
 advanced patterns, operator sections, module interfaces and Why3 transformations remain
@@ -663,6 +756,9 @@ variables, assumptions and theorem statements are retained.
 LET definitions retain separate lexical nodes, their own body references and recursive
 dependencies. Their names stay within the enclosing LET; specification references do
 not produce deferred call edges.
+Visible `Nat` and infix operator declarations receive references at their uses.
+An unnamed local instance opens names after its declaration. A named instance
+requires the corresponding prefix.
 EXTENDS controls cross-file visibility transitively, including enclosing modules. Separators and RECURSIVE forward
 declarations are accepted; parameters, LAMBDA, quantifier and LET binders shadow globals. LOCAL definitions retain private visibility. Named INSTANCE nodes retain substitution
 references, and single-component `I!Op` uses can reference inspected template members.
@@ -683,8 +779,10 @@ are identified by name and syntactic argument count at their first occurrence an
 marked implicit. Rule fact references distinguish premise, action and conclusion; fact
 nodes retain persistence. Declaration kinds use separate namespaces. Macro applications link
 to macro definitions, and predicate applications link to predicate definitions,
-including within embedded restrictions. Bodies retain their own dependencies;
-substitution is not performed. Bare nullary functions retain references, while
+including within embedded restrictions. Parenthesized predicates and
+function terms in equalities retain distinct symbolic references, including
+under negation. Bodies retain their own dependencies.
+Substitution is not performed. Bare nullary functions retain references, while
 quoted names, sorted variables, parameters and local binders do not become constant
 references. Activated builtin signatures and explicit builtin applications retain
 symbolic dependencies, following the

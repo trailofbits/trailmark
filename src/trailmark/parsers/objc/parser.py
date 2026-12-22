@@ -70,6 +70,7 @@ from trailmark.parsers._nesting import bounded_nesting
 from trailmark.parsers._walk import walk_owned
 from trailmark.parsers.c.parser import visit_c_declaration
 from trailmark.parsers.objc._enum_macros import EnumMacro, point, recover_enum_macros
+from trailmark.parsers.objc._implementation_macros import recover_implementation_macros
 from trailmark.parsers.objc._nullability import parse_nullability_regions
 from trailmark.parsers.objc._receivers import (
     bind_ivar_messages,
@@ -131,7 +132,9 @@ class ObjCParser:
     ) -> tuple[CodeGraph, Tree]:
         tree, nullability_regions = parse_nullability_regions(self._parser, source, tree)
         tree, enum_macros = recover_enum_macros(self._parser, source, tree)
+        tree, method_markers = recover_implementation_macros(self._parser, source, tree)
         tree, trailing_markers = recover_trailing_annotations(self._parser, source, tree)
+        trailing_markers = (*method_markers, *trailing_markers)
         tree, signatures = recover_signature_macros(
             self._parser, source, tree, path=file_path, language="objc", expand=expand
         )

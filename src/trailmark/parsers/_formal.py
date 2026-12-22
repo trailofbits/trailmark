@@ -230,7 +230,13 @@ class Source:
         return ident
 
     def import_(
-        self, node: Node, name: str, *, relative_path: str | None = None, parent: str | None = None
+        self,
+        node: Node,
+        name: str,
+        *,
+        relative_path: str | None = None,
+        parent: str | None = None,
+        opened: bool = False,
     ) -> None:
         target = f"@import:{self.language}:{name}"
         self.graph.nodes.setdefault(
@@ -250,7 +256,7 @@ class Source:
                 EdgeKind.IMPORTS,
                 location=make_location(node, self.path),
                 attributes=(
-                    (("import_name", name),)
+                    (("import_name", name),) + ((("opened", True),) if opened else ())
                     if relative_path is None
                     else (("import_name", name), ("import_path", relative_path))
                 ),
@@ -281,16 +287,25 @@ class Source:
         skip: frozenset[str] = frozenset(),
         application_heads: frozenset[int] = frozenset(),
         bound_applications: dict[int, str] | None = None,
+        member_applications: dict[int, str] | None = None,
         context: str = "body",
         spelling: Callable[[Node], str | None] | None = None,
+        proof_annotation: Callable[[Node], bool] | None = None,
     ) -> None:
         pending = [root]
+        proof_end = 0
         index = _ScopeIndex(scopes)
         self.graph._parse_state.arguments.setdefault(owner, {}).update(index.parents)
         while pending:
             node = pending.pop()
-            if node.type in skip or node.is_error or node.is_missing:
+            if node.is_error or node.is_missing:
                 continue
+            if node.type in skip:
+                if proof_annotation is None or node.has_error or not proof_annotation(node):
+                    continue
+                # Children are visited in source order. A quantifier trigger can
+                # mention declarations without invoking them in the enclosing body.
+                proof_end = max(proof_end, node.end_byte)
             name = (
                 (spelling(node) if spelling else node_text(node))
                 if node.type in identifiers
@@ -319,7 +334,9 @@ class Source:
                 ]
             contexts = [scope.context for scope in active if scope.context is not None]
             reference_context = next((c for c in reversed(contexts) if c != "argument"), context)
-            if reference_context == "body" and "argument" in contexts:
+            if node.start_byte < proof_end:
+                reference_context = "proof"
+            elif reference_context == "body" and "argument" in contexts:
                 reference_context = "argument"
             edge = CodeEdge(
                 owner,
@@ -334,6 +351,9 @@ class Source:
                     edge,
                     PendingReference(
                         lookup=None if bound_target else Lookup(tuple(map(tuple, tiers))),
+                        field=member_applications.get(node.start_byte)
+                        if member_applications
+                        else None,
                         application=node.start_byte in application_heads,
                         bound_application=bound_application,
                         position=node.start_byte,

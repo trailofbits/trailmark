@@ -24,7 +24,14 @@ def class_attributes(node: Node) -> tuple[Attribute, ...]:
     if bases is not None:
         attrs.append(("csharp_bases", json.dumps([node_text(c) for c in bases.named_children])))
     body = node.child_by_field_name("body")
+    conversions: set[str] = set()
     for child in body.named_children if body else []:
+        if child.type == "conversion_operator_declaration" and any(
+            token.type == "implicit" for token in child.children
+        ):
+            target = child.child_by_field_name("type")
+            if target is not None:
+                conversions.add(node_text(target).removesuffix("?"))
         if child.type in {"property_declaration", "event_declaration"}:
             name = child.child_by_field_name("name")
             if name is not None:
@@ -35,6 +42,7 @@ def class_attributes(node: Node) -> tuple[Attribute, ...]:
                 name = variable.child_by_field_name("name")
                 if name is not None:
                     attrs.append(("csharp_value_member:" + node_text(name), True))
+    attrs.extend(("csharp_implicit_to:" + name, True) for name in sorted(conversions))
     return tuple(attrs)
 
 
@@ -46,7 +54,7 @@ def call_attributes(edge: CodeEdge, call: Node, graph: CodeGraph) -> tuple[Attri
         return ()
     head = parts[0]
     if not global_root:
-        if _complex_value_binding(call, head):
+        if complex_value_binding(call, head):
             return ()
         probe_target = edge.source_id.split(":", 1)[0] + ":" + head
         if not namespace_receiver_matches(edge, call, graph, probe_target):
@@ -87,7 +95,7 @@ def call_attributes(edge: CodeEdge, call: Node, graph: CodeGraph) -> tuple[Attri
     )
 
 
-def _complex_value_binding(call: Node, name: str) -> bool:
+def complex_value_binding(call: Node, name: str) -> bool:
     """Keep binding forms outside the shared lexical policy conservative."""
     scope = call
     ancestor = call.parent

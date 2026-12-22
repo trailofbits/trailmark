@@ -35,8 +35,9 @@ from trailmark.parsers._common import (
     node_text,
     parse_directory,
 )
+from trailmark.parsers._contracts import add_contract
 from trailmark.parsers._evidence import collect_source_evidence
-from trailmark.parsers.rust._scopes import resolve_calls
+from trailmark.parsers.rust._scopes import resolve_calls, verus_aliases
 from trailmark.parsers.rust._templates import extract_templates, finalize_templates
 from trailmark.tree_sitter_custom.rust import language as rust_language
 
@@ -101,6 +102,7 @@ class RustParser:
         self._parser = Parser(_rust_grammar())
         self._verus_parser: Parser | None = None
         self._verus_load_failed = False
+        self._verus_aliases: dict[Node, frozenset[str]] = {}
         self._uses: list[tuple[str, Node]] = []
         self._declarations: dict[str, Node] = {}
 
@@ -113,6 +115,7 @@ class RustParser:
         module_id = module_id_from_path(file_path)
         self._uses = []
         self._declarations = {}
+        self._verus_aliases.clear()
         add_module_node(tree.root_node, file_path, module_id, graph)
         self._visit_scope(tree.root_node, source, file_path, module_id, graph)
         templates = extract_templates(
@@ -185,10 +188,27 @@ class RustParser:
         if _enclosing_function(node) is not None:
             return None
         name = _macro_name(node)
-        if name is not None and node_text(name) == "verus":
-            return self._parse_verus_block(source, node, file_path, graph)
+        if name is not None:
+            spelling = node_text(name)
+            if spelling == "verus":
+                return self._parse_verus_block(source, node, file_path, graph, keyword=name)
+            if b"verus" in source and spelling in self._visible_verus_aliases(node, name):
+                return self._parse_verus_block(source, node, file_path, graph, keyword=None)
         _warn_hidden_verus(node, file_path, "inside an opaque macro", graph)
         return None
+
+    def _visible_verus_aliases(self, node: Node, name: Node) -> frozenset[str]:
+        """Only an unqualified invocation can use aliases from the surrounding module."""
+        if name.type != "identifier" or name != node.child_by_field_name("macro"):
+            return frozenset()
+        scope = node.parent
+        if scope is not None and scope.type == "expression_statement":
+            scope = scope.parent
+        if scope is None or scope.type not in {"source_file", "declaration_list"}:
+            return frozenset()
+        if scope not in self._verus_aliases:
+            self._verus_aliases[scope] = verus_aliases(scope)
+        return self._verus_aliases[scope]
 
     def _load_verus_parser(self) -> Parser | None:
         if self._verus_parser is None and not self._verus_load_failed:
@@ -202,25 +222,42 @@ class RustParser:
         return self._verus_parser
 
     def _parse_verus_block(
-        self, source: bytes, node: Node, file_path: str, graph: CodeGraph | None = None
+        self,
+        source: bytes,
+        node: Node,
+        file_path: str,
+        graph: CodeGraph | None,
+        *,
+        keyword: Node | None,
     ) -> Tree | None:
         """Parse one block independently so error recovery cannot consume its neighbors."""
         token_tree = next(
             (child for child in node.named_children if child.type == "token_tree"), None
         )
         opening = token_tree.child(0) if token_tree is not None else None
-        if opening is None or opening.type != "{":
+        if token_tree is None or opening is None or opening.type != "{":
             _warn_skipped(node, file_path, "unsupported Verus delimiter; expected braces", graph)
             return None
         parser = self._load_verus_parser()
         if parser is None:
             _record_skipped(node, file_path, "Verus grammar unavailable", graph)
             return None
-        name = _macro_name(node)
-        start = name if name is not None else node
-        parser.included_ranges = [
-            Range(start.start_point, node.end_point, start.start_byte, node.end_byte)
-        ]
+        if keyword is None:
+            # Parse the contents directly. A short alias cannot hold a replacement
+            # "verus" token without shifting the original source coordinates.
+            end = token_tree.child(token_tree.child_count - 1)
+            if (
+                end is None
+                or end.type != "}"
+                or end.is_missing
+                or end.start_byte <= opening.end_byte
+            ):
+                return None
+            span = Range(opening.end_point, end.start_point, opening.end_byte, end.start_byte)
+        else:
+            # Start at the keyword, excluding any Rust path such as vstd::prelude::.
+            span = Range(keyword.start_point, node.end_point, keyword.start_byte, node.end_byte)
+        parser.included_ranges = [span]
         masked = _mask_unsupported_verus(source, node, file_path)
         if masked != source:
             _record_skipped(node, file_path, "unsupported nested Verus delimiter", graph)
@@ -512,6 +549,9 @@ def _visit_declaration(
             node, file_path, module_id, container_id, graph, source=source
         )
         return module_id, function_id, _local_declarations(body)
+    if node.type in {"function_signature_item", "assume_specification_item"}:
+        _verus_specification(node, file_path, module_id, container_id, graph, source)
+        return module_id, None, []
     if node.type == "mod_item":
         name = node.child_by_field_name("name")
         if name is not None and body is not None:
@@ -539,11 +579,9 @@ def _visit_declaration(
 
 
 def _scoped_id(node: Node, name: str, module: str, owner: str | None, graph: CodeGraph) -> str:
-    if owner is None:
-        return f"{module}:{name}"
-    node_id = f"{owner}.{name}"
+    node_id = f"{owner}.{name}" if owner is not None else f"{module}:{name}"
     existing = graph.nodes.get(node_id)
-    local = _is_function(owner, graph) or "." in owner.partition(":")[2]
+    local = owner is not None and (_is_function(owner, graph) or "." in owner.partition(":")[2])
     if existing is not None and (local or existing.kind in {NodeKind.FUNCTION, NodeKind.METHOD}):
         start = (existing.location.start_line - 1, existing.location.start_col)
         if start != node.start_point:
@@ -633,9 +671,70 @@ def _extract_function(
     )
     graph.nodes[func_id] = unit
     add_contains_edge(graph, owner, func_id)
+    if name_node.type == "identifier":
+        for clause in _verus_contracts(node, source):
+            add_contract(graph, func_id, clause, file_path)
 
     _add_call_edges(calls, func_id, module_id, file_path, graph)
     return func_id
+
+
+def _verus_contracts(node: Node, source: bytes) -> list[Node]:
+    """Only a function's own qualifier describes its declaration."""
+    qualifier = next((n for n in node.named_children if n.type == "fn_qualifier"), None)
+    if qualifier is None or qualifier.text != source[qualifier.start_byte : qualifier.end_byte]:
+        return []
+    # A function_item has a required block. A bodyless declaration parses as a
+    # signature item, so a missing terminator still invalidates its header.
+    body = node.child_by_field_name("body")
+    if any(n.has_error for n in node.children if n != body):
+        return []
+    return [
+        clause
+        for clause in qualifier.named_children
+        if clause.type in {"requires_clause", "ensures_clause"}
+        and any(not child.is_extra for child in clause.named_children)
+    ]
+
+
+def _verus_specification(
+    node: Node, path: str, module: str, owner: str | None, graph: CodeGraph, source: bytes
+) -> None:
+    """Give a contract without a function body its own non-callable source owner."""
+    clauses = _verus_contracts(node, source)
+    if not clauses:
+        return
+    if node.type == "assume_specification_item":
+        target = node.child_by_field_name("target")
+        if target is None:
+            return
+        name = node_text(target)
+        role = "assume_specification"
+        label = f"<assume_specification>@{node.start_byte}"
+    else:
+        ident = node.child_by_field_name("name")
+        if ident is None or ident.type != "identifier":
+            return
+        name = node_text(ident)
+        role = "axiom" if any(n.type == "axiom" for n in node.children) else "signature"
+        label = f"{name}#specification"
+    key = f"{owner}.{label}" if owner is not None else f"{module}:{label}"
+    if key in graph.nodes:
+        key = f"{key}@{node.start_byte}"
+    graph.nodes[key] = CodeUnit(
+        id=key,
+        name=name,
+        kind=NodeKind.SPECIFICATION,
+        location=make_location(node, path),
+        attributes=(("declaration_role", role), ("declaration_only", True)),
+        parameters=tuple(_extract_parameters(node)),
+        return_type=_extract_return_type(node),
+        type_parameters=extract_type_parameters(node, field_name="type_parameters"),
+        docstring=_extract_docstring(node),
+    )
+    add_contains_edge(graph, owner or module, key)
+    for clause in clauses:
+        add_contract(graph, key, clause, path)
 
 
 def _collect_func_body(

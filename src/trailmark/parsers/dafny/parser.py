@@ -9,8 +9,10 @@ from tree_sitter import Language, Node
 
 from trailmark.models.nodes import Attribute, CodeUnit, NodeKind, NodeOrigin
 from trailmark.parsers._common import make_location, node_text
+from trailmark.parsers._contracts import add_contract
 from trailmark.parsers._formal import FormalParser, Namespace, Scope, Source, walk
-from trailmark.parsers.dafny._scopes import SKIP, ghost_parameters, parameters, scopes
+from trailmark.parsers.dafny._linking import link_dafny
+from trailmark.parsers.dafny._scopes import SKIP, allocation, ghost_parameters, parameters, scopes
 from trailmark.tree_sitter_custom._native import bundled_language
 
 _CONTAINERS = {
@@ -25,6 +27,15 @@ _VALUES = {"synonym_type_decl", "newtype_decl", "field_decl", "constant_field_de
 _NAMES = frozenset(
     {"name_segment", "qualified_name", "suffix_expression", "identifier", "this_expression"}
 )
+
+
+def _trigger(node: Node) -> bool:
+    return (
+        node.type == "attribute"
+        and node.parent is not None
+        and node.parent.type == "quantifier_var"
+        and any(c.type == "identifier" and c.text == b"trigger" for c in node.named_children)
+    )
 
 
 def _spelling(node: Node) -> str | None:
@@ -43,7 +54,7 @@ def _spelling(node: Node) -> str | None:
         name = next((n for n in node.named_children if n.type == "identifier"), None)
         return node_text(name) if name is not None else None
     if node.type == "qualified_name":
-        return ".".join(node_text(n) for n in node.named_children)
+        return ".".join(node_text(n) for n in node.named_children if n.type == "identifier")
     if node.type == "suffix_expression":
         obj, member = node.child_by_field_name("object"), node.child_by_field_name("member")
         if obj is not None and member is not None:
@@ -84,10 +95,18 @@ def _imports(nodes: list[Node], env: Namespace) -> Namespace:
             continue
         name = node.child_by_field_name("name")
         canonical = _import_name(node_text(target), env)
-        env.source.import_(node, canonical, parent=env.parent)
+        is_open = any(n.type == "opened" for n in node.children)
+        env.source.import_(
+            node,
+            canonical,
+            parent=env.parent,
+            opened=is_open
+            and not node.has_error
+            and not any(c.type in {":", "`"} for c in node.children),
+        )
         if name:
             aliases[node_text(name)] = canonical
-        if any(n.type == "opened" for n in node.children):
+        if is_open:
             opened.append(canonical)
     return replace(env, opens=tuple(opened), aliases=aliases)
 
@@ -119,6 +138,7 @@ class DafnyParser(FormalParser):
 
     language = "dafny"
     extensions = (".dfy",)
+    link = staticmethod(link_dafny)
 
     def load_language(self) -> Language:
         return Language(bundled_language("dafny"))
@@ -175,6 +195,16 @@ class DafnyParser(FormalParser):
         )
         child = env.child(node_text(name), owner)
         env.source.module_name(child.name)
+        for clause in node.named_children:
+            if clause.type == "refines_clause" and not clause.has_error:
+                self._references(clause, owner, env, context="refinement")
+            if clause.type == "extends_clause" and not clause.has_error:
+                # Only the outer trait is a base. Type arguments are not parents.
+                for base in clause.named_children:
+                    if base.type == "named_type":
+                        for part in base.named_children:
+                            if part.type == "qualified_name":
+                                self._references(part, owner, env, context="extends")
         self._declarations(node, child)
 
     def _constructor(self, node: Node, env: Namespace) -> None:
@@ -263,6 +293,13 @@ class DafnyParser(FormalParser):
         for region in node.named_children:
             if region == name or region.type in SKIP:
                 continue
+            if region.type in {
+                "requires_clause",
+                "ensures_clause",
+                "yield_requires_clause",
+                "yield_ensures_clause",
+            }:
+                add_contract(env.source.graph, owner, region, env.source.path)
             context = "contract" if region.type.endswith("_clause") else "type"
             if region.type in {"function_body", "block_statement"}:
                 context = "proof" if ghost else "body"
@@ -282,11 +319,15 @@ class DafnyParser(FormalParser):
         context: str,
         callbacks: dict[int, str] | None = None,
     ) -> None:
-        heads = frozenset(
-            head.start_byte
-            for part in walk(node, SKIP)
-            if (head := part.child_by_field_name("function")) is not None
-        )
+        heads = set()
+        members = {}
+        for part in walk(node, SKIP):
+            if (head := part.child_by_field_name("function")) is not None:
+                heads.add(head.start_byte)
+            elif constructed := allocation(part):
+                head, member = constructed
+                heads.add(head.start_byte)
+                members[head.start_byte] = member
         env.source.references(
             owner,
             node,
@@ -296,10 +337,12 @@ class DafnyParser(FormalParser):
             aliases={"this": env.name, **env.aliases},
             scopes=bindings,
             skip=SKIP,
-            application_heads=heads,
+            application_heads=frozenset(heads),
+            member_applications=members,
             bound_applications=callbacks,
             context=context,
             spelling=_spelling,
+            proof_annotation=_trigger,
         )
 
 

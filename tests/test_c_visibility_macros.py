@@ -67,6 +67,11 @@ def test_visibility_prefix_preserves_function_and_body(tmp_path: Path, declarati
     assert target.location.end_line == declaration_line + 4
     assert bool(graph.parse_diagnostics) == (declarations != "plain")
     assert all(d.location.file_path == str(path) for d in graph.parse_diagnostics)
+    assert len(graph.call_sites) == 2
+    assert all(
+        ("source_parse_errors" in site.gaps) == (declarations != "plain")
+        for site in graph.call_sites.values()
+    )
 
 
 def test_visibility_prefix_links_from_another_file(tmp_path: Path) -> None:

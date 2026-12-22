@@ -100,6 +100,75 @@ def test_pipeline_calls_once_per_stage(tmp_path: Path) -> None:
 
 
 @pytest.mark.mutation_fast
+def test_public_imports_bind_by_module_path_and_alias(tmp_path: Path) -> None:
+    package = tmp_path / "lib" / "pkg"
+    package.mkdir(parents=True)
+    (package / "numbers.ak").write_text("pub fn abs(x: Int) -> Int { x }\n")
+    (package / "lists.ak").write_text("pub fn first(xs) { xs }\n")
+    (tmp_path / "other.ak").write_text("pub fn abs(x) { x }\n")
+    source = _source(
+        tmp_path,
+        "use pkg/numbers as arithmetic\n"
+        "use pkg/lists.{first as head}\n"
+        "fn run(xs) { head(xs) |> arithmetic.abs }\n"
+        "fn nested(xs) { fn(x) { lists.first(x) } }\n",
+    )
+    graph = parse_directory(str(tmp_path), language="aiken", strict=True)
+    assert {e.target_id for e in graph.edges if e.kind == EdgeKind.IMPORTS} == {
+        "lib.pkg.numbers",
+        "lib.pkg.lists",
+    }
+    assert set(graph.dependencies) == {"pkg/numbers", "pkg/lists"}
+    calls = [
+        e
+        for e in graph.edges
+        if e.kind == EdgeKind.CALLS and not dict(e.attributes).get("deferred")
+    ]
+    assert {e.target_id for e in calls} == {"lib.pkg.numbers:abs", "lib.pkg.lists:first"}
+    assert all(e.confidence == EdgeConfidence.INFERRED for e in calls)
+    assert any("<lambda>" in e.source_id and e.target_id == "lib.pkg.lists:first" for e in calls)
+    assert len(QueryEngine.from_graph(graph).call_sites("sample:run")) == 2
+    standalone = parse_file(str(source))
+    assert not any(e.target_id.startswith("lib.pkg.") for e in standalone.edges)
+
+
+@pytest.mark.mutation_fast
+def test_imports_respect_local_bindings_and_visibility(tmp_path: Path) -> None:
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "items.ak").write_text("fn hidden(x) { x }\npub fn first(x) { x }\n")
+    (package / "other.ak").write_text("pub fn first(x) { x }\npub fn unique(x) { x }\n")
+    (tmp_path / "sibling.ak").write_text("pub fn sibling(x) { x }\n")
+    _source(
+        tmp_path,
+        "use pkg/items.{first as head}\n"
+        "use pkg/other as also\n"
+        "fn shadow(items) { items.first(1) }\n"
+        "fn pattern(x) { expect Some(head) = x head(1) }\n"
+        "fn hidden() { items.hidden(1) }\n"
+        "fn unknown() { first(1) }\n"
+        "fn unimported() { unique(1) }\n"
+        "fn filenames() { sibling(sample(1)) }\n"
+        "fn unaliased() { other.first(1) }\n",
+    )
+    graph = parse_directory(str(tmp_path), language="aiken", strict=True)
+    calls = [e for e in graph.edges if e.kind == EdgeKind.CALLS]
+    assert len(calls) == 8
+    assert all(graph.nodes[e.target_id].kind == NodeKind.PROXY for e in calls)
+
+
+@pytest.mark.mutation_fast
+def test_duplicate_import_roots_are_not_guessed(tmp_path: Path) -> None:
+    for root in (tmp_path, tmp_path / "lib"):
+        (root / "pkg").mkdir(parents=True)
+        (root / "pkg" / "items.ak").write_text("pub fn first(x) { x }\n")
+    _source(tmp_path, "use pkg/items\nfn run() { items.first(1) }\n")
+    graph = parse_directory(str(tmp_path), language="aiken", strict=True)
+    (call,) = [edge for edge in graph.edges if edge.kind == EdgeKind.CALLS]
+    assert graph.nodes[call.target_id].kind == NodeKind.PROXY
+
+
+@pytest.mark.mutation_fast
 def test_callback_and_import_do_not_bind_to_namesakes(tmp_path: Path) -> None:
     _source(
         tmp_path,

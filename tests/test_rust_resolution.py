@@ -13,6 +13,40 @@ from trailmark.parsers.rust.parser import RustParser, parse_syntax_roots
 from trailmark.query.api import QueryEngine
 
 
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("wrapper", [False, True])
+def test_cfg_alternatives_keep_their_calls_and_do_not_choose_a_body(
+    tmp_path: Path, wrapper: bool
+) -> None:
+    path = tmp_path / "variants.rs"
+    source = (
+        "fn first() {} fn second() {}\n"
+        "#[cfg(unix)] fn select_impl() { first(); }\n"
+        "#[cfg(windows)] fn select_impl() { second(); }\n"
+        "fn run() { select_impl(); self::select_impl(); crate::select_impl(); }\n"
+    )
+    path.write_text(f"verus! {{ {source} }}" if wrapper else source)
+    graph = parse_file(str(path), "rust")
+    choices = [
+        node
+        for node in graph.nodes.values()
+        if node.name == "select_impl" and node.kind.value == "function"
+    ]
+    assert [choice.location.start_line for choice in choices] == [2, 3]
+    engine = QueryEngine.from_graph(graph)
+    for choice, target in zip(choices, ("first", "second"), strict=True):
+        (site,) = engine.call_sites(choice.id)
+        assert site["location"]["start_line"] == choice.location.start_line
+        assert site["bindings"][0]["target_id"] == f"variants:{target}"
+    unresolved = engine.unresolved_calls("variants:run")
+    assert len(unresolved) == 3
+    by_name = {call["raw_target"]: call for call in unresolved}
+    assert by_name["select_impl"]["confidence"] == "uncertain"
+    assert by_name["select_impl"]["attributes"]["binding_blocked"] is True
+    assert by_name["self::select_impl"]["confidence"] == "inferred"
+    assert by_name["crate::select_impl"]["confidence"] == "inferred"
+
+
 @pytest.mark.parametrize("kind", [EdgeKind.REFERENCES, EdgeKind.READS])
 def test_call_resolution_preserves_other_unresolved_relationships(
     tmp_path: Path, kind: EdgeKind
@@ -36,14 +70,16 @@ def test_call_resolution_preserves_other_unresolved_relationships(
     assert graph.edges[-1] == relationship
 
 
+@pytest.mark.mutation_fast
 def test_syntax_roots_include_top_level_verus_without_opening_function_macros() -> None:
     source = (
-        b"verus! { fn visible() {} }\n"
+        b"vstd::prelude::verus! { fn visible() {} }\n"
         b"fn host() { verus! { fn hidden() {} } }\n"
         b"opaque! { verus! { fn opaque() {} } }\n"
     )
     roots = parse_syntax_roots(source, "syntax.rs")
     assert len(roots) == 2
+    assert roots[1].text == b"verus! { fn visible() {} }"
     pending = [roots[1]]
     names = []
     while pending:
@@ -143,3 +179,23 @@ def test_unresolved_value_receivers_do_not_reach_the_local_implementation(tmp_pa
     assert engine.paths_between("local", "Engine.execute") == []
     assert "patterns:Engine.execute" not in {n["id"] for n in engine.reachable_from("local")}
     assert len(engine.unresolved_calls("local")) == 3
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("local", [False, True])
+def test_cfg_items_block_fallback_to_imported_or_outer_function(
+    tmp_path: Path, local: bool
+) -> None:
+    path = tmp_path / "choices.rs"
+    choices = "#[cfg(unix)] fn pick() {} #[cfg(windows)] fn pick() {}"
+    if local:
+        path.write_text(f"fn pick() {{}} fn run() {{ {{ {choices} pick(); }} pick(); }}\n")
+    else:
+        path.write_text(
+            "mod lib { pub fn pick() {} pub fn other() {} } use lib::*;\n"
+            f"{choices} fn run() {{ pick(); other(); }}\n"
+        )
+    engine = QueryEngine.from_graph(parse_file(str(path), "rust", strict=True))
+    first, second = (s for s in engine.call_sites("choices:run") if s["execution"] == "call")
+    assert first["bindings"][0]["target_id"].startswith("proxy.")
+    assert second["bindings"][0]["target_id"] == ("choices:pick" if local else "choices.lib:other")

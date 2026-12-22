@@ -32,6 +32,7 @@ class NodeKind(Enum):
     STATE_VARIABLE = "state_variable"
     LIBRARY = "library"
     TEMPLATE = "template"
+    SPECIFICATION = "specification"
     SCHEMA = "schema"
     TABLE = "table"
     VIEW = "view"

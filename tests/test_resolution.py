@@ -9,7 +9,7 @@ from trailmark.models._parsing import ArgumentScope, Lookup, PendingReference
 from trailmark.models.edges import CodeEdge, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import CodeUnit, NodeKind, SourceLocation, TypeRef
-from trailmark.parsers._formal_linking import _Symbols
+from trailmark.parsers._formal_linking import FormalSymbols
 from trailmark.parsers._resolution import SymbolIndex, module_visibility
 from trailmark.query.api import QueryEngine
 
@@ -87,7 +87,7 @@ def test_import_and_interface_indexes_have_linear_declaration_visits(
                 )
             )
     graph = CodeGraph(nodes=nodes, edges=edges)
-    symbols = _Symbols(graph)
+    symbols = FormalSymbols(graph)
     assert len(graph.edges) == size - 1
     assert symbols.visible[f"m{size - 1}"] == {f"m{i}" for i in range(size)}
     assert nodes.visits <= 4 * len(nodes)

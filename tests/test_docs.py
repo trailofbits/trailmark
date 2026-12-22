@@ -100,6 +100,24 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
         "CONTRIBUTING.md",
         "retaining every test as fallback and validating each complete neutral order",
     ),
+    ("README.md", "Inspect explicit preconditions and postconditions with source spans"),
+    ("docs/python-api.md", "Each description preserves the complete clause"),
+    ("docs/python-api.md", "`parser:dafny`"),
+    ("docs/python-api.md", "Use the same Trailmark build to write and read contract snapshots"),
+    ("docs/graph-model.md", "`Annotation.location` is optional"),
+    ("docs/constraints.md", "They have no typed policy"),
+    ("docs/languages.md", "Named and default constructors in `new C(...)`"),
+    ("docs/languages.md", "A module's `refines` clause references its parent"),
+    ("README.md", "Verus specifications without bodies"),
+    ("docs/languages.md", "Loop clauses and closures are excluded"),
+    ("docs/languages.md", "use verus as checked;"),
+    ("docs/languages.md", "`signature`, `axiom` or `assume_specification`"),
+    ("docs/languages.md", "Trailmark omits bodyless signatures that lack explicit preconditions"),
+    ("docs/graph-model.md", "A `specification` node owns source clauses"),
+    ("docs/python-api.md", "A bodyless Verus declaration can own clauses"),
+    ("docs/languages.md", "in the result computation type remain"),
+    ("docs/languages.md", "Single-pattern `returns`"),
+    ("docs/parser-coverage.md", "Move retains `requires` and `ensures`"),
     ("docs/python-api.md", "`to_snapshot()` returns a separate JSON format"),
     ("docs/python-api.md", "Loading does not reparse, import, or execute target source"),
     ("docs/python-api.md", "`verify_sources=True`"),
@@ -154,6 +172,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/parser-coverage.md", "C++ also retains literal namespaces"),
     ("docs/languages.md", "File includes resolve by their exact path"),
     ("docs/languages.md", "Dafny uses Dafny 4 function syntax"),
+    ("docs/languages.md", "`{:trigger ...}` expressions record proof references"),
+    ("docs/languages.md", "Quantifier patterns (`{:pattern ...}`) record proof references"),
     ("docs/languages.md", "Unavailable program callees retain"),
     ("docs/languages.md", "Template names do not supply runtime function or type bindings"),
     ("docs/languages.md", "Input parameters retain source order and types"),
@@ -177,12 +197,15 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ),
     ("docs/languages.md", "automatic detection excludes `.v`"),
     ("docs/languages.md", "Use export propagates inspected members"),
+    ("docs/languages.md", "such as `s[i ..]`, `s[.. j]` and `s[i .. j]`"),
     ("docs/languages.md", "mutual `let rec ... with` groups"),
     (
         "docs/languages.md",
         "WhyML uses an independently authored syntax subset with explicit coverage limits",
     ),
     ("docs/languages.md", "TLA+ edges describe specification dependencies"),
+    ("docs/languages.md", "Visible `Nat` and infix operator declarations receive references"),
+    ("docs/languages.md", "Each assumption group retains its own type"),
     ("docs/languages.md", "visibility transitively, including enclosing modules"),
     ("docs/languages.md", "Conditional blocks retain both branches"),
     ("docs/languages.md", "Bare nullary functions retain references"),
@@ -286,7 +309,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ),
     ("docs/parser-coverage.md", "Erlang callable IDs include arity: `module:function/2`."),
     ("docs/parser-coverage.md", "singleton methods use `file:Class.self.method`."),
-    ("docs/parser-coverage.md", "Trait bodies and inherited receivers are not yet extracted"),
+    ("docs/parser-coverage.md", "Receivers stay on the declaring trait"),
     ("docs/parser-coverage.md", "Logical rules have potential `calls` edges to their clauses"),
     ("docs/parser-coverage.md", "Constructor patterns do not create calls."),
     ("docs/parser-coverage.md", "`parse_incomplete` and `syntax_recovered` attributes"),
@@ -558,7 +581,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/python-api.md", "`schema_version` (currently `1`)"),
     ("docs/python-api.md", "Unversioned exports from older releases"),
     ("docs/python-api.md", "does not version parser behavior"),
-    ("docs/languages.md", "Sourcing or `eval` disables local inference"),
+    ("docs/languages.md", "Intervening commands, sourcing or `eval` can prevent this inference"),
     ("docs/languages.md", "Function redirects and non-brace function bodies"),
     # Rust and Verus
     ("docs/languages.md", "`verus!` blocks"),
@@ -605,7 +628,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     # Solidity persistent state
     ("docs/languages.md", "state_variable"),
     ("docs/languages.md", "file:payments.spend"),
-    ("docs/languages.md", "Imported/aliased calls and higher-order dispatch stay uncertain"),
+    ("docs/languages.md", "Aiken can resolve public functions through exact `use` paths"),
     ("docs/languages.md", "An absent edge is not proof"),
     ("docs/languages.md", "storage aliases"),
     ("docs/languages.md", "Other language parsers do not yet emit state-access edges"),
@@ -710,8 +733,8 @@ def test_import_edge_frontends_match_documentation() -> None:
     parsers = REPO_ROOT / "src/trailmark/parsers"
     emitting = {
         path.parent.name
-        for path in parsers.glob("*/parser.py")
-        if "EdgeKind.IMPORTS" in path.read_text()
+        for path in parsers.glob("*/*.py")
+        if "EdgeKind.IMPORTS" in (source := path.read_text()) or ".import_(" in source
     }
     assert documented == emitting
     assert "graph-model.md#import-edges" in _raw("docs/cli.md")
@@ -1337,6 +1360,7 @@ def test_release_followup_graph_contracts() -> None:
     text = _flat("docs/graph-model.md")
     assert "`external_prototype`" in text
     assert "`$returned@line_column_endbyte`" in text
+    assert "`Item:Item.update@2_4_2`" in text
     assert "Nested declarations inherit their owner's final positioned ID" in text
 
 
@@ -1370,11 +1394,79 @@ def test_zig_typed_local_navigation_contract() -> None:
     assert "parameters and captures block this inference" in text
 
 
+@pytest.mark.parametrize(
+    ("guide", "passage"),
+    [
+        ("call-resolution", "A literal namespace path such as `detail::compare(x)`"),
+        ("parser-coverage", "An incomplete Tact argument list leaves an uncertain proxy"),
+        ("parser-coverage", "`call_sites()` retains the file's `source_parse_errors` gap"),
+        ("call-resolution", "The limit includes unnamed and defaulted parameters"),
+        ("parser-coverage", "restore a getter inside a property"),
+        ("call-resolution", "a Kotlin object or companion method"),
+        (
+            "call-resolution",
+            "positional argument count, accounting for optional positional defaults",
+        ),
+        ("call-resolution", "unique generative constructor in the same class"),
+        ("call-resolution", "removes overloads that cannot accept the argument count"),
+        ("call-resolution", "protected instance method on the direct base class"),
+        ("call-resolution", "the explicit type of a local or field"),
+        ("languages", "an attributed `where` helper"),
+        ("languages", "Both helpers must keep their original owners"),
+        ("languages", "Brace groups retain the enclosing scope"),
+        ("languages", "A literal `const Self = @This()`"),
+        ("languages", "Unnamed parameters count toward arity"),
+        ("languages", "a stable literal `our @EXPORT_OK`"),
+        ("languages", "An unmodified local `require` result"),
+        ("languages", "a sibling file under the same `R/` directory"),
+        ("languages", "after an assigned `if` stays in its containing callable"),
+        ("languages", "intact ordinary methods can retain bare same-container links"),
+        ("languages", "Custom infix applications and parenthesized operator names"),
+        ("languages", "Parenthesized predicates and function terms in equalities"),
+        ("parser-coverage", "Python treats that root as a package for relative imports"),
+        ("parser-coverage", "an explicit relative default import"),
+        ("parser-coverage", "including alternatives under `#[cfg]`"),
+        ("parser-coverage", "declared value or pointer receiver"),
+        ("parser-coverage", "grouped imports and `use function` aliases"),
+        ("parser-coverage", "the namespace gains a `#namespace` suffix"),
+        ("parser-coverage", "Union definitions and extensions link each member"),
+        ("parser-coverage", "SQL can recover grouped joins"),
+        ("parser-coverage", "a unique public sibling function"),
+        ("parser-coverage", "A `mod.masm` can link to a unique selected child file"),
+        ("parser-coverage", "FunC treats `op::item` as one name"),
+        ("parser-coverage", "Sway records top-level `use` paths"),
+        ("parser-coverage", "Erlang can resolve `?MODULE:name(args)`"),
+        ("parser-coverage", "Circom records `imports` edges"),
+        ("parser-coverage", "Move excludes calls in inline `spec` blocks"),
+        ("parser-coverage", "An `extends` function needs a matching receiver type"),
+        ("parser-coverage", "Directory linking follows `data` paths and file-local imports"),
+        ("parser-coverage", "the static prefix `found.vars` identifies the rule"),
+        ("parser-coverage", "Ruby records literal top-level `require_relative` imports"),
+        ("parser-coverage", "Haskell links explicit imports to unique source module headers"),
+        ("parser-coverage", "unconditional forwarding macro"),
+        ("parser-coverage", "`objc_declaration_markers`"),
+    ],
+)
+def test_language_linking_guides(guide: str, passage: str) -> None:
+    assert passage in _flat(f"docs/{guide}.md")
+
+
 def test_swift_self_and_cleanup_resolution_contract() -> None:
     text = _flat("docs/call-resolution.md")
+    assert "`call_sites()` uses the method's final node ID" in text
+    assert "preserves the location of each call in the extension file" in text
     assert "`self.method()` call resolves to a unique method" in text
+    assert "`self(...)` uses the same lookup for `callAsFunction`" in text
     assert "Capture rebinding, syntax recovery" in text
+    assert "`extension Result` cannot attach to `PathMonitor.Result`" in text
+    assert "`Self.make(...)` and `Box.make(...)`" in text
+    assert "when all external labels match" in text
+    assert "initializer delegation through `self.init(...)`" in text
+    assert "on a type or any merged extension can introduce inherited" in text
+    assert "Overloads that share labels or allow default or variadic arguments" in text
     assert "A Swift `defer` body belongs to its enclosing function or method" in text
+    assert "a clean Swift caller can still resolve a type method or initializer" in text
+    assert "retain the file's `source_parse_errors` gap" in text
     assert "Actual closures nested inside cleanup code keep their own nodes and calls" in text
 
 
@@ -1478,6 +1570,15 @@ def test_csharp_optional_default_tie_contract() -> None:
     assert "a unique declaration with every parameter supplied wins" in guide
     assert "families spread across declaration contexts remain uncertain" in guide
     assert "can retract an earlier per-file selection" in guide
+    assert "An apparent recursive call can instead refer to an unseen generic base" in guide
+    assert "can block a recursive match, but cannot select a target" in guide
+
+
+def test_csharp_conditional_recovery_contract() -> None:
+    guide = _flat("docs/parser-coverage.md")
+    assert "a simple `#if NAME` guard can interrupt an enum member" in guide
+    assert "It keeps the guarded code, original diagnostics and byte offsets" in guide
+    assert "The retry must parse the whole file without errors" in guide
 
 
 def test_cpp_export_marker_recovery_contract() -> None:

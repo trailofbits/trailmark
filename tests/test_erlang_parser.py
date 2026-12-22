@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -11,6 +12,7 @@ from trailmark.models.edges import EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import NodeKind
 from trailmark.parsers.erlang.parser import ErlangParser
+from trailmark.query.api import QueryEngine
 
 SAMPLE_CODE = """\
 -module(example).
@@ -179,6 +181,84 @@ class TestErlangParserComplexity:
 
 
 class TestErlangParserEdges:
+    @pytest.mark.mutation_fast
+    def test_module_macro_binds_exported_arity_and_preserves_site(self, tmp_path: Path) -> None:
+        (tmp_path / "different.erl").write_text(
+            "-module(options).\n-export([get/2]).\n"
+            "lookup(X) -> ?MODULE:get(key, local(X)).\n"
+            "defer() -> fun(X) -> ?MODULE:get(key, X) end.\n"
+            "get(_, X) -> X.\nget(X) -> X.\nlocal(X) -> X.\n"
+        )
+        engine = QueryEngine.from_directory(str(tmp_path), language="erlang")
+        sites = engine.call_sites("options:lookup/1")
+        assert [s["syntax"] for s in sites] == ["?MODULE:get(key, local(X))", "local(X)"]
+        assert sites[0]["bindings"] == [{"target_id": "options:get/2", "confidence": "certain"}]
+        assert sites[0]["location"]["start_line"] == 3
+        assert sites[1]["bindings"] == [{"target_id": "options:local/1", "confidence": "certain"}]
+        (deferred,) = engine.call_sites("options:defer/0")
+        assert deferred["execution"] == "deferred"
+        (body,) = engine.call_sites(deferred["bindings"][0]["target_id"])
+        assert body["bindings"] == sites[0]["bindings"]
+        restored = QueryEngine.from_snapshot(engine.to_snapshot())
+        assert restored.call_sites("options:lookup/1") == sites
+
+    @pytest.mark.mutation_fast
+    def test_module_macro_requires_a_literal_exported_function(self, tmp_path: Path) -> None:
+        (tmp_path / "options.erl").write_text(
+            "-module(options).\n-export([get/2]).\n"
+            "lookup(F) -> ?MODULE:get(key), ?MODULE:F(key, 0), "
+            "?OTHER:get(key, 0), ?MODULE():get(key, 0).\n"
+            "get(_, X) -> X.\nget(X) -> X.\n"
+        )
+        engine = QueryEngine.from_directory(str(tmp_path), language="erlang")
+        sites = engine.call_sites("options:lookup/1")
+        assert len(sites) == 4
+        for site in sites:
+            (binding,) = site["bindings"]
+            assert binding["target_id"].startswith("proxy.unresolved:")
+            assert binding["confidence"] == "uncertain"
+
+    @pytest.mark.mutation_fast
+    @pytest.mark.parametrize(
+        "preamble",
+        [
+            "",
+            "-module(?NAME).\n",
+            "-module(options).\n-module(other).\n",
+            "-module(options).\n-undef(MODULE).\n",
+            "-module(options).\n-define(MODULE, other).\n",
+        ],
+    )
+    def test_module_macro_requires_unambiguous_module(self, tmp_path: Path, preamble: str) -> None:
+        path = tmp_path / "options.erl"
+        path.write_text(preamble + "-export([get/0]).\nlookup() -> ?MODULE:get().\nget() -> ok.\n")
+        graph = ErlangParser().parse_file(str(path))
+        (call,) = [edge for edge in graph.edges if edge.kind == EdgeKind.CALLS]
+        assert call.confidence == EdgeConfidence.UNCERTAIN
+        assert dict(call.attributes)["binding_blocked"] is True
+
+    @pytest.mark.mutation_fast
+    @pytest.mark.parametrize(
+        ("directives", "argument"),
+        [
+            ("-if(false).\n-export([go/1]).\n-endif.", "ok"),
+            ("-ifdef(TEST).\n-export([go/1]).\n-endif.", "ok"),
+            ("-export([go/1,go/2]).\n-define(ARGS, one, two).", "?ARGS"),
+        ],
+    )
+    def test_unproven_export_or_macro_arity_keeps_uncertainty(
+        self, tmp_path: Path, directives: str, argument: str
+    ) -> None:
+        path = tmp_path / "sample.erl"
+        path.write_text(
+            f"-module(sample).\n{directives}\nrun() -> ?MODULE:go({argument}).\n"
+            "go(X) -> X.\ngo(X, Y) -> {X, Y}.\n"
+        )
+        graph = ErlangParser().parse_file(str(path))
+        (call,) = [edge for edge in graph.edges if edge.kind == EdgeKind.CALLS]
+        assert call.confidence == EdgeConfidence.UNCERTAIN
+        assert dict(call.attributes)["binding_blocked"] is True
+
     def test_contains_edges(self) -> None:
         _, graph = _parse_sample()
         contains = [e for e in graph.edges if e.kind == EdgeKind.CONTAINS]

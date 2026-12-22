@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 from tree_sitter import Node, Parser
@@ -12,7 +13,7 @@ from tree_sitter_language_pack import get_language
 
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
-from trailmark.models.nodes import BranchInfo, CodeUnit, NodeKind, Parameter
+from trailmark.models.nodes import BranchInfo, CodeUnit, NodeKind, Parameter, SourceLocation
 from trailmark.parsers._common import (
     add_contains_edge,
     add_module_node,
@@ -51,6 +52,28 @@ def _literal(node: Node) -> str | None:
     return None
 
 
+class _PackageBindings:
+    """R package files share a namespace. Separate scripts need not share one."""
+
+    def __init__(self) -> None:
+        self.definitions: dict[tuple[Path, str], str | None] = {}
+        self.calls: dict[SourceLocation, tuple[Path, str]] = {}
+        self.blocked: set[Path] = set()
+
+    def link(self, graph: CodeGraph) -> None:
+        for index, edge in enumerate(graph.edges):
+            if edge.kind != EdgeKind.CALLS or edge.location is None:
+                continue
+            key = self.calls.get(edge.location)
+            if key is None or key[0] in self.blocked:
+                continue
+            target = self.definitions.get(key)
+            if target is not None and target in graph.nodes:
+                graph.edges[index] = replace(
+                    edge, target_id=target, confidence=EdgeConfidence.INFERRED
+                )
+
+
 class RParser:
     """Extract R source without evaluating promises or package environments."""
 
@@ -62,9 +85,18 @@ class RParser:
         self._parser = Parser(get_language("r"))
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
-        return parse_directory(self.parse_file, "r", dir_path, (".r",))
+        packages = _PackageBindings()
+        return parse_directory(
+            partial(self._parse_file, packages), "r", dir_path, (".r",), link_calls=packages.link
+        )
 
     def parse_file(self, file_path: str) -> CodeGraph:
+        return self._parse_file(None, file_path)
+
+    def _parse_file(self, packages: _PackageBindings | None, file_path: str) -> CodeGraph:
+        directory = Path(file_path).parent
+        if directory.name != "R":
+            packages = None
         root = self._parser.parse(Path(file_path).read_bytes()).root_node
         if root.has_error:
             _LOG.warning("R syntax errors in %s; graph may be incomplete", file_path)
@@ -75,6 +107,7 @@ class RParser:
         parents: dict[str, str] = {}
         bindings: dict[tuple[str, str], list[tuple[str | None, int]]] = defaultdict(list)
         calls: list[tuple[str, str, Node]] = []
+        top_level: set[str] = set()
         branches: dict[str, list[BranchInfo]] = defaultdict(list)
         mutated = False
 
@@ -141,6 +174,8 @@ class RParser:
                             else None
                         )
                         bindings[scope, _name(target)].append((ident, node.end_byte))
+                        if ident is not None and node.parent == root:
+                            top_level.add(ident)
                         if ident is None:
                             scan(value, scope, caller)
                         return
@@ -193,6 +228,20 @@ class RParser:
         )
         add_contains_edge(graph, module, script)
         scan(root, module, script)
+        if packages is not None:
+            if mutated or root.has_error:
+                packages.blocked.add(directory)
+            for (scope, name), values in bindings.items():
+                if scope == module:
+                    key = (directory, name)
+                    candidate = values[0][0]
+                    packages.definitions[key] = (
+                        candidate
+                        if len(values) == 1
+                        and candidate in top_level
+                        and key not in packages.definitions
+                        else None
+                    )
         for ident, unit in list(graph.nodes.items()):
             if unit.kind == NodeKind.FUNCTION:
                 owned = branches[ident]
@@ -204,6 +253,7 @@ class RParser:
             if callee is None:
                 continue
             raw = _name(callee)
+            location = make_location(call, file_path)
             candidates: list[tuple[str | None, int]] = []
             if callee.type == "identifier":
                 while scope:
@@ -216,6 +266,13 @@ class RParser:
                 candidate, available = candidates[0]
                 if (scope != caller and caller != script) or available <= call.start_byte:
                     target = candidate
+            if (
+                packages is not None
+                and not candidates
+                and caller != script
+                and callee.type == "identifier"
+            ):
+                packages.calls[location] = (directory, raw)
             if (
                 callee.type == "identifier"
                 and not candidates
@@ -258,7 +315,7 @@ class RParser:
                     target or f"{caller}.<dynamic>.{raw}",
                     EdgeKind.CALLS,
                     confidence=EdgeConfidence.INFERRED if target else EdgeConfidence.UNCERTAIN,
-                    location=make_location(call, file_path),
+                    location=location,
                 )
             )
         collect_source_evidence(root, file_path, graph)

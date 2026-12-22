@@ -37,7 +37,7 @@
     },
     {
       "attributes": {
-        "reference_context": "definition",
+        "reference_context": "type",
         "spelling": "identity"
       },
       "confidence": "inferred",

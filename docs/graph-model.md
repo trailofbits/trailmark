@@ -51,6 +51,7 @@ classDiagram
         kind: AnnotationKind
         description: str
         source: str
+        location: SourceLocation | None
     }
 
     class EntrypointTag {
@@ -132,12 +133,17 @@ stay unverified. JSON exports retain these profiles alongside nonempty events.
 | `state_variable` | Persistent contract storage (Solidity) |
 | `library` | Solidity libraries |
 | `template` | Circom templates |
+| `specification` | Verus signatures and external specifications with explicit preconditions or postconditions |
 | `schema` | SQL schemas |
 | `table` | SQL tables |
 | `view` | SQL views |
 | `procedure` | SQL procedures |
 | `proxy` | Placeholders for unresolved or external call targets |
 | `binary_region` | Selected executable ranges without established function boundaries |
+
+A `specification` node owns source clauses and cannot serve as a call target.
+Name lookup in queries and diagrams prefers an implementation, then a standalone
+specification, then a proxy. An exact ID always takes precedence.
 
 ## Node origins
 
@@ -178,14 +184,20 @@ export change within schema version 1.
 
 ### Import edges
 
-These frontends emit `imports` edges: Aiken (`aiken`), Bash (`bash`), Func (`func`),
-Julia (`julia`), Lean (`lean`), Lua (`lua`), Move (`move`), Perl (`perl`), PowerShell (`powershell`),
-Protocol Buffers (`proto`), Python (`python`), R (`r`), Rego (`rego`), Sway (`sway`), Tact (`tact`),
-Thrift (`thrift`), VB.NET (`vb`), and Zig (`zig`).
+The following frontends can emit `imports` edges when they recognize an
+import, include or module declaration.
+
+- Aiken (`aiken`), Bash (`bash`), Cairo (`cairo`), Circom (`circom`),
+  Dafny (`dafny`), F* (`fstar`), FunC (`func`) and Haskell (`haskell`)
+- Julia (`julia`), Lean (`lean`), Lua (`lua`), Miden Assembly (`masm`),
+  Move (`move`), Perl (`perl`) and PowerShell (`powershell`)
+- Protocol Buffers (`proto`), Python (`python`), R (`r`), Rego (`rego`),
+  Rocq (`rocq`), Ruby (`ruby`) and Sway (`sway`)
+- Tact (`tact`), Tamarin (`tamarin`), Thrift (`thrift`), TLA+ (`tlaplus`),
+  VB.NET (`vb`), WhyML (`whyml`) and Zig (`zig`)
 
 Other frontends may record imported names only in the graph's `dependencies`
-list. Module-dependency diagrams render `imports` edges; they do not infer edges
-from that list.
+list. Module-dependency diagrams render only explicit `imports` edges.
 
 Python directory parsing records imports from module and callable scopes to
 inspected modules, including inspected parent packages initialized by a dotted
@@ -316,8 +328,10 @@ IDs have the form `module:function`, `module:Class`, or `module:Class.method`.
 - **Repeated callables** in Python and overloads in Solidity, C++, Java, C#, Kotlin,
   and Swift keep separate
   declarations and bodies. Colliding callable IDs gain an `@line_column` suffix,
-  for example `token:Token.f@12_4`. When a type and a callable share an ID, the
-  type keeps the base ID.
+  for example `token:Token.f@12_4`. If Swift overloads in separate extension
+  files would get the same ID, Trailmark appends a number, as in
+  `Item:Item.update@2_4_2`. When a type and a callable share an ID, the type
+  keeps the base ID.
   Nested declarations inherit their owner's final positioned ID. JavaScript and
   TypeScript getter/setter bodies also retain distinct positioned callable IDs.
 - **Rust local items** keep their enclosing function in the ID, and repeated
@@ -439,6 +453,11 @@ Signature and implementation evidence can remain separate source nodes joined
 by `corresponds_to`; neither location is overwritten. Imported modules are
 resolved only within inspected sources, and explicit external imports remain
 module proxies. Language adapters establish binder scopes and declaration order.
+
+Parser annotations preserve each explicit contract clause and its source span.
+`Annotation.location` is optional. Snapshots and annotation queries omit that field
+for unlocated annotations. A source contract carries no `requirement` payload.
+See [Source contracts](python-api.md#source-contracts) for the supported parsers.
 
 Nested applications gain calls only when every enclosing callee resolves to an
 explicitly computational declaration with non-ghost argument positions. Unknown,

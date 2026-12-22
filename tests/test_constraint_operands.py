@@ -9,9 +9,9 @@ from pathlib import Path
 import pytest
 from tree_sitter_language_pack import get_parser
 
-from trailmark.models import CodeEdge, CodeUnit, EdgeKind, NodeKind, SourceLocation
+from trailmark.models import CodeEdge, CodeUnit, EdgeKind, NodeKind, ParseDiagnostic, SourceLocation
 from trailmark.parse import parse_file
-from trailmark.parsers._call_sites import collect_call_sites
+from trailmark.parsers._call_sites import _callee_receiver, collect_call_sites
 
 pytestmark = pytest.mark.mutation_fast
 
@@ -236,6 +236,23 @@ def _source_at(data: bytes, location: SourceLocation) -> bytes:
             None,
             _POSITIONAL,
         ),
+        (
+            "dafny",
+            "dfy",
+            "method Target(a:int, label:int) {} "
+            "method Caller() { Target(7, label /* key */ := /* value */ 9); }",
+            "Target(7, label /* key */ := /* value */ 9)",
+            None,
+            _NAMED,
+        ),
+        (
+            "solidity",
+            "sol",
+            "contract C { function run() external { thing.go(); } }",
+            "thing.go()",
+            "thing",
+            (),
+        ),
     ],
 )
 def test_explicit_operands_and_receivers_match_the_original_source(
@@ -311,6 +328,70 @@ def test_func_argument_groups_do_not_hide_or_invent_operands(
     (site,) = graph.call_sites.values()
     assert [argument.expression for argument in site.arguments] == expected
     assert "argument_syntax_unavailable" not in site.gaps
+
+
+def test_callee_receiver_unwraps_the_solidity_function_expression() -> None:
+    data = b"contract C { function run() external { thing.act(7); } }"
+    root = get_parser("solidity").parse(data).root_node
+    start = data.index(b"thing")
+    call = root.named_descendant_for_byte_range(start, start + len(b"thing.act(7)"))
+    assert call is not None
+    callee = call.child_by_field_name("function")
+    assert callee is not None
+    receiver = _callee_receiver(callee)
+    assert receiver is not None and receiver.text == b"thing"
+
+
+@pytest.mark.parametrize("missing", ["start", "end", "closing_paren"])
+def test_incomplete_call_spans_cannot_borrow_an_enclosing_invocation(
+    tmp_path: Path, missing: str
+) -> None:
+    path = tmp_path / "app.sol"
+    data = b"contract C { function run() external { thing.act(7); } }"
+    path.write_bytes(data)
+    graph = parse_file(str(path), "solidity", strict=True)
+    (edge,) = [e for e in graph.edges if e.kind == EdgeKind.CALLS]
+    span = edge.location
+    assert span is not None and span.end_col is not None
+    location = {
+        "start": replace(span, start_col=None),
+        "end": replace(span, end_col=None),
+        "closing_paren": replace(span, end_col=span.end_col - 1),
+    }[missing]
+    graph.call_sites.clear()
+    graph.edges = [replace(edge, location=location)]
+    root = get_parser("solidity").parse(data).root_node
+    collect_call_sites(root, str(path), graph, source=data)
+    (site,) = graph.call_sites.values()
+    assert site.execution == "unknown"
+    assert site.gaps == ("call_syntax_unavailable",)
+    assert site.syntax == "" and site.arguments == () and site.receiver is None
+
+
+@pytest.mark.parametrize(
+    ("kind", "same_file", "expected"),
+    [
+        ("syntax_error", True, True),
+        ("missing_syntax", True, True),
+        ("syntax_error", False, False),
+        ("unsupported_syntax", True, False),
+    ],
+)
+def test_clean_retry_preserves_only_its_own_syntax_errors(
+    tmp_path: Path, kind: str, same_file: bool, expected: bool
+) -> None:
+    path = tmp_path / "caller.py"
+    data = b"def run(): target(1)\n"
+    path.write_bytes(data)
+    graph = parse_file(str(path), "python", strict=True)
+    original = path if same_file else tmp_path / "other.py"
+    location = SourceLocation(str(original), 1, 1, 0, 1)
+    graph.parse_diagnostics.append(ParseDiagnostic("python", "python", location, kind, "test"))
+    graph.call_sites.clear()
+    root = get_parser("python").parse(data).root_node
+    collect_call_sites(root, str(path), graph, source=data)
+    (site,) = graph.call_sites.values()
+    assert ("source_parse_errors" in site.gaps) == expected
 
 
 def test_unsupported_statement_locations_preserve_an_explicit_arity_gap(tmp_path: Path) -> None:

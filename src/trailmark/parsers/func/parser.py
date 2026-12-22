@@ -17,6 +17,7 @@ from trailmark.parsers._common import (
     add_contains_edge,
     add_module_node,
     compute_complexity,
+    link_cross_file_calls,
     make_location,
     module_id_from_path,
     node_text,
@@ -56,26 +57,38 @@ class FuncParser:
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
-        graph = parse_directory(self.parse_file, "func", dir_path, _EXTENSIONS)
-        edges = []
-        for edge in graph.edges:
-            variant = dict(edge.attributes).get("func_variant")
-            candidates = [
-                unit.id
-                for unit in graph.nodes.values()
-                if unit.kind == NodeKind.FUNCTION and unit.name == variant
-            ]
-            if edge.kind == EdgeKind.CALLS and len(candidates) == 1:
-                edge = replace(
-                    edge,
-                    target_id=candidates[0],
-                    confidence=EdgeConfidence.CERTAIN
-                    if candidates[0].split(":")[0] == edge.source_id.split(":")[0]
-                    else EdgeConfidence.INFERRED,
-                )
-            edges.append(edge)
-        graph.edges[:] = edges
-        return graph
+        return parse_directory(
+            self.parse_file, "func", dir_path, _EXTENSIONS, link_calls=_link_calls
+        )
+
+
+def _link_calls(graph: CodeGraph) -> None:
+    """Prefer a specialized method, then the complete literal FunC identifier."""
+    link_cross_file_calls(graph)
+    functions: dict[str, list[str]] = {}
+    for unit in graph.nodes.values():
+        if unit.kind == NodeKind.FUNCTION:
+            functions.setdefault(unit.name, []).append(unit.id)
+    for index, edge in enumerate(graph.edges):
+        if edge.kind != EdgeKind.CALLS:
+            continue
+        attrs = dict(edge.attributes)
+        variant = attrs.get("func_variant")
+        candidates = functions.get(variant, []) if isinstance(variant, str) else []
+        literal = attrs.get("func_qualified")
+        if not candidates and isinstance(literal, str) and edge.target_id not in graph.nodes:
+            candidates = functions.get(literal, [])
+        if len(candidates) > 1 and edge.target_id not in candidates:
+            # Competing specialized methods also rule out a bare fallback.
+            graph.edges[index] = replace(
+                edge,
+                target_id=f"{edge.source_id}.$ambiguous{variant}" if variant else edge.target_id,
+                confidence=EdgeConfidence.UNCERTAIN,
+            )
+        elif len(candidates) == 1 and candidates[0] != edge.target_id:
+            graph.edges[index] = replace(
+                edge, target_id=candidates[0], confidence=EdgeConfidence.INFERRED
+            )
 
 
 def _visit_root(root: Node, file_path: str, module_id: str, graph: CodeGraph) -> None:
@@ -134,6 +147,11 @@ def _add_calls(
     for name, call in calls:
         attributes: tuple[tuple[str, str | bool], ...] = ()
         confidence = EdgeConfidence.CERTAIN
+        # A double colon belongs to the identifier itself (e.g. op::item).
+        # The shared call helper otherwise strips it as a namespace.
+        function = call.child_by_field_name("function")
+        if function is not None and function.type == "identifier":
+            name = node_text(function)
         if call.type == "method_call":
             method = call.child_by_field_name("method_name")
             name = node_text(method) if method is not None else name
@@ -157,7 +175,11 @@ def _add_calls(
             attributes = (("binding_blocked", True), ("binding_reason", "lexical_callable"))
             name = f"{func_id}.$binding.{name}"
             confidence = EdgeConfidence.UNCERTAIN
-        target = name if ":" in name else f"{module_id}:{name}"
+        target = f"{module_id}:{name}"
+        if confidence == EdgeConfidence.UNCERTAIN:
+            target = name
+        elif "::" in name:
+            attributes += (("func_qualified", name),)
         graph.edges.append(
             CodeEdge(
                 source_id=func_id,

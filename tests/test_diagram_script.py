@@ -456,6 +456,7 @@ class TestEmitDataFlow:
     def test_focus_uses_the_same_declaration_ranking_as_queries(self) -> None:
         units = [
             _make_node("mod:C.check", "C.check"),
+            CodeUnit("mod:check#specification", "check", NodeKind.SPECIFICATION, _LOC),
             CodeUnit(
                 id="proxy.unresolved:check",
                 name="check",
@@ -467,7 +468,13 @@ class TestEmitDataFlow:
         ]
         engine = QueryEngine.from_graph(CodeGraph(nodes={unit.id: unit for unit in units}))
         graph = json.loads(engine.to_json())
-        for reference in ("check", "C.check", "proxy.unresolved:check", "missing"):
+        for reference in (
+            "check",
+            "C.check",
+            "mod:check#specification",
+            "proxy.unresolved:check",
+            "missing",
+        ):
             expected = engine._store.find_node_id(reference)  # noqa: SLF001
             assert diagram._find_focus_node(graph, reference) == expected
         assert diagram._find_focus_node(graph, "check") == "mod:check"

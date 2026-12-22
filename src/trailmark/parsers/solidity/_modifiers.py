@@ -5,10 +5,12 @@ from dataclasses import replace
 from trailmark.models.edges import EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.parsers._common import link_cross_file_calls
+from trailmark.parsers.solidity._libraries import resolve_library_calls
 
 
 def link_calls(graph: CodeGraph) -> None:
     resolve_modifier_calls(graph)
+    resolve_library_calls(graph)
     link_cross_file_calls(graph)
 
 

@@ -15,6 +15,13 @@ from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import CodeUnit, NodeKind, SourceLocation
 from trailmark.parsers._common import make_location, source_path_key
 from trailmark.parsers._signatures import binding_profile, supports_binding
+from trailmark.parsers._solidity_syntax import call_receiver, callee_start
+from trailmark.parsers._swift_syntax import (
+    swift_arguments_owner,
+    swift_receiver,
+    swift_start,
+    trailing_closures,
+)
 
 _LISTS = frozenset(
     {
@@ -83,6 +90,14 @@ _IMPLICIT = frozenset(
 
 
 def _normalize_invocation(node: Node) -> Node:
+    # A WhyML infix application's function token sits between its two arguments.
+    if (
+        node.type == "operator"
+        and node.parent is not None
+        and node.parent.type == "binary_expression"
+        and node.parent.child_by_field_name("function") == node
+    ):
+        return node.parent
     if (
         node.type in _LISTS
         and node.parent is not None
@@ -130,6 +145,9 @@ _OPERAND_HANDLERS = {
 }
 
 
+_ARGUMENT_WRAPPERS = frozenset({"call_suffix", "constructor_suffix", "argument_part"})
+
+
 def _operand_container(node: Node) -> Node | None:
     container = (
         node.child_by_field_name("arguments")
@@ -139,16 +157,12 @@ def _operand_container(node: Node) -> Node | None:
     if container is not None:
         return container
     container = next((child for child in node.named_children if child.type in _LISTS), None)
-    wrappers = [
-        child for child in node.named_children if child.type in {"call_suffix", "argument_part"}
-    ]
+    wrappers = [child for child in node.named_children if child.type in _ARGUMENT_WRAPPERS]
     while wrappers and container is None:
         wrapper = wrappers.pop()
         container = next((child for child in wrapper.named_children if child.type in _LISTS), None)
         wrappers.extend(
-            child
-            for child in wrapper.named_children
-            if child.type in {"call_suffix", "argument_part"}
+            child for child in wrapper.named_children if child.type in _ARGUMENT_WRAPPERS
         )
     return container
 
@@ -292,6 +306,12 @@ def _julia_keyword(node: Node) -> tuple[Node, Node] | None:
 def _argument_label(node: Node) -> tuple[Node, Node] | None:
     if node.type == "assignment":
         return _julia_keyword(node)
+    if node.type == "actual_binding":
+        # Dafny admits both positional expressions and identifier := expression.
+        match [child for child in node.children if "comment" not in child.type]:
+            case [Node(type="identifier") as label, Node(type=":="), value]:
+                return label, value
+        return None
     if node.type in _LABELLED:
         label, value = _labelled_argument(node)
     elif node.type == "paren":
@@ -368,6 +388,22 @@ def _receiver(node: Node, path: str, data: bytes) -> CallArgument | None:
     return _argument(receiver, 0, path, data) if receiver is not None else None
 
 
+def _receiver_span(first: Node, last: Node, path: str, data: bytes) -> CallArgument:
+    text, raw = _source_text(data[first.start_byte : last.end_byte])
+    return CallArgument(
+        0,
+        text,
+        SourceLocation(
+            path,
+            first.start_point.row + 1,
+            last.end_point.row + 1,
+            first.start_point.column,
+            last.end_point.column,
+        ),
+        expression_bytes=raw,
+    )
+
+
 def _dart_prefix(node: Node, path: str, data: bytes) -> tuple[int, CallArgument | None]:
     """Recover a Dart invocation prefix split across sibling selectors."""
     selectors = {"selector", "unconditional_assignable_selector"}
@@ -390,20 +426,7 @@ def _dart_prefix(node: Node, path: str, data: bytes) -> tuple[int, CallArgument 
     if prefix[-1].type in selectors and not any(
         child.type == "argument_part" for child in prefix[-1].named_children
     ):
-        first, last = prefix[0], prefix[-2]
-        text, raw = _source_text(data[first.start_byte : last.end_byte])
-        receiver = CallArgument(
-            0,
-            text,
-            SourceLocation(
-                path,
-                first.start_point.row + 1,
-                last.end_point.row + 1,
-                first.start_point.column,
-                last.end_point.column,
-            ),
-            expression_bytes=raw,
-        )
+        receiver = _receiver_span(prefix[0], prefix[-2], path, data)
     return prefix[0].start_byte, receiver
 
 
@@ -506,9 +529,34 @@ def _dart_selector(node: Node) -> Node:
     return node
 
 
+def _prefixed_invocation(root: Node, location: SourceLocation, language: str) -> Node | None:
+    """Accept a shorter site only if the parser stripped an enclosing operator."""
+    if language not in {"solidity", "swift"}:
+        return None
+    row, col, end_row, end_col = _position(location)
+    if col is None or end_col is None:
+        return None
+    node = root.named_descendant_for_point_range((row, col), (end_row, end_col))
+    if node is None or node.type != "call_expression" or node.end_point != (end_row, end_col):
+        return None
+    first = swift_start(node) if language == "swift" else callee_start(node)
+    return node if first.start_point == (row, col) else None
+
+
 def _invocation_prefix(
     invocation: Node, language: str, path: str, data: bytes
 ) -> tuple[int, CallArgument | None, list[str]]:
+    if language == "swift" and invocation.type in {
+        "call_expression",
+        "consume_expression",
+        "comparison_expression",
+    }:
+        start = swift_start(invocation)
+        obj = swift_receiver(invocation)
+        return start.start_byte, _receiver_span(start, obj, path, data) if obj else None, []
+    if language == "solidity" and (obj := call_receiver(invocation)) is not None:
+        first = callee_start(obj)
+        return first.start_byte, _receiver_span(first, obj, path, data), []
     if language == "dart" and invocation.type == "selector":
         start, receiver = _dart_prefix(invocation, path, data)
         gaps = ["call_prefix_unavailable"] if start == invocation.start_byte else []
@@ -526,7 +574,19 @@ class _Invocation(NamedTuple):
 
 def _invocation_site(node: Node, language: str, path: str, data: bytes) -> _Invocation:
     node = _dart_selector(node) if language == "dart" else node
-    invocation, operands, known = _operands(node)
+    if language == "dafny":
+        # An allocation edge points to the type name. Its arguments belong to the RHS.
+        typed = node.parent if node.type == "qualified_name" else node
+        match typed:
+            case Node(type="named_type", parent=Node(type="rhs") as rhs):
+                node = rhs
+    if language == "solidity" and node.type == "expression" and len(node.named_children) == 1:
+        node = node.named_children[0]
+    if language == "swift":
+        _, operands, known = _operands(swift_arguments_owner(node))
+        invocation = node
+    else:
+        invocation, operands, known = _operands(node)
     start, receiver, gaps = _invocation_prefix(invocation, language, path, data)
     text, raw = _source_text(data[start : invocation.end_byte])
     if raw is not None:
@@ -538,6 +598,13 @@ def _invocation_site(node: Node, language: str, path: str, data: bytes) -> _Invo
             known = False
             break
         arguments.append(_argument(operand, index, path, data))
+    if language == "swift":
+        for closure, label in trailing_closures(node):
+            argument = _argument(closure, len(arguments), path, data)
+            if label is not None:
+                argument = replace(argument, kind="named", name=label)
+            arguments.append(argument)
+            known = True
     if not known:
         gaps.append("argument_syntax_unavailable")
     return _Invocation(text, raw, tuple(arguments), receiver, tuple(gaps))
@@ -550,6 +617,7 @@ def _call_site(
     data: bytes,
     *,
     root: Node,
+    source_has_errors: bool,
     path: str,
     digest: str,
     source_key: tuple[str, str],
@@ -559,6 +627,8 @@ def _call_site(
     location = edge.location or graph.nodes[edge.source_id].location
     execution = "deferred" if deferred else "call"
     node = syntax.get(_position(location))
+    if node is None:
+        node = _prefixed_invocation(root, location, language)
     if node is None:
         details = _Invocation(gaps=("call_syntax_unavailable",))
         execution = "deferred" if deferred else "unknown"
@@ -572,7 +642,7 @@ def _call_site(
                 any(arg.kind == "unpacked" for arg in details.arguments),
                 "unpacked_argument_mapping_unknown",
             ),
-            (root.has_error, "source_parse_errors"),
+            (source_has_errors, "source_parse_errors"),
         )
         if present
     ]
@@ -614,9 +684,24 @@ def collect_call_sites(
     wanted = {_position(edge.location) for edge in edges if edge.location is not None}
     syntax = _collect_syntax(root, graph, declarations, wanted, data)
     source_key = source_path_key(path, graph.root_path)
+    # A frontend can recover calls with a clean tree after recording diagnostics
+    # on the original bytes. Keep that evidence on the sites from this file.
+    source_has_errors = root.has_error or any(
+        diagnostic.location.file_path == path
+        and diagnostic.kind in {"syntax_error", "missing_syntax"}
+        for diagnostic in graph.parse_diagnostics
+    )
     for edge in edges:
         site = _call_site(
-            edge, graph, syntax, data, root=root, path=path, digest=digest, source_key=source_key
+            edge,
+            graph,
+            syntax,
+            data,
+            root=root,
+            source_has_errors=source_has_errors,
+            path=path,
+            digest=digest,
+            source_key=source_key,
         )
         if edge.kind == EdgeKind.REFERENCES:
             graph._parse_state.call_sites[site.id] = site

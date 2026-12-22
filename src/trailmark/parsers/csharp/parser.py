@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -98,17 +99,19 @@ class CSharpParser:
     def parse_file(self, file_path: str) -> CodeGraph:
         """Parse a single C# file into a CodeGraph."""
         source = Path(file_path).read_bytes()
-        tree = self._parser.parse(source)
+        root = self._parser.parse(source).root_node
         graph = CodeGraph(language="csharp", root_path=file_path)
         module_id = module_id_from_path(file_path)
+        add_module_node(root, file_path, module_id, graph)
+        root = _recover_conditional_fragments(self._parser, source, root)
         with callable_scope(graph):
-            _visit_module(tree.root_node, file_path, module_id, graph)
-        record_global_usings(tree.root_node, module_id, graph)
+            _visit_module(root, file_path, module_id, graph)
+        record_global_usings(root, module_id, graph)
         bind_lexical_calls(graph)
         _bind_constructors(graph)
         bind_static_calls(graph)
         resolve_optional_overloads(graph)
-        collect_source_evidence(tree.root_node, file_path, graph, source=source)
+        collect_source_evidence(root, file_path, graph, source=source)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
@@ -120,6 +123,64 @@ class CSharpParser:
             _EXTENSIONS,
             link_calls=link_calls,
         )
+
+
+def _recover_conditional_fragments(parser: Parser, source: bytes, root: Node) -> Node:
+    """Retry a broken enum or statement without moving or discarding the guarded code."""
+    if not root.has_error or b"#if" not in source:
+        return root
+    # Some grammars lose the remainder of the class at an optional 'else'.
+    # The error can land on the following 'else', outside the guard itself.
+    edits = []
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        if node.type != "preproc_if":
+            pending.extend(
+                child
+                for child in node.named_children
+                if child.has_error or child.type == "preproc_if"
+            )
+            continue
+        parent = node.parent
+        if parent is None or parent.type not in {
+            "block",
+            "switch_section",
+            "enum_member_declaration_list",
+        }:
+            continue
+        if node.child_count < 3:
+            continue
+        condition = node.child_by_field_name("condition")
+        opening, closing = node.children[0], node.children[-1]
+        if (
+            condition is None
+            or condition.type != "identifier"
+            or condition.is_missing
+            or opening.type != "#if"
+            or closing.type != "#endif"
+            or closing.is_missing
+            or opening.start_point.row != condition.end_point.row
+        ):
+            continue
+        # Never join alternative branches or edit the contents of a nested guard.
+        body = source[condition.end_byte : closing.start_byte]
+        if b"#" in body or b"\n" not in body or body.partition(b"\n")[0].strip():
+            continue
+        if parent.type != "enum_member_declaration_list" and not re.search(
+            rb"\A(?:else|case|default)\b|\belse\Z", body.strip()
+        ):
+            continue
+        edits.extend(
+            ((opening.start_byte, condition.end_byte), (closing.start_byte, closing.end_byte))
+        )
+    if not edits:
+        return root
+    masked = bytearray(source)
+    for start, end in edits:
+        masked[start:end] = b" " * (end - start)
+    candidate = parser.parse(bytes(masked)).root_node
+    return root if candidate.has_error else candidate
 
 
 def _visit_module(
@@ -136,7 +197,6 @@ def _visit_module(
     walking and route subsequent children through ``_visit_ns_child``,
     mirroring what ``_extract_namespace`` does with a braced body.
     """
-    add_module_node(root, file_path, module_id, graph)
     ns_id = None
     for child in root.children:
         if child.type == "file_scoped_namespace_declaration":
@@ -392,6 +452,17 @@ def _extract_function(
                 and any(c.type == "modifier" and node_text(c) == "static" for c in node.children)
                 else ()
             ),
+            *(
+                (("csharp_private", True),)
+                if node.type == "method_declaration"
+                and class_id is not None
+                and graph.nodes[class_id].kind == NodeKind.CLASS
+                and not any(
+                    c.type == "modifier" and node_text(c) in {"public", "protected", "internal"}
+                    for c in node.children
+                )
+                else ()
+            ),
             *signature_attributes(node),
         ),
     )
@@ -536,6 +607,7 @@ def _add_call_edges(
     graph: CodeGraph,
 ) -> None:
     """Add CALLS edges for each collected call."""
+    has_bases = class_id is not None and "csharp_bases" in dict(graph.nodes[class_id].attributes)
     for call_name, call_node in calls:
         if call_node.type == "object_creation_expression":
             alias, imports = _constructor_type_barriers(call_node, call_name.split(".", 1)[0])
@@ -579,7 +651,10 @@ def _add_call_edges(
             call_node,
             graph=graph,
         )
-        metadata = (*call_attributes(edge, call_node, graph), *argument_attributes(call_node))
+        metadata = (
+            *call_attributes(edge, call_node, graph),
+            *argument_attributes(call_node, has_bases=has_bases),
+        )
         graph.edges.append(replace(edge, attributes=(*edge.attributes, *metadata)))
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -29,6 +30,7 @@ from trailmark.parsers._common import (
     node_text,
     parse_directory,
 )
+from trailmark.parsers._contracts import add_contract
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._walk import walk_owned
 from trailmark.tree_sitter_custom.move import language
@@ -69,9 +71,14 @@ class MoveParser:
         graph = CodeGraph(language="move", root_path=file_path)
         module = module_id_from_path(file_path)
         add_module_node(root, file_path, module, graph)
-        for declaration in root.named_children:
-            if declaration.type == "module_definition":
-                _module(declaration, module, file_path, graph)
+        modules = [n for n in root.named_children if n.type == "module_definition"]
+        counts = Counter(
+            node_text(identity)
+            for n in modules
+            if (identity := n.child_by_field_name("module_identity")) is not None
+        )
+        for declaration in modules:
+            _module(declaration, module, file_path, graph, counts)
         _link_calls(graph)
         collect_source_evidence(root, file_path, graph)
         return graph
@@ -82,7 +89,7 @@ class MoveParser:
         return graph
 
 
-def _module(node: Node, module: str, path: str, graph: CodeGraph) -> None:
+def _module(node: Node, module: str, path: str, graph: CodeGraph, counts: Counter[str]) -> None:
     identity = node.child_by_field_name("module_identity")
     body = node.child_by_field_name("module_body")
     if identity is None or body is None:
@@ -101,11 +108,46 @@ def _module(node: Node, module: str, path: str, graph: CodeGraph) -> None:
     context = _Module(
         owner=owner, logical=logical, imports=imports, modules=modules, path=path, graph=graph
     )
+    specs = []
     for item in body.named_children:
         if item.type in _FUNCTIONS:
             _function(item, context)
         elif item.type in {"struct_definition", "native_struct_definition", "enum_definition"}:
             _type(item, context)
+        elif item.type == "spec_block":
+            specs.append(item)
+    if specs and counts[logical] == 1 and not identity.has_error:
+        _module_contracts(body, specs, context)
+
+
+def _module_contracts(body: Node, specs: list[Node], context: _Module) -> None:
+    """A named module-level spec can precede its function or name a type instead."""
+    declarations: dict[str, Node | None] = {}
+    for item in body.named_children:
+        name = item.child_by_field_name("name")
+        if name is not None:
+            key = node_text(name)
+            declarations[key] = item if key not in declarations else None
+    for spec in specs:
+        target = spec.child_by_field_name("target")
+        conditions = spec.child_by_field_name("body")
+        if spec.has_error or target is None or target.type != "identifier" or conditions is None:
+            continue
+        key = node_text(target)
+        declaration = declarations.get(key)
+        if (
+            declaration is None
+            or declaration.type not in {"function_definition", "native_function_definition"}
+            or declaration.has_error
+        ):
+            continue
+        owner = f"{context.owner}:{key}"
+        unit = context.graph.nodes.get(owner)
+        if unit is None or unit.location != make_location(declaration, context.path):
+            continue
+        for clause in conditions.named_children:
+            if clause.type == "spec_condition":
+                add_contract(context.graph, owner, clause, context.path)
 
 
 def _imports(
@@ -239,6 +281,9 @@ def _body(body: Node | None, path: str) -> tuple[list[BranchInfo], list[tuple[No
     pending = [(body, False)] if body is not None else []
     while pending:
         node, broken = pending.pop()
+        # Inline specifications describe proof obligations, not runtime invocations.
+        if node.type == "spec_block":
+            continue
         broken = broken or node.type == "ERROR"
         if node.type in {
             "if_expression",

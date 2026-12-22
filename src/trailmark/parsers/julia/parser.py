@@ -52,6 +52,31 @@ class _Function:
     return_type: TypeRef | None = None
     binding_names: tuple[str, ...] = ()
     receiver: Parameter | None = None
+    arities: range | None = None
+
+
+def _positionals(arguments: Node | None) -> list[Node] | None:
+    """Count only plain positional lists. Keywords and splats require binding."""
+    if arguments is None or any(c.type in {";", "splat_expression"} for c in arguments.children):
+        return None
+    return [c for c in arguments.named_children if not c.is_extra]
+
+
+def _method_arities(arguments: Node | None) -> range | None:
+    items = _positionals(arguments)
+    if items is None or any("Vararg" in node_text(item) for item in items):
+        return None
+    required = sum(item.type != "assignment" for item in items)
+    return range(required, len(items) + 1)
+
+
+def _positional_count(call: Node) -> int | None:
+    if first_child_type(call, {"do_clause"}) is not None:
+        return None
+    items = _positionals(first_child_type(call, {"argument_list"}))
+    if items is None or any(item.type == "assignment" for item in items):
+        return None
+    return len(items)
 
 
 def _parameters(
@@ -168,7 +193,15 @@ def _definition(node: Node) -> _Function | None:
             (receiver.name, *bindings),
             receiver,
         )
-    return _Function(node_text(callee), params, body, defaults, return_type, bindings)
+    return _Function(
+        node_text(callee),
+        params,
+        body,
+        defaults,
+        return_type,
+        bindings,
+        arities=_method_arities(arguments),
+    )
 
 
 def _inbounds_sites(root: Node) -> frozenset[int]:
@@ -319,6 +352,7 @@ class JuliaParser:
         bindings: dict[tuple[str, str], list[str | None]] = defaultdict(list)
         parents: dict[str, str] = {}
         definition_ends: dict[str, int] = {}
+        method_arities: dict[str, range] = {}
         calls: list[tuple[str, str, Node]] = []
         includes: list[tuple[str, str, str, Node]] = []
         writes: list[tuple[str, str]] = []
@@ -408,6 +442,8 @@ class JuliaParser:
                 add_contains_edge(graph, receiver_owner, ident)
                 parents[ident] = owner
                 definition_ends[ident] = node.end_byte
+                if definition.arities is not None:
+                    method_arities[ident] = definition.arities
                 if definition.receiver is None and not definition.name.startswith("<lambda>"):
                     bindings[owner, definition.name].append(ident)
                     if not _definite(node, roots, inbounds):
@@ -568,6 +604,14 @@ class JuliaParser:
                     if candidates:
                         break
                     current = parents.get(current, "")
+            # Filter incompatible arities without guessing between type overloads.
+            # Shadowing, conditional declarations and unknown signatures block this.
+            if candidates and all(c in method_arities for c in candidates):
+                count = _positional_count(call)
+                if count is not None:
+                    candidates = [
+                        c for c in candidates if c is not None and count in method_arities[c]
+                    ]
             target = (
                 candidates[0]
                 if not mutated

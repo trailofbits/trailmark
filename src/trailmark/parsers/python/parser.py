@@ -6,13 +6,17 @@ from collections import defaultdict
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from tree_sitter import Node, Parser
 from tree_sitter_language_pack import get_language
 
-from trailmark.analysis._python_decorators import expression_bindings, imported_callees
+from trailmark.analysis._python_decorators import (
+    ImportEvidence,
+    expression_bindings,
+    imported_callees,
+)
 from trailmark.models.diagnostics import ParseDiagnostic
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
@@ -38,6 +42,9 @@ from trailmark.parsers._common import (
     module_id_from_path,
     node_text,
     parse_directory,
+    planned_root,
+    planned_source,
+    source_path_key,
 )
 from trailmark.parsers._declarations import add_callable, callable_scope, prepare_call_bindings
 from trailmark.parsers._evidence import collect_source_evidence
@@ -76,6 +83,19 @@ _CALLABLE_BOUNDARIES = frozenset({"function_definition", "class_definition"})
 _IMPORT_STATEMENTS = frozenset({"import_statement", "import_from_statement"})
 
 
+@dataclass
+class _DirectoryImports:
+    """File-local evidence retained until the directory's modules are linked."""
+
+    overrides: dict[str, dict[str, str | None]] = field(default_factory=dict)
+    explicit: dict[SourceLocation, str] = field(default_factory=dict)
+
+
+_DIRECTORY_IMPORTS: ContextVar[_DirectoryImports | None] = ContextVar(
+    "_PYTHON_DIRECTORY_IMPORTS", default=None
+)
+
+
 class PythonParser:
     """Parses Python source files into CodeGraph using tree-sitter."""
 
@@ -104,13 +124,17 @@ class PythonParser:
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
         """Parse all .py files under dir_path into a merged graph."""
-        return parse_directory(
-            self.parse_file,
-            "python",
-            dir_path,
-            _EXTENSIONS,
-            link_calls=_link_python_imports,
-        )
+        token = _DIRECTORY_IMPORTS.set(_DirectoryImports())
+        try:
+            return parse_directory(
+                self.parse_file,
+                "python",
+                dir_path,
+                _EXTENSIONS,
+                link_calls=_link_python_imports,
+            )
+        finally:
+            _DIRECTORY_IMPORTS.reset(token)
 
 
 def _visit_module(
@@ -249,7 +273,8 @@ def _bind_bases(root: Node, path: str, module_id: str, graph: CodeGraph) -> None
         attributes = edge.attributes
         confidence = EdgeConfidence.UNCERTAIN
         if value.binding in {"import_module", "import_name"} and value.path:
-            target = _absolute_import(value.path, module_id, path) or target
+            target = _absolute_import(value.path, module_id, path) or value.path
+            _remember_import(edge.location, value.imported_module, module_id, path)
             attributes = (*attributes, ("import_binding", True))
             confidence = EdgeConfidence.INFERRED
         elif value.node is not None and value.node.type == "class_definition":
@@ -672,14 +697,28 @@ def _annotation_diagnostics(root: Node, path: str, graph: CodeGraph) -> None:
             )
 
 
+def _root_package() -> str:
+    """Only a selected Python initializer makes the analysis root a package."""
+    root = planned_root()
+    if root is None:
+        return ""
+    selected = planned_source(str(root / "__init__.py"))
+    return root.name if selected and selected[1] == "python" else ""
+
+
 def _absolute_import(name: str, module_id: str, file_path: str) -> str:
     if not name.startswith("."):
         return name
     suffix = name.lstrip(".")
     level = len(name) - len(suffix)
-    parts = module_id.split(".")
-    package = parts if Path(file_path).stem == "__init__" else parts[:-1]
-    if not package or level > len(package):
+    root_package = _root_package()
+    if root_package:
+        relative = Path(source_path_key(file_path, file_path)[1])
+        package = [root_package, *relative.parts[:-1]]
+    else:
+        parts = module_id.split(".")
+        package = parts if Path(file_path).stem == "__init__" else parts[:-1]
+    if level > len(package):
         return ""
     prefix = package[: len(package) + 1 - level]
     return ".".join((*prefix, suffix)) if suffix else ".".join(prefix)
@@ -705,6 +744,9 @@ def _record_imports(
             for name in node.children_by_field_name("name")
         ]
         attributes = (("python_import", True), *_cross_root_import_attributes(raw_module))
+        location = make_location(node, file_path)
+        if module is not None:
+            _remember_import(location, raw_module, module_id, file_path)
         for name in ([prefix] if prefix else []) + [
             f"{prefix}.{name}" if prefix else name for name in names
         ]:
@@ -714,7 +756,7 @@ def _record_imports(
                     name,
                     EdgeKind.IMPORTS,
                     EdgeConfidence.INFERRED,
-                    location=make_location(node, file_path),
+                    location=location,
                     attributes=attributes,
                 )
             )
@@ -836,17 +878,72 @@ def _cross_root_call_target(
     return targets[0] if len(targets) == 1 else None
 
 
+def _local_modules(graph: CodeGraph) -> dict[str, str | None]:
+    """Map Python import names to graph IDs, including disambiguated filenames."""
+    package = _root_package()
+    modules: dict[str, str | None] = {}
+    for unit in graph.nodes.values():
+        if unit.kind != NodeKind.MODULE:
+            continue
+        relative = Path(source_path_key(unit.location.file_path, graph.root_path)[1])
+        path = relative.parent if relative.name == "__init__.py" else relative.with_suffix("")
+        if any("." in part for part in path.parts):
+            continue
+        name = ".".join((package, *path.parts) if package else path.parts)
+        modules[name] = None if name in modules else unit.id
+    return modules
+
+
+def _remember_import(
+    location: SourceLocation, imported_module: str, module_id: str, file_path: str
+) -> None:
+    directory = _DIRECTORY_IMPORTS.get()
+    if directory is not None and imported_module:
+        directory.explicit[location] = _absolute_import(imported_module, module_id, file_path)
+
+
+def _visible_modules(
+    edge: CodeEdge, modules: dict[str, str | None], graph: CodeGraph
+) -> Iterator[tuple[str, str]]:
+    """Distinguish explicit submodule imports from lookups of package attributes."""
+    directory = _DIRECTORY_IMPORTS.get()
+    explicit = directory.explicit.get(edge.location, "") if directory and edge.location else ""
+    if edge.kind == EdgeKind.IMPORTS and not explicit:
+        # A plain import names the full module, even if it also has a local alias.
+        explicit = edge.target_id
+    for name, member in _import_prefixes(edge.target_id):
+        if name not in modules:
+            continue
+        module = modules[name]
+        if module is None:
+            return
+        if not member or explicit.startswith(name + "."):
+            yield module, ""
+            continue
+        attribute = member.partition(".")[0]
+        overrides = directory.overrides.get(module, {}) if directory else {}
+        if attribute in overrides:
+            yield module, ""
+            if overrides[attribute] != f"{name}.{attribute}":
+                return
+            continue
+        yield module, member
+        if f"{module}:{attribute}" in graph.nodes:
+            return
+
+
 def _link_python_imports(graph: CodeGraph) -> None:
     """Resolve only imported paths with a unique Python source candidate."""
     from trailmark.parsers._common import link_cross_file_calls
 
+    modules = _local_modules(graph)
     linked = []
     for edge in graph.edges:
         attributes = dict(edge.attributes)
         if attributes.get("import_binding"):
             candidates = [
                 f"{module}:{member}"
-                for module, member in _import_prefixes(edge.target_id)
+                for module, member in _visible_modules(edge, modules, graph)
                 if member
             ]
             targets = [target for target in candidates if target in graph.nodes]
@@ -854,9 +951,8 @@ def _link_python_imports(graph: CodeGraph) -> None:
                 edge = replace(edge, target_id=targets[0])
         elif attributes.get("python_import"):
             local = _without_pending_import(edge) if attributes.get(_CROSS_ROOT_IMPORT) else edge
-            for target, _ in _import_prefixes(edge.target_id):
-                unit = graph.nodes.get(target)
-                if unit is not None and unit.kind == NodeKind.MODULE and target != edge.source_id:
+            for target, _ in _visible_modules(edge, modules, graph):
+                if target != edge.source_id:
                     linked.append(replace(local, target_id=target))
             if attributes.get(_CROSS_ROOT_IMPORT):
                 linked.append(edge)
@@ -875,7 +971,14 @@ def _bind_complete_calls(
 ) -> None:
     """Bind each call once after all file-local definitions are extracted."""
     prepare_call_bindings(graph)
-    imported = imported_callees(root, file_path, list(calls.values()))
+    directory = _DIRECTORY_IMPORTS.get()
+    evidence = ImportEvidence() if directory is not None else None
+    imported = imported_callees(root, file_path, list(calls.values()), evidence=evidence)
+    if directory is not None and evidence is not None and evidence.overrides:
+        directory.overrides[module_id] = {
+            name: _absolute_import(target, module_id, file_path) if target else None
+            for name, target in evidence.overrides.items()
+        }
     eager = [
         calls[edge.location].child_by_field_name("function")
         for edge in graph.edges
@@ -890,8 +993,10 @@ def _bind_complete_calls(
         call = calls.get(edge.location) if edge.kind == EdgeKind.CALLS else None
         if call is not None:
             imported_path = imported.get(call, "")
-            target = _absolute_import(imported_path, module_id, file_path)
+            target = _absolute_import(imported_path, module_id, file_path) or imported_path
             if target:
+                if evidence is not None and edge.location is not None:
+                    _remember_import(edge.location, evidence.modules[call], module_id, file_path)
                 edge = replace(
                     edge,
                     target_id=target,

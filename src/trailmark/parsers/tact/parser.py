@@ -9,7 +9,8 @@ from tree_sitter_language_pack import get_language
 
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
-from trailmark.models.nodes import CodeUnit, NodeKind, Parameter, TypeRef
+from trailmark.models.nodes import Attribute, CodeUnit, NodeKind, Parameter, TypeRef
+from trailmark.parsers._binding_index import binding_scope
 from trailmark.parsers._common import (
     add_contains_edge,
     add_module_node,
@@ -26,6 +27,7 @@ from trailmark.parsers._simple import (
     first_child_type,
     named_children,
 )
+from trailmark.parsers.tact._calls import link_calls, receiver_attributes
 
 _EXTENSIONS = (".tact",)
 _BRANCH_TYPES = frozenset({"if_statement"})
@@ -55,6 +57,12 @@ class TactParser:
         self._parser = Parser(get_language("tact"))
 
     def parse_file(self, file_path: str) -> CodeGraph:
+        graph = self._parse(file_path)
+        link_calls(graph)
+        return graph
+
+    @binding_scope
+    def _parse(self, file_path: str) -> CodeGraph:
         source = Path(file_path).read_bytes()
         tree = self._parser.parse(source)
         graph = CodeGraph(language="tact", root_path=file_path)
@@ -64,7 +72,7 @@ class TactParser:
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
-        return parse_directory(self.parse_file, "tact", dir_path, _EXTENSIONS)
+        return parse_directory(self._parse, "tact", dir_path, _EXTENSIONS, link_calls=link_calls)
 
 
 def _visit_root(root: Node, file_path: str, module_id: str, graph: CodeGraph) -> None:
@@ -150,18 +158,35 @@ def _extract_function(
         branch_types=_BRANCH_TYPES,
         call_types=_CALL_TYPES,
     )
+    parameters = _parameters(node)
+    attributes: list[Attribute] = [("tact_role", base_name)]
+    if (native := node.child_by_field_name("func_name")) is not None:
+        attributes.append(("tact_native_name", node_text(native)))
+    if node.type == "storage_function" and body is None:
+        attributes.append(("tact_abstract", True))
+    modifiers = node.child_by_field_name("attributes")
+    extension = None
+    if modifiers is not None and any(c.type == "extends" for c in modifiers.children):
+        if (
+            not node.has_error
+            and parameters
+            and parameters[0].name == "self"
+            and parameters[0].type_ref is not None
+        ):
+            extension = parameters[0].type_ref.name
+        attributes.append(("tact_extension", extension or ""))
     graph.nodes[func_id] = CodeUnit(
         id=func_id,
         name=name,
         kind=NodeKind.METHOD if container_id != module_id else NodeKind.FUNCTION,
         location=make_location(node, file_path),
-        parameters=_parameters(node),
+        parameters=parameters,
         return_type=TypeRef(node_text(result))
         if (result := node.child_by_field_name("result")) is not None
         else None,
         cyclomatic_complexity=compute_complexity(branches),
         branches=tuple(branches),
-        attributes=(("tact_role", base_name),),
+        attributes=tuple(attributes),
     )
     add_contains_edge(graph, container_id, func_id)
     for _, site in calls:
@@ -171,12 +196,19 @@ def _extract_function(
         if site.type == "static_call_expression":
             target = f"{module_id}:{name}"
             confidence = EdgeConfidence.CERTAIN
-        elif receiver is not None and receiver.type == "self":
+        elif receiver is not None and receiver.type == "self" and container_id != module_id:
             target = f"{container_id}.{name}"
             confidence = EdgeConfidence.CERTAIN
         else:
             target = f"{node_text(receiver) if receiver is not None else '?'}.{name}"
             confidence = EdgeConfidence.UNCERTAIN
+        extra = receiver_attributes(site, receiver, extension, _FUNCTION_TYPES)
+        if not extra:
+            # An incomplete argument list cannot distinguish a global from a
+            # same-named extension, even if the local declaration ID exists.
+            target = f"{func_id}.<incomplete>.{name}"
+            confidence = EdgeConfidence.UNCERTAIN
+            extra = (("syntax_error_context", True),)
         graph.edges.append(
             CodeEdge(
                 func_id,
@@ -184,7 +216,7 @@ def _extract_function(
                 EdgeKind.CALLS,
                 confidence=confidence,
                 location=make_location(site, file_path),
-                attributes=(("binding_blocked", confidence == EdgeConfidence.UNCERTAIN),),
+                attributes=(("binding_blocked", confidence == EdgeConfidence.UNCERTAIN), *extra),
             )
         )
 
@@ -198,7 +230,8 @@ def _function_name(node: Node) -> str:
         return "bounced"
     if node.type == "external_function":
         return "external"
-    return child_text(node, frozenset({"identifier", "func_identifier"})) or node.type
+    name = node.child_by_field_name("name")
+    return node_text(name) if name is not None else node.type
 
 
 def _unique_function_id(

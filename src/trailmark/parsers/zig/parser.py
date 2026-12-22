@@ -76,12 +76,15 @@ class _Extractor:
         self.parents: dict[str, str] = {}
         self.bodies: list[tuple[str, str, Node]] = []
         self.bindings: dict[str, set[str]] = {}
+        self.this_aliases: dict[str, set[str]] = {}
+        self.duplicates: set[str] = set()
 
     def child_id(self, owner: str, name: str) -> str:
         return f"{owner}:{name}" if owner == self.module else f"{owner}.{name}"
 
     def declarations(self, root: Node, owner: str) -> None:
         self.bindings[owner] = set()
+        self.this_aliases[owner] = set()
         for decl in root.named_children:
             if decl.type == "function_declaration":
                 self.function(decl, owner)
@@ -90,7 +93,16 @@ class _Extractor:
                 if name_node is None:
                     continue
                 name = _identifier(node_text(name_node))
+                if name in self.bindings[owner] or self.child_id(owner, name) in self.graph.nodes:
+                    self.duplicates.add(self.child_id(owner, name))
                 self.bindings[owner].add(name)
+                if (
+                    not decl.has_error
+                    and any(child.type == "const" for child in decl.children)
+                    and decl.named_children[-1].type == "builtin_function"
+                    and decl.named_children[-1].text == b"@This()"
+                ):
+                    self.this_aliases[owner].add(name)
                 # Only an immediate initializer container, not a container returned
                 # by a function or a comptime expression, owns this declaration.
                 container = first_child_type(
@@ -127,6 +139,8 @@ class _Extractor:
             return
         name = _identifier(node_text(name_node))
         ident = self.child_id(owner, name)
+        if ident in self.graph.nodes or name in self.bindings[owner]:
+            self.duplicates.add(ident)
         params_node = first_child_type(decl, {"parameters"})
         parameters: list[Parameter] = []
         if params_node is not None:
@@ -225,10 +239,39 @@ class _Extractor:
                 return None, False
             scope = self.parents[scope]
 
+    def this_member(
+        self, call: Node, owner: str, receiver: _Receiver | None, aliases: set[str]
+    ) -> str | None:
+        """Only a direct member of this exact @This() container can match."""
+        function = call.child_by_field_name("function")
+        if function is None or function.type != "field_expression":
+            return None
+        obj = function.child_by_field_name("object")
+        member = function.child_by_field_name("member")
+        if obj is None or obj.type != "identifier" or member is None:
+            return None
+        name = _identifier(node_text(obj))
+        if name not in aliases and (receiver is None or name != receiver.name):
+            return None
+        target = self.child_id(owner, _identifier(node_text(member)))
+        unit = self.graph.nodes.get(target)
+        if (
+            target in self.duplicates
+            or unit is None
+            or unit.kind not in {NodeKind.FUNCTION, NodeKind.METHOD}
+        ):
+            return None
+        if receiver is not None and name == receiver.name:
+            expected = _this_parameter(unit.parameters, aliases)
+            if expected is None or (expected.mutable and not receiver.mutable):
+                return None
+        return target
+
     def calls(self) -> None:
         for ident, owner, body in self.bodies:
             self.imports(body)
-            shadows = {p.name for p in self.graph.nodes[ident].parameters}
+            parameters = self.graph.nodes[ident].parameters
+            shadows: set[str] = set()
             # Without flow/type evaluation, any local binding or capture of a
             # name makes calls through that name uncertain throughout the body.
             for node in _body_nodes(body):
@@ -246,8 +289,19 @@ class _Extractor:
                         for n in descendants(node)
                         if n.type == "identifier"
                     )
+            aliases = {
+                name
+                for name in self.this_aliases[owner]
+                if self.child_id(owner, name) not in self.duplicates
+            }
+            aliases.difference_update(shadows)
+            aliases.difference_update(p.name for p in parameters)
+            receiver = _this_parameter(parameters, aliases)
+            if receiver is not None and receiver.name in shadows:
+                receiver = None
+            shadows.update(p.name for p in parameters)
             recovery = body.has_error
-            local_types = _local_types(body, self.graph.nodes[ident].parameters)
+            local_types = _local_types(body, parameters)
             for node in _body_nodes(body):
                 if node.type != "arguments" or node.parent is None:
                     continue
@@ -255,6 +309,10 @@ class _Extractor:
                 raw = node_text(parent)[: node.start_byte - parent.start_byte].strip()
                 typed = _typed_callee(parent, local_types)
                 target, bound = self.resolve(typed or raw, owner, shadows)
+                if target is None and aliases:
+                    target = self.this_member(parent, owner, receiver, aliases)
+                    if target is not None:
+                        typed = target
                 if recovery:
                     target, bound = None, True
                 # Dotted identities prevent the directory heuristic from binding
@@ -281,6 +339,22 @@ class _Extractor:
                         ),
                     )
                 )
+
+
+@dataclasses.dataclass(frozen=True)
+class _Receiver:
+    name: str
+    mutable: bool
+
+
+def _this_parameter(parameters: tuple[Parameter, ...], aliases: set[str]) -> _Receiver | None:
+    if not aliases or not parameters or parameters[0].type_ref is None:
+        return None
+    raw = parameters[0].type_ref.name
+    name = re.sub(r"^\*\s*(?:const\s+)?", "", raw).strip()
+    if _identifier(name) not in aliases or parameters[0].name == "_":
+        return None
+    return _Receiver(parameters[0].name, raw.startswith("*") and raw[1:].lstrip() == name)
 
 
 def _body_nodes(body: Node) -> Iterator[Node]:

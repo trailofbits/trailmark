@@ -37,7 +37,9 @@ from trailmark.parsers._declarations import (
     resolve_local_method_calls,
 )
 from trailmark.parsers._evidence import collect_source_evidence
+from trailmark.parsers._solidity_syntax import callee_start
 from trailmark.parsers._walk import walk_owned
+from trailmark.parsers.solidity._libraries import mark_library_calls, resolve_library_calls
 from trailmark.parsers.solidity._modifiers import link_calls, resolve_modifier_calls
 from trailmark.parsers.solidity._state import (
     StorageTypes,
@@ -96,6 +98,8 @@ class SolidityParser:
         resolve_local_method_calls(graph)
         resolve_inherited_method_calls(graph)
         resolve_modifier_calls(graph)
+        mark_library_calls(tree.root_node, file_path, module_id, graph)
+        resolve_library_calls(graph)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
         return graph
 
@@ -415,6 +419,11 @@ def _function_attributes(
             attributes.append(("solidity_override", "true"))
     if container_kind is not None:
         attributes.append(("solidity_container_kind", container_kind.value))
+    if container_kind == NodeKind.LIBRARY:
+        # Unnamed parameters are omitted from the public named-parameter list.
+        parameters = [c for c in node.named_children if c.type == "parameter"]
+        if any(p.child_by_field_name("name") is None for p in parameters):
+            attributes.append(("solidity_arity", str(len(parameters))))
     return tuple(attributes)
 
 
@@ -507,7 +516,7 @@ def _add_call_edges(
         location = make_location(call_node, file_path)
         function = call_node.child_by_field_name("function")
         if function is not None:
-            start = _callee_start(function)
+            start = callee_start(function)
             if start.start_byte > function.start_byte:
                 # The pinned grammar can put a comparison's left operand inside
                 # a receiver. Keep only the actual callee, without reparsing text.
@@ -537,25 +546,6 @@ def _add_call_edges(
             else (),
         )
         graph.edges.append(edge if modifier else guard_call(edge, call_node, graph=graph))
-
-
-def _callee_start(node: Node) -> Node:
-    """Recover a receiver's start through unparenthesized grammar prefixes."""
-    while True:
-        if node.type == "expression" and len(node.named_children) == 1:
-            child = node.named_children[0]
-        elif node.type in {"member_expression", "binary_expression", "call_expression"}:
-            field = {
-                "member_expression": "object",
-                "binary_expression": "right",
-                "call_expression": "function",
-            }[node.type]
-            child = node.child_by_field_name(field)
-        else:
-            return node
-        if child is None:
-            return node
-        node = child
 
 
 def _call_confidence(call_name: str) -> EdgeConfidence:

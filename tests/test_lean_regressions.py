@@ -24,6 +24,68 @@ def _targets(graph: CodeGraph, owner: str, kind: EdgeKind = EdgeKind.REFERENCES)
 
 
 @pytest.mark.mutation_fast
+@pytest.mark.parametrize("annotation", ["@[inline] ", "/-- Auxiliary. -/\n  @[specialize]\n  "])
+def test_attributed_where_helper_shadows_only_within_owner(tmp_path: Path, annotation: str) -> None:
+    graph = _parse(
+        tmp_path,
+        "def go (n : Nat) := n\n"
+        "def count (n : Nat) : Nat := go n where\n"
+        f"  {annotation}go : Nat -> Nat\n"
+        "  | 0 => 0\n"
+        "  | n+1 => go n\n"
+        "def outside (x : Nat) := go x\n",
+    )
+    assert {
+        (e.source_id, e.target_id)
+        for e in graph.edges
+        if e.kind == EdgeKind.CALLS and not dict(e.attributes).get("deferred")
+    } == {
+        ("Sample:count", "Sample:count.go"),
+        ("Sample:count.go", "Sample:count.go"),
+        ("Sample:outside", "Sample:go"),
+    }
+    engine = QueryEngine.from_graph(graph)
+    restored = QueryEngine.from_snapshot(engine.to_snapshot(), verify_sources=True)
+    assert restored.call_sites("Sample:count") == engine.call_sites("Sample:count")
+
+
+@pytest.mark.mutation_fast
+def test_adjacent_documented_where_helpers_retain_distinct_owners(tmp_path: Path) -> None:
+    # Some grammar versions expose the second helper only after reparsing the first.
+    definitions = [
+        f"@[inline] def {name} (n : Nat) : Nat := go n 0 0\n"
+        "where\n"
+        "  /-- Count the elements. -/\n"
+        "  @[specialize] go : Nat → Nat → Nat → Nat\n"
+        "  | 0, x₁, x₂ => x₁ + x₂\n"
+        "  | n+1, x₁, x₂ => go n (x₁ + 1) x₂\n"
+        for name in ("left", "right")
+    ]
+    graph = _parse(tmp_path, "\n".join(definitions) + "\ndef test := left\n")
+    assert "Sample:test" in graph.nodes
+    assert {
+        (e.source_id, e.target_id, e.location.start_line)
+        for e in graph.edges
+        if e.kind == EdgeKind.CALLS and e.location and not dict(e.attributes).get("deferred")
+    } == {
+        ("Sample:left", "Sample:left.go", 1),
+        ("Sample:left.go", "Sample:left.go", 6),
+        ("Sample:right", "Sample:right.go", 8),
+        ("Sample:right.go", "Sample:right.go", 13),
+    }
+
+
+@pytest.mark.mutation_fast
+def test_incomplete_where_does_not_capture_next_attributed_definition(tmp_path: Path) -> None:
+    path = tmp_path / "Sample.lean"
+    path.write_text("def run (n : Nat) := n where\n@[inline] def next (n : Nat) := n\n")
+    graph = parse_file(str(path))
+    assert graph.parse_diagnostics
+    assert "Sample:next" in graph.nodes
+    assert "Sample:run.next" not in graph.nodes
+
+
+@pytest.mark.mutation_fast
 @pytest.mark.parametrize(("shape", "small"), [("sum", 750), ("list", 2000)])
 def test_deep_and_wide_terms_keep_every_occurrence(tmp_path: Path, shape: str, small: int) -> None:
     path = tmp_path / "Sample.lean"

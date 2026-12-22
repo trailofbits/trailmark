@@ -16,6 +16,7 @@ Throw expressions retain source evidence and constructor type hints.
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 
 from tree_sitter import Node, Parser
@@ -24,6 +25,7 @@ from tree_sitter_language_pack import get_language
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import (
+    Attribute,
     BranchInfo,
     CodeUnit,
     NodeKind,
@@ -39,6 +41,7 @@ from trailmark.parsers._common import (
     compute_complexity,
     extract_type_parameters,
     first_child_by_type,
+    link_cross_file_calls,
     make_location,
     module_id_from_path,
     node_text,
@@ -51,6 +54,7 @@ from trailmark.parsers._declarations import (
     callable_scope,
 )
 from trailmark.parsers._evidence import collect_source_evidence
+from trailmark.parsers._jvm import QualifiedCalls
 from trailmark.parsers._nesting import bounded_nesting
 from trailmark.parsers._walk import walk_owned
 from trailmark.parsers.kotlin._overloads import (
@@ -98,9 +102,15 @@ class KotlinParser:
     def __init__(self) -> None:
         self._parser = Parser(get_language("kotlin"))
 
-    @binding_scope
     def parse_file(self, file_path: str) -> CodeGraph:
         """Parse a single Kotlin file into a CodeGraph."""
+        calls = QualifiedCalls()
+        graph = self._parse_file(calls, file_path)
+        calls.link(graph)
+        return graph
+
+    @binding_scope
+    def _parse_file(self, calls: QualifiedCalls, file_path: str) -> CodeGraph:
         source = Path(file_path).read_bytes()
         tree = self._parser.parse(source)
         graph = CodeGraph(language="kotlin", root_path=file_path)
@@ -110,15 +120,25 @@ class KotlinParser:
         bind_lexical_calls(graph)
         resolve_positional_overloads(graph)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
+        header = first_child_by_type(tree.root_node, "package_header")
+        package = first_child_by_type(header, "identifier") if header else None
+        calls.collect(graph, tree.root_node, node_text(package) if package else "")
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
         """Parse all Kotlin source files under dir_path."""
+        calls = QualifiedCalls()
+
+        def link(graph: CodeGraph) -> None:
+            link_cross_file_calls(graph)
+            calls.link(graph)
+
         return parse_directory(
-            self.parse_file,
+            partial(self._parse_file, calls),
             "kotlin",
             dir_path,
             _EXTENSIONS,
+            link_calls=link,
         )
 
 
@@ -147,6 +167,12 @@ def _visit_top_level_node(
         for header in child.children:
             if header.type == "import_header":
                 _extract_import(header, graph)
+
+
+def _visibility(node: Node) -> tuple[Attribute, ...]:
+    modifiers = first_child_by_type(node, "modifiers")
+    visibility = first_child_by_type(modifiers, "visibility_modifier") if modifiers else None
+    return (("kotlin_visibility", node_text(visibility)),) if visibility else ()
 
 
 @bounded_nesting
@@ -181,7 +207,9 @@ def _extract_class_like(
                     for modifier in modifiers.named_children
                 ),
             ),
-        ),
+        )
+        + _visibility(node)
+        + ((("kotlin_object", node.type),) if node.type != "class_declaration" else ()),
     )
     add_type(graph, unit)
     add_contains_edge(graph, container_id or module_id, class_id)
@@ -288,7 +316,7 @@ def _function_unit(
         type_parameters=extract_type_parameters(node),
         cyclomatic_complexity=complexity,
         branches=tuple(branches),
-        attributes=(("positional_arity", positional_arity(node)),),
+        attributes=(("positional_arity", positional_arity(node)),) + _visibility(node),
     )
     return unit, calls, body
 

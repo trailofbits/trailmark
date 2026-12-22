@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 from tree_sitter import Node, Parser
@@ -31,6 +32,7 @@ from trailmark.parsers._common import (
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._nesting import bounded_nesting, nesting_diagnostic
 from trailmark.parsers.ruby._aliases import alias_index, record_aliases
+from trailmark.parsers.ruby._requires import RelativeRequires
 
 _BRANCH_NODE_TYPES = frozenset(
     {
@@ -68,20 +70,32 @@ class RubyParser:
     def __init__(self) -> None:
         self._parser = Parser(get_language("ruby"))
 
-    @binding_scope
     def parse_file(self, file_path: str) -> CodeGraph:
         """Parse a single Ruby file into a CodeGraph."""
+        return self._parse_file(None, file_path)
+
+    @binding_scope
+    def _parse_file(self, requires: RelativeRequires | None, file_path: str) -> CodeGraph:
         source = Path(file_path).read_bytes()
         tree = self._parser.parse(source)
         graph = CodeGraph(language="ruby", root_path=file_path)
         module_id = module_id_from_path(file_path)
         _visit_module(tree.root_node, file_path, module_id, graph)
+        if requires is not None:
+            requires.record(tree.root_node, file_path, module_id, graph)
         _bind_ruby_methods(graph)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
-        graph = parse_directory(self.parse_file, "ruby", dir_path, _EXTENSIONS)
+        requires = RelativeRequires()
+        graph = parse_directory(
+            partial(self._parse_file, requires),
+            "ruby",
+            dir_path,
+            _EXTENSIONS,
+            link_calls=requires.link,
+        )
         _bind_ruby_methods(graph)
         return graph
 

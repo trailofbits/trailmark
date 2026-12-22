@@ -456,6 +456,7 @@ module.exports = grammar({
     named_return_type: $ => choice(
       seq(optional('tracked'), $._type),
       seq('(', optional('tracked'), $.identifier, ':', $._type, ')'),
+      seq('(', 'tracked', $.tuple_pattern, ':', $._type, ')'),
     ),
 
     // Verus - assume specification
@@ -675,7 +676,7 @@ module.exports = grammar({
       $verus(optional($.publish)),
       optional($.function_modifiers),
       $verus(optional('broadcast')),
-      $verus(optional($.function_mode)),
+      $verus(optional(choice($.function_mode, 'axiom', seq('uninterp', 'spec')))),
       'fn',
       field('name', choice($.identifier, $.metavariable)),
       field('type_parameters', optional($.type_parameters)),

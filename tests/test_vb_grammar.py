@@ -7,6 +7,7 @@ import pytest
 from trailmark.models.edges import EdgeKind
 from trailmark.models.nodes import NodeOrigin
 from trailmark.parse import parse_directory, parse_file
+from trailmark.query.api import QueryEngine
 
 
 @pytest.mark.mutation_fast
@@ -116,6 +117,22 @@ def test_using_as_new_retains_constructor_and_argument_calls(tmp_path: Path) -> 
     assert not graph.parse_diagnostics
     calls = [e for e in graph.edges if e.kind == EdgeKind.CALLS]
     assert {e.target_id for e in calls} == {"sample:Box.New", "sample:App.Value"}
+    constructor, nested = QueryEngine.from_graph(graph).call_sites("sample:App.Main")
+    assert constructor["syntax"] == "New Box(Value())"
+    assert constructor["arguments"][0]["expression"] == nested["syntax"] == "Value()"
+    assert constructor["bindings"] == [{"target_id": "sample:Box.New", "confidence": "inferred"}]
+
+
+def test_directory_ambiguity_retracts_file_local_constructor(tmp_path: Path) -> None:
+    (tmp_path / "sample.vb").write_text(
+        "Class Box\n Sub New()\n End Sub\nEnd Class\n"
+        "Module App\n Sub Main()\n Dim item = New Box()\n End Sub\nEnd Module\n"
+    )
+    (tmp_path / "other.vb").write_text("Class Box\nEnd Class\n")
+    graph = parse_directory(str(tmp_path), "vb", strict=True)
+    (site,) = QueryEngine.from_graph(graph).call_sites("sample:App.Main")
+    assert site["syntax"] == "New Box()"
+    assert site["bindings"][0]["target_id"].startswith("proxy.")
 
 
 @pytest.mark.parametrize("ambiguous", [False, True])

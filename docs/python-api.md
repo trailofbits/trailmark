@@ -281,6 +281,42 @@ Annotation kinds are `assumption`, `precondition`, `postcondition`,
 `finding`, `audit_note`, and the structured `constraint` kind. The import and preanalysis methods are described in
 [Findings and preanalysis](augmenting.md).
 
+### Source contracts
+
+The Dafny, F*, WhyML, Verus and Move parsers attach explicit declaration
+clauses as `precondition` and `postcondition` annotations. Each description
+preserves the complete clause, including its keyword and original line breaks.
+The source identifies the parser, for example `parser:dafny`. The optional
+`location` field gives the file path, one-based lines and zero-based byte
+columns. The end position is exclusive.
+
+```python
+from trailmark.models import AnnotationKind
+from trailmark.query.api import QueryEngine
+
+engine = QueryEngine.from_directory("./src", language="dafny")
+for node in engine.nodes_with_annotation(AnnotationKind.PRECONDITION):
+    for clause in engine.annotations_of(node["id"], AnnotationKind.PRECONDITION):
+        if clause["source"] == "parser:dafny":
+            print(node["id"], clause["location"], clause["description"])
+```
+
+Use `trailmark analyze --language dafny --snapshot ./src` to retain the
+annotations in `graph.annotations`. The lightweight JSON export omits them.
+Use the same Trailmark build to write and read contract snapshots.
+The current reader accepts format-2 annotations without a location.
+Older readers can reject the new `location` field or `specification` node
+even when a local build reports the same package version.
+
+Each clause stays on the declaration that contains it. For an interface or
+a refinement, follow `corresponds_to` from the original declaration to its
+implementation. Missing or ambiguous declarations can leave a contract
+unrecorded. A bodyless Verus declaration can own clauses on a
+[`specification` node](languages.md#verus). Use the full node ID returned
+by `nodes_with_annotation()` to distinguish it from a same-name function.
+No verifier runs during parsing. `check_preconditions()` evaluates
+only [typed parameter policies](constraints.md#entailment-and-typed-preconditions).
+
 ### Constraint evidence (v0.10.0)
 
 `call_sites(name)` returns source occurrences, operand expressions and labels,

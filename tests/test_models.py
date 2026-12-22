@@ -77,6 +77,22 @@ def _make_unit(
 
 
 @pytest.mark.mutation_fast
+def test_standalone_specification_snapshot_preserves_clause_position() -> None:
+    unit = _make_unit("spec:read#specification", "read", NodeKind.SPECIFICATION)
+    graph = CodeGraph(nodes={unit.id: unit})
+    clause = Annotation(
+        AnnotationKind.PRECONDITION,
+        "requires x > 0",
+        "parser:verus",
+        location=SourceLocation("test.py", 2, 2, 4, 18),
+    )
+    graph.add_annotation(unit.id, clause)
+    restored = CodeGraph.from_snapshot(graph.to_snapshot())
+    assert restored.nodes[unit.id].kind.value == "specification"
+    assert restored.annotations == {unit.id: [clause]}
+
+
+@pytest.mark.mutation_fast
 @pytest.mark.parametrize(
     "value,field",
     [

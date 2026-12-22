@@ -8,6 +8,7 @@ from tree_sitter import Language, Node
 
 from trailmark.models.nodes import Attribute, NodeKind, Parameter, TypeRef
 from trailmark.parsers._common import node_text
+from trailmark.parsers._contracts import add_contract
 from trailmark.parsers._formal import FormalParser, Namespace, Scope, Source, walk
 from trailmark.parsers.fstar._bindings import (
     APPLICATION_HEAD_TYPES,
@@ -72,6 +73,43 @@ def _parameters(slot: Binding) -> tuple[Parameter, ...]:
             for name in bindings(parameter)
         )
     return tuple(result)
+
+
+def _unparenthesized(node: Node) -> Node:
+    while node.type == "parenthesized_expression" and not node.child_by_field_name("type"):
+        body = node.child_by_field_name("body")
+        if body is None:
+            break
+        node = body
+    return node
+
+
+def _add_contracts(node: Node, source: Source, owner: str) -> None:
+    # Follow only the result type. Higher-order parameters can carry their own clauses.
+    node = _unparenthesized(node)
+    while node.type == "arrow_type":
+        right = node.child_by_field_name("right")
+        if right is None:
+            return
+        node = _unparenthesized(right)
+    head = node.child_by_field_name("function")
+    if node.type != "application_expression" or head is None:
+        return
+    if head.type == "qualified_identifier":
+        head = head.named_children[-1]
+    if head.type != "constructor_identifier":
+        return
+    clauses = {"requires_expression", "ensures_expression"}
+    for argument in node.children_by_field_name("argument"):
+        clause = _unparenthesized(argument)
+        if clause.type not in clauses:
+            continue
+        value = clause.child_by_field_name("value")
+        if value is None or _unparenthesized(value).type == "wildcard":
+            continue
+        if any(part.type in OPAQUE or part.type in clauses for part in walk(value)):
+            continue
+        add_contract(source.graph, owner, clause, source.path)
 
 
 class FStarParser(FormalParser):
@@ -201,6 +239,9 @@ class FStarParser(FormalParser):
                 parameters=_parameters(slot),
                 attributes=attrs,
             )
+            if not node.has_error:
+                for typed in slot.types:
+                    _add_contracts(typed, env.source, owner)
             local = bindings_
             if not any(child.type == "rec" for child in node.children):
                 local += tuple(
@@ -290,4 +331,5 @@ class FStarParser(FormalParser):
             application_heads=heads,
             context=context,
             spelling=_spelling,
+            proof_annotation=lambda part: part.type == "smt_trigger",
         )
