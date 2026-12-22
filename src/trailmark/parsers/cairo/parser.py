@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 from tree_sitter import Language, Node, Parser
@@ -27,7 +28,7 @@ from trailmark.parsers._common import (
     parse_directory,
 )
 from trailmark.parsers._evidence import collect_source_evidence
-from trailmark.parsers.cairo._qualified import resolve_qualified_calls
+from trailmark.parsers.cairo._qualified import CrateCalls, resolve_qualified_calls
 from trailmark.parsers.cairo._self_calls import (
     bind_self_calls,
     impl_parameters,
@@ -61,12 +62,15 @@ class CairoParser:
 
     def parse_file(self, file_path: str) -> CodeGraph:
         """Parse a single Cairo file into a CodeGraph."""
+        return self._parse_file(file_path, crate=None)
+
+    def _parse_file(self, file_path: str, *, crate: CrateCalls | None) -> CodeGraph:
         source = Path(file_path).read_bytes()
         tree = self._parser.parse(source)
         graph = CodeGraph(language="cairo", root_path=file_path)
         module_id = module_id_from_path(file_path)
-        _visit_module(tree.root_node, file_path, module_id, graph)
-        resolve_qualified_calls(tree.root_node, graph, module_id)
+        _visit_module(tree.root_node, file_path, module_id, graph, crate)
+        resolve_qualified_calls(tree.root_node, graph, module_id, crate)
         _resolve_lexical_calls(graph)
         bind_self_calls(graph)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
@@ -74,11 +78,13 @@ class CairoParser:
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
         """Parse all .cairo files under dir_path into a merged graph."""
+        crate = CrateCalls()
         return parse_directory(
-            self.parse_file,
+            partial(self._parse_file, crate=crate),
             "cairo",
             dir_path,
             _EXTENSIONS,
+            link_calls=crate.link,
         )
 
 
@@ -87,6 +93,7 @@ def _visit_module(
     file_path: str,
     module_id: str,
     graph: CodeGraph,
+    crate: CrateCalls | None = None,
 ) -> None:
     """Walk the top-level of a Cairo file, extracting nodes and edges."""
     add_module_node(root, file_path, module_id, graph)
@@ -94,6 +101,8 @@ def _visit_module(
     file_node = _find_cairo_file_node(root)
     if file_node is None:
         return
+    if crate:
+        crate.register(file_node, graph, module_id)
     for child in file_node.children:
         _visit_top_level(child, file_path, module_id, graph)
 

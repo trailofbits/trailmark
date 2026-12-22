@@ -569,8 +569,10 @@ return {
     alias($._cairo_1_function_signature, $.function_signature),
   ),
 
+  visibility_modifier: $ => seq('pub', optional(seq('(', 'crate', ')'))),
+
   use_declaration: $ => seq(
-    // optional($.visibility_modifier),
+    optional($.visibility_modifier),
     'use',
     field('argument', $._use_clause),
     ';',
@@ -624,7 +626,7 @@ return {
   attribute_arguments: $ => seq('(', commaSep(seq(optional(seq($.identifier, ':' )), $._cairo_1_expression)), ')'),
 
   mod_item: $ => seq(
-    // optional($.visibility_modifier),
+    optional($.visibility_modifier),
     'mod',
     field('name', $.identifier),
     choice(
@@ -634,7 +636,7 @@ return {
   ),
 
   struct_item: $ => seq(
-    // optional($.visibility_modifier),
+    optional($.visibility_modifier),
     'struct',
     field('name', $._cairo_1_type_identifier),
     field('type_parameters', optional($.type_parameters)),
@@ -653,7 +655,7 @@ return {
   ),
 
   enum_item: $ => seq(
-    // optional($.visibility_modifier),
+    optional($.visibility_modifier),
     'enum',
     field('name', $._cairo_1_type_identifier),
     field('type_parameters', optional($.type_parameters)),
@@ -669,14 +671,8 @@ return {
   ),
 
   enum_variant: $ => seq(
-    // optional($.visibility_modifier),
     field('name', $.identifier),
-    ':',
-    field('body', optional(choice(
-      // $.field_declaration_list,
-      // $.ordered_field_declaration_list,
-      $._cairo_1_type,
-    ))),
+    optional(seq(':', field('body', $._cairo_1_type))),
     optional(seq(
       '=',
       field('value', $._cairo_1_expression),
@@ -692,7 +688,7 @@ return {
   ),
 
   field_declaration: $ => seq(
-    // optional($.visibility_modifier),
+    optional($.visibility_modifier),
     field('name', $._cairo_1_field_identifier),
     ':',
     field('type', $._cairo_1_type),
@@ -710,7 +706,7 @@ return {
   ),
 
   const_item: $ => seq(
-    // optional($.visibility_modifier),
+    optional($.visibility_modifier),
     'const',
     field('name', $.identifier),
     ':',
@@ -725,7 +721,7 @@ return {
   ),
 
   type_item: $ => seq(
-    // optional($.visibility_modifier),
+    optional($.visibility_modifier),
     'type',
     field('name', $._cairo_1_type_identifier),
     field('type_parameters', optional($.type_parameters)),
@@ -742,6 +738,7 @@ return {
   ),
 
   _cairo_1_function_definition: $ => seq(
+    optional($.visibility_modifier),
     'fn',
     $.identifier,
     optional($.type_parameters),
@@ -790,7 +787,7 @@ return {
   ),
 
   trait_item: $ => seq(
-    // optional($.visibility_modifier),
+    optional($.visibility_modifier),
     // optional('unsafe'),
     'trait',
     field('name', $._cairo_1_type_identifier),
@@ -1396,6 +1393,7 @@ module.exports = grammar({
 
     // Cairo impl heads declare generic parameters, including anonymous impls.
     impl_item: $ => seq(
+      optional($.visibility_modifier),
       'impl',
       field('name', $._cairo_1_type_identifier),
       field('type_parameters', optional($.type_parameters)),

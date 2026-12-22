@@ -26,9 +26,10 @@ from trailmark.parsers._common import (
     module_id_from_path,
     node_text,
     parse_directory,
+    planned_root,
+    planned_source,
 )
 from trailmark.parsers._evidence import collect_source_evidence
-from trailmark.parsers._walk import walk_owned
 
 _BRANCH_NODE_TYPES = frozenset(
     {
@@ -65,14 +66,16 @@ class CircomParser:
         graph = CodeGraph(language="circom", root_path=file_path)
         module_id = module_id_from_path(file_path)
         _visit_module(tree.root_node, file_path, module_id, graph)
+        if planned_root() is None:
+            _link_includes(graph)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
         """Parse all .circom files under dir_path."""
-        graph = parse_directory(self.parse_file, "circom", dir_path, _EXTENSIONS)
-        _link_includes(graph)
-        return graph
+        return parse_directory(
+            self.parse_file, "circom", dir_path, _EXTENSIONS, link_calls=_link_includes
+        )
 
 
 def _visit_module(
@@ -101,7 +104,7 @@ def _visit_top_level(
     elif child.type == "main_component_definition":
         _extract_main_component(child, file_path, module_id, graph)
     elif child.type == "include_directive":
-        _extract_include(child, graph)
+        _extract_include(child, file_path, module_id, graph)
 
 
 def _extract_template(
@@ -196,15 +199,19 @@ def _extract_main_component(
         _add_call_edges(_collect_calls(value), main_id, module_id, file_path, graph)
 
 
-def _extract_include(node: Node, graph: CodeGraph) -> None:
-    """Extract include directives as dependency info."""
+def _extract_include(node: Node, file_path: str, module: str, graph: CodeGraph) -> None:
+    """Record literal includes while the exact tree and selected paths are available."""
     source = node.child_by_field_name("source")
     if source is None:
         return
-    raw = node_text(source).strip("\"'")
-    dep = raw
+    dep = node_text(source).strip("\"'")
     if dep and dep not in graph.dependencies:
         graph.dependencies.append(dep)
+    selected = planned_source(str(Path(file_path).parent / dep))
+    if selected and selected[1] == "circom" and not node.has_error:
+        graph.edges.append(
+            CodeEdge(module, selected[0], EdgeKind.IMPORTS, location=make_location(node, file_path))
+        )
 
 
 def _extract_parameters(node: Node) -> list[Parameter]:
@@ -316,40 +323,25 @@ def _add_call_edges(
 
 
 def _link_includes(graph: CodeGraph) -> None:
-    """Resolve symbols in include closures with one path and symbol index."""
-    paths = {unit.location.file_path for unit in graph.nodes.values()}
-    resolved = {path: Path(path).resolve() for path in paths}
-    files = {
-        resolved[n.location.file_path] for n in graph.nodes.values() if n.kind == NodeKind.MODULE
-    }
-    includes = _include_paths(files)
-    symbols: dict[tuple[Path, str], list[str]] = {}
-    for unit in graph.nodes.values():
-        if unit.kind in {NodeKind.TEMPLATE, NodeKind.FUNCTION}:
-            symbols.setdefault((resolved[unit.location.file_path], unit.name), []).append(unit.id)
-    visible = {path: _include_closure(path, includes) for path in files}
-    graph.edges[:] = [_include_edge(e, graph, resolved, visible, symbols) for e in graph.edges]
+    """Resolve calls through the transitive closure of inspected include edges."""
+    includes: dict[str, set[str]] = {}
+    owners: dict[str, str] = {}
+    symbols: dict[tuple[str, str], list[str]] = {}
+    for edge in graph.edges:
+        if edge.kind == EdgeKind.IMPORTS:
+            includes.setdefault(edge.source_id, set()).add(edge.target_id)
+        elif edge.kind == EdgeKind.CONTAINS:
+            owners[edge.target_id] = edge.source_id
+            # Duplicate declarations can share an ID but have separate
+            # containment edges. Count them before choosing a unique target.
+            unit = graph.nodes[edge.target_id]
+            if unit.kind in {NodeKind.TEMPLATE, NodeKind.FUNCTION}:
+                symbols.setdefault((edge.source_id, unit.name), []).append(unit.id)
+    visible = {module: _include_closure(module, includes) for module in includes}
+    graph.edges[:] = [_include_edge(e, owners, visible, symbols) for e in graph.edges]
 
 
-def _include_paths(files: set[Path]) -> dict[Path, set[Path]]:
-    includes: dict[Path, set[Path]] = {}
-    parser = CircomParser()
-    for path in files:
-        root = parser._parser.parse(path.read_bytes()).root_node
-        targets = set()
-        for node in walk_owned(root):
-            if node.type != "include_directive":
-                continue
-            source = node.child_by_field_name("source")
-            if source is not None:
-                target = (path.parent / node_text(source).strip("\"'")).resolve()
-                if target in files:
-                    targets.add(target)
-        includes[path] = targets
-    return includes
-
-
-def _include_closure(path: Path, includes: dict[Path, set[Path]]) -> set[Path]:
+def _include_closure(path: str, includes: dict[str, set[str]]) -> set[str]:
     visible, pending = set(), [path]
     while pending:
         current = pending.pop()
@@ -361,14 +353,13 @@ def _include_closure(path: Path, includes: dict[Path, set[Path]]) -> set[Path]:
 
 def _include_edge(
     edge: CodeEdge,
-    graph: CodeGraph,
-    resolved: dict[str, Path],
-    visible: dict[Path, set[Path]],
-    symbols: dict[tuple[Path, str], list[str]],
+    owners: dict[str, str],
+    visible: dict[str, set[str]],
+    symbols: dict[tuple[str, str], list[str]],
 ) -> CodeEdge:
     if edge.kind != EdgeKind.CALLS or not dict(edge.attributes).get("circom_dependency"):
         return edge
-    path = resolved[graph.nodes[edge.source_id].location.file_path]
+    path = owners[edge.source_id]
     raw = dict(edge.attributes).get("raw_target", edge.target_id)
     name = str(raw).rsplit(":", 1)[-1]
     candidates = [
@@ -378,11 +369,7 @@ def _include_edge(
     ]
     if len(candidates) == 1:
         target = candidates[0]
-        confidence = (
-            EdgeConfidence.CERTAIN
-            if resolved[graph.nodes[target].location.file_path] == path
-            else EdgeConfidence.INFERRED
-        )
+        confidence = EdgeConfidence.CERTAIN if owners[target] == path else EdgeConfidence.INFERRED
         return replace(edge, target_id=target, confidence=confidence)
     if candidates:
         return replace(

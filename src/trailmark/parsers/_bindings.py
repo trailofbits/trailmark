@@ -49,6 +49,16 @@ _SCOPES = frozenset(
 )
 _SCOPE_POLICIES = {
     "python": frozenset({"function_definition", "lambda"}),
+    "solidity": _SCOPES
+    | {
+        "constructor_definition",
+        "modifier_definition",
+        "fallback_receive_definition",
+        "block_statement",
+        "for_statement",
+        "try_statement",
+        "catch_clause",
+    },
     **dict.fromkeys(
         ("kotlin", "swift", "dart"), _SCOPES | {"class_body", "enum_class_body", "enum_body"}
     ),

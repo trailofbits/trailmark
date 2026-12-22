@@ -62,5 +62,10 @@ def test_receiver_call_text_and_span(
         observed.append((site["raw_target"], source.encode()[start:end].decode()))
         positions.append((start, end))
     assert Counter(observed) == Counter(expected)
+    captured = engine.call_sites("app:C.check")
+    assert Counter(s["syntax"] for s in captured) == Counter(text for _, text in expected)
+    assert Counter(s["receiver"]["expression"] for s in captured) == Counter(
+        name.rsplit(".", 1)[0] for name, _ in expected
+    )
     assert len(set(positions)) == len(expected)
     assert len({site["target"] for site in sites}) == len({name for name, _ in expected})

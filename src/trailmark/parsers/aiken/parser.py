@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 from tree_sitter import Node, Parser
@@ -20,12 +22,65 @@ from trailmark.parsers._common import (
     module_id_from_path,
     node_text,
     parse_directory,
+    planned_root,
+    planned_source,
 )
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._simple import descendants, first_child_type
 
 _LOG = logging.getLogger(__name__)
 _HANDLERS = frozenset({"mint", "spend", "withdraw", "publish", "vote", "propose", "else"})
+
+
+def _imported_module(name: str) -> str | None:
+    """Match a full Aiken module path under the inspected project or library root."""
+    root = planned_root()
+    if root is None or not all(part.isidentifier() for part in name.split("/")):
+        return None
+    relative = Path(name + ".ak")
+    paths = {root / relative, root / "lib" / relative}
+    if root.name == relative.parts[0]:
+        paths.add(root.parent / relative)
+    matches = {
+        source[0]
+        for path in paths
+        if (source := planned_source(str(path))) and source[1] == "aiken"
+    }
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
+def _dynamic(source: str, raw: str) -> str:
+    return f"{source}.<dynamic>.{raw}"
+
+
+class _ImportedCalls:
+    """Resolve explicit imports only after every selected file has declared its public functions."""
+
+    def __init__(self) -> None:
+        self.public: set[str] = set()
+        self.pending: dict[str, str] = {}
+
+    def link(self, graph: CodeGraph) -> None:
+        for index, edge in enumerate(graph.edges):
+            if edge.kind != EdgeKind.CALLS:
+                continue
+            # A bare unresolved name can coincide with a selected file's module ID.
+            unit = graph.nodes.get(edge.target_id)
+            if unit and unit.kind == NodeKind.MODULE:
+                graph.edges[index] = replace(
+                    edge, target_id=_dynamic(edge.source_id, edge.target_id)
+                )
+                continue
+            target = self.pending.get(edge.target_id)
+            if (
+                target is not None
+                and target in self.public
+                and target in graph.nodes
+                and graph.nodes[target].kind == NodeKind.FUNCTION
+            ):
+                graph.edges[index] = replace(
+                    edge, target_id=target, confidence=EdgeConfidence.INFERRED
+                )
 
 
 class AikenParser:
@@ -39,20 +94,30 @@ class AikenParser:
         self._parser = Parser(get_language("aiken"))
 
     def parse_file(self, file_path: str) -> CodeGraph:
+        return self._parse_file(file_path, imports=None)
+
+    def _parse_file(self, file_path: str, *, imports: _ImportedCalls | None) -> CodeGraph:
         root = self._parser.parse(Path(file_path).read_bytes()).root_node
         if root.has_error:
             _LOG.warning("Aiken syntax errors in %s; graph may be incomplete", file_path)
         module = module_id_from_path(file_path)
         graph = CodeGraph(language="aiken", root_path=file_path)
         add_module_node(root, file_path, module, graph)
-        extractor = _Extractor(graph, module, file_path)
+        extractor = _Extractor(graph, module, file_path, imports)
         extractor.declarations(root, module)
         extractor.calls()
         collect_source_evidence(root, file_path, graph)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
-        return parse_directory(self.parse_file, "aiken", dir_path, (".ak",))
+        imports = _ImportedCalls()
+        return parse_directory(
+            partial(self._parse_file, imports=imports),
+            "aiken",
+            dir_path,
+            (".ak",),
+            link_calls=imports.link,
+        )
 
 
 def _parameters(node: Node) -> tuple[Parameter, ...]:
@@ -80,13 +145,17 @@ def _owned_nodes(root: Node) -> Iterator[Node]:
 
 
 class _Extractor:
-    def __init__(self, graph: CodeGraph, module: str, path: str) -> None:
+    def __init__(
+        self, graph: CodeGraph, module: str, path: str, imports: _ImportedCalls | None = None
+    ) -> None:
         self.graph = graph
         self.module = module
         self.path = path
         self.bindings: dict[str, dict[str, str | None]] = {module: {}}
         self.parents: dict[str, str] = {}
         self.bodies: list[tuple[str, list[Node]]] = []
+        self.imports = imports
+        self.aliases: dict[str, tuple[str, str | None] | None] = {}
 
     def child_id(self, owner: str, name: str) -> str:
         return f"{owner}:{name}" if owner == self.module else f"{owner}.{name}"
@@ -147,18 +216,29 @@ class _Extractor:
         if module is None:
             return
         target = node_text(module)
+        resolved = _imported_module(target) if self.imports and not node.has_error else None
         self.graph.dependencies.append(target)
         self.graph.edges.append(
-            CodeEdge(self.module, target, EdgeKind.IMPORTS, location=make_location(node, self.path))
+            CodeEdge(
+                self.module,
+                resolved or target,
+                EdgeKind.IMPORTS,
+                location=make_location(node, self.path),
+            )
         )
         alias = first_child_type(node, {"identifier"})
-        self.bindings[self.module][node_text(alias) if alias else target.rsplit("/", 1)[-1]] = None
+        self._bind_import(node_text(alias) if alias else target.rsplit("/", 1)[-1], resolved)
         unqualified = node.child_by_field_name("unqualified")
         if unqualified is not None:
             for item in unqualified.named_children:
-                name = item.child_by_field_name("alias") or item.child_by_field_name("name")
+                name = item.child_by_field_name("name")
                 if name is not None:
-                    self.bindings[self.module][node_text(name)] = None
+                    local = item.child_by_field_name("alias") or name
+                    self._bind_import(node_text(local), resolved, node_text(name))
+
+    def _bind_import(self, name: str, module: str | None, member: str | None = None) -> None:
+        self.bindings[self.module][name] = None
+        self.aliases[name] = (module, member) if module and name not in self.aliases else None
 
     def function(self, node: Node, owner: str, anonymous_name: str | None = None) -> None:
         name_node = first_child_type(node, {"identifier"})
@@ -181,6 +261,11 @@ class _Extractor:
             if node.type == "test"
             else ()
         )
+        if self.imports and owner == self.module:
+            if ident in self.graph.nodes:
+                self.imports.public.discard(ident)
+            elif node.type == "function" and any(child.type == "pub" for child in node.children):
+                self.imports.public.add(ident)
         self.graph.nodes[ident] = CodeUnit(
             id=ident,
             name=name,
@@ -223,6 +308,13 @@ class _Extractor:
         while True:
             if first in self.bindings[scope]:
                 bound = self.bindings[scope][first]
+                imported = self.aliases.get(first)
+                if not bound and scope == self.module and imported and self.imports:
+                    module, member = imported
+                    if (member is None and len(rest) == 1) or (member is not None and not rest):
+                        self.imports.pending[_dynamic(source, raw)] = (
+                            f"{module}:{member if member is not None else rest[0]}"
+                        )
                 target = ".".join([bound, *rest]) if bound else None
                 unit = self.graph.nodes.get(target) if target else None
                 return (
@@ -260,7 +352,7 @@ class _Extractor:
                         continue
                     raw = node_text(callee)
                     target, bound = self.resolve(ident, raw)
-                    unresolved = f"{ident}.<dynamic>.{raw}" if bound and target is None else raw
+                    unresolved = _dynamic(ident, raw) if bound or raw == self.module else raw
                     self.graph.edges.append(
                         CodeEdge(
                             ident,

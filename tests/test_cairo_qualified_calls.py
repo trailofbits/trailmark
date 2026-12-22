@@ -4,8 +4,93 @@ from pathlib import Path
 
 import pytest
 
-from trailmark.models.edges import EdgeKind
-from trailmark.parse import parse_file
+from trailmark.models.edges import EdgeConfidence, EdgeKind
+from trailmark.models.nodes import NodeKind, NodeOrigin
+from trailmark.parse import parse_directory, parse_file
+from trailmark.query.api import QueryEngine
+
+
+@pytest.mark.mutation_fast
+def test_public_items_and_unit_variants_keep_the_following_function(tmp_path: Path) -> None:
+    path = tmp_path / "items.cairo"
+    path.write_text(
+        "pub mod constants;\n"
+        "pub use constants::ONE;\n"
+        "pub struct Point { pub x: u64, pub(crate) y: u64, }\n"
+        "pub enum Rounding { Floor, Ceil, Other: u64 }\n"
+        "/// Round a value.\n"
+        "pub fn round(x: u64) -> u64 { helper(x) }\n"
+        "fn helper(x: u64) -> u64 { x }\n"
+        "pub trait Operation<T> { fn apply(value: T) -> T; }\n"
+        "pub impl Round of Operation<u64> { fn apply(value: u64) -> u64 { round(value) } }\n"
+    )
+    graph = parse_file(str(path), "cairo", strict=True)
+    assert graph.nodes["items:constants"].kind == NodeKind.MODULE
+    assert graph.nodes["items:Point"].kind == NodeKind.STRUCT
+    assert graph.nodes["items:Rounding"].kind == NodeKind.ENUM
+    assert graph.nodes["items:round"].docstring == "Round a value."
+    assert {(e.source_id, e.target_id) for e in graph.edges if e.kind == EdgeKind.CALLS} == {
+        ("items:round", "items:helper"),
+        ("items:Round.apply", "items:round"),
+    }
+
+
+@pytest.mark.mutation_fast
+def test_crate_module_paths_and_aliases_select_public_siblings(tmp_path: Path) -> None:
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "lib.cairo").write_text("pub mod math; mod search;\n")
+    (src / "math.cairo").write_text(
+        "pub fn average<T>(x: T, y: T) -> T { x }\npub(crate) fn incr(x: u64) -> u64 { x + 1 }\n"
+    )
+    (tmp_path / "math.cairo").write_text("pub fn average() {}\n")
+    (src / "search.cairo").write_text(
+        "pub use crate::{math as numbers};\n"
+        "fn run() { numbers::average(1, 2); crate::math::incr(1); }\n"
+        "fn shadowed() { use external::numbers; numbers::average(1, 2); }\n"
+        "fn generic<numbers>() { numbers::average(1, 2); }\n"
+        "mod inner { fn nested() { numbers::average(1, 2); } }\n"
+    )
+    graph = parse_directory(str(tmp_path), "cairo", strict=True)
+    assert [(e.source_id, e.target_id) for e in graph.edges if e.kind == EdgeKind.IMPORTS] == [
+        ("src.search", "src.math")
+    ]
+    calls = [e for e in graph.edges if e.kind == EdgeKind.CALLS]
+    assert len(calls) == 5
+    assert {e.target_id for e in calls if e.source_id == "src.search:run"} == {
+        "src.math:average",
+        "src.math:incr",
+    }
+    assert all(
+        e.confidence == EdgeConfidence.INFERRED
+        if e.source_id == "src.search:run"
+        else graph.nodes[e.target_id].origin == NodeOrigin.PROXY
+        for e in calls
+    )
+    assert [
+        b["target_id"]
+        for site in QueryEngine.from_graph(graph).call_sites("src.search:run")
+        for b in site["bindings"]
+    ] == ["src.math:average", "src.math:incr"]
+
+
+@pytest.mark.mutation_fast
+def test_crate_paths_exclude_private_ambiguous_and_inline_modules(tmp_path: Path) -> None:
+    (tmp_path / "lib.cairo").write_text(
+        "mod math; mod other; mod inline { pub fn helper() {} }\n"
+        "use crate::math as pick; use crate::other as pick;\n"
+        "fn run() { crate::math::secret(); pick::helper(); crate::math::duplicate();\n"
+        "    crate::inline::helper(); crate::unlisted::helper(); }\n"
+    )
+    (tmp_path / "math.cairo").write_text(
+        "fn secret() {} pub fn helper() {} pub fn duplicate() {} pub fn duplicate() {}\n"
+    )
+    for name in ("other", "inline", "unlisted"):
+        (tmp_path / f"{name}.cairo").write_text("pub fn helper() {}\n")
+    graph = parse_directory(str(tmp_path), "cairo", strict=True)
+    calls = [e for e in graph.edges if e.kind == EdgeKind.CALLS]
+    assert len(calls) == 5
+    assert all(graph.nodes[e.target_id].origin == NodeOrigin.PROXY for e in calls)
 
 
 @pytest.mark.mutation_fast

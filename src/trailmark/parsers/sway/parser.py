@@ -30,6 +30,7 @@ from trailmark.parsers._simple import (
     named_children,
     return_type_after_params,
 )
+from trailmark.parsers.sway._qualified import bind_inherent_calls
 
 _EXTENSIONS = (".sw",)
 _BRANCH_TYPES = frozenset({"if_expression", "match_expression", "match_branch", "while_expression"})
@@ -52,6 +53,7 @@ class SwayParser:
         graph = CodeGraph(language="sway", root_path=file_path)
         module_id = module_id_from_path(file_path)
         _visit_root(tree.root_node, file_path, module_id, graph)
+        bind_inherent_calls(tree.root_node, graph, module_id, file_path)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
         return graph
 
@@ -62,8 +64,8 @@ class SwayParser:
 def _visit_root(root: Node, file_path: str, module_id: str, graph: CodeGraph) -> None:
     add_module_node(root, file_path, module_id, graph)
     for child in named_children(root):
-        if child.type in {"use_statement", "use_item"}:
-            _extract_import(child, graph, module_id)
+        if child.type in {"use_statement", "use_item", "use_declaration"}:
+            _extract_import(child, graph, module_id, file_path)
         elif child.type == "abi_item":
             _extract_abi(child, file_path, module_id, graph)
         elif child.type == "struct_item":
@@ -211,8 +213,10 @@ def _extract_function(
         add_call_edges(graph, [call], func_id, module_id, file_path, call_container)
 
 
-def _extract_import(node: Node, graph: CodeGraph, module_id: str) -> None:
-    target = node_text(node).strip().strip(";")
+def _extract_import(node: Node, graph: CodeGraph, module_id: str, file_path: str) -> None:
+    target = node_text(node.child_by_field_name("argument") or node).strip().strip(";")
     if target:
         graph.dependencies.append(target)
-        graph.edges.append(CodeEdge(source_id=module_id, target_id=target, kind=EdgeKind.IMPORTS))
+        graph.edges.append(
+            CodeEdge(module_id, target, EdgeKind.IMPORTS, location=make_location(node, file_path))
+        )
