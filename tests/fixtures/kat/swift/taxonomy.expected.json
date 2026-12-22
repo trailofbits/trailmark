@@ -60,6 +60,12 @@
       "confidence": "certain",
       "kind": "contains",
       "source": "taxonomy:Animal",
+      "target": "taxonomy:Animal.init"
+    },
+    {
+      "confidence": "certain",
+      "kind": "contains",
+      "source": "taxonomy:Animal",
       "target": "taxonomy:Animal.describe"
     },
     {
@@ -67,6 +73,21 @@
       "kind": "contains",
       "source": "taxonomy",
       "target": "taxonomy:Dog"
+    },
+    {
+      "confidence": "certain",
+      "kind": "contains",
+      "source": "taxonomy:Dog",
+      "target": "taxonomy:Dog.init"
+    },
+    {
+      "attributes": {
+        "raw_target": "super.init"
+      },
+      "confidence": "inferred",
+      "kind": "calls",
+      "source": "taxonomy:Dog.init",
+      "target": "proxy.unresolved:super.init"
     },
     {
       "confidence": "certain",
@@ -200,6 +221,29 @@
       "parameters": [],
       "return_type": null
     },
+    "proxy.unresolved:super.init": {
+      "attributes": {
+        "proxy_kind": "unresolved",
+        "raw_symbol": "super.init"
+      },
+      "branches": [],
+      "cyclomatic_complexity": null,
+      "docstring": null,
+      "exception_types": [],
+      "id": "proxy.unresolved:super.init",
+      "kind": "proxy",
+      "location": {
+        "end_col": 30,
+        "end_line": 59,
+        "file_path": "taxonomy.swift",
+        "start_col": 8,
+        "start_line": 59
+      },
+      "name": "super.init",
+      "origin": "proxy",
+      "parameters": [],
+      "return_type": null
+    },
     "taxonomy": {
       "branches": [],
       "cyclomatic_complexity": null,
@@ -257,6 +301,37 @@
         "module": null,
         "name": "String"
       }
+    },
+    "taxonomy:Animal.init": {
+      "attributes": {
+        "swift_init_labels": "name"
+      },
+      "branches": [],
+      "cyclomatic_complexity": 1,
+      "docstring": null,
+      "exception_types": [],
+      "id": "taxonomy:Animal.init",
+      "kind": "method",
+      "location": {
+        "end_col": 5,
+        "end_line": 47,
+        "file_path": "taxonomy.swift",
+        "start_col": 4,
+        "start_line": 45
+      },
+      "name": "init",
+      "parameters": [
+        {
+          "default": null,
+          "name": "name",
+          "type_ref": {
+            "generic_args": [],
+            "module": null,
+            "name": "String"
+          }
+        }
+      ],
+      "return_type": null
     },
     "taxonomy:Dog": {
       "branches": [],
@@ -395,6 +470,46 @@
         "module": null,
         "name": "String"
       }
+    },
+    "taxonomy:Dog.init": {
+      "attributes": {
+        "swift_init_labels": "name,breed"
+      },
+      "branches": [],
+      "cyclomatic_complexity": 1,
+      "docstring": null,
+      "exception_types": [],
+      "id": "taxonomy:Dog.init",
+      "kind": "method",
+      "location": {
+        "end_col": 5,
+        "end_line": 61,
+        "file_path": "taxonomy.swift",
+        "start_col": 4,
+        "start_line": 57
+      },
+      "name": "init",
+      "parameters": [
+        {
+          "default": null,
+          "name": "name",
+          "type_ref": {
+            "generic_args": [],
+            "module": null,
+            "name": "String"
+          }
+        },
+        {
+          "default": null,
+          "name": "breed",
+          "type_ref": {
+            "generic_args": [],
+            "module": null,
+            "name": "String?"
+          }
+        }
+      ],
+      "return_type": null
     },
     "taxonomy:Greeter": {
       "branches": [],
@@ -726,23 +841,23 @@
   "schema_version": 1,
   "subgraphs": {},
   "summary": {
-    "call_edges": 4,
+    "call_edges": 5,
     "classes": 2,
     "dependencies": [
       "Foundation"
     ],
     "entrypoints": 0,
-    "functions": 7,
+    "functions": 9,
     "languages": [
       "swift"
     ],
     "parse_diagnostics": [],
-    "proxies": 3,
+    "proxies": 4,
     "source_file_counts": {
       "swift": 1
     },
     "source_files": 1,
-    "total_nodes": 15
+    "total_nodes": 18
   },
   "trailmark_version": "<trailmark-version>"
 }

@@ -133,14 +133,9 @@ def _visit_module(
     _walk_siblings(root.children, file_path, module_id, module_id, graph)
 
 
-_SIGNATURES = frozenset(
-    {
-        "function_signature",
-        "method_signature",
-        "constructor_signature",
-        "factory_constructor_signature",
-    }
-)
+_GENERATIVE = frozenset({"constructor_signature", "constant_constructor_signature"})
+_CONSTRUCTORS = _GENERATIVE | {"factory_constructor_signature"}
+_SIGNATURES = _CONSTRUCTORS | {"function_signature", "method_signature"}
 
 
 def _walk_siblings(
@@ -209,6 +204,52 @@ def _extract_class(
     if body is None:
         return
     _walk_siblings(body.children, file_path, module_id, class_id, graph)
+    _add_redirects(body, class_id, class_name, file_path, graph)
+
+
+def _add_redirects(
+    body: Node, class_id: str, class_name: str, file_path: str, graph: CodeGraph
+) -> None:
+    """Bind this(...) and this.name(...) only to a generative constructor here."""
+    constructors: dict[str, list[Node]] = {}
+    redirects = []
+    for child in body.named_children:
+        signature = _sibling_signature(child)
+        if signature is None:
+            continue
+        inner = _unwrap_method_signature(signature)
+        if inner.type not in _CONSTRUCTORS:
+            continue
+        name = _constructor_name(inner)
+        constructors.setdefault(name, []).append(inner)
+        redirect = first_child_by_type(child, "redirection")
+        if redirect is not None and inner.type in _GENERATIVE and not child.has_error:
+            redirects.append((name, redirect))
+    for name, redirect in redirects:
+        identifier = first_child_by_type(redirect, "identifier")
+        suffix = "." + node_text(identifier) if identifier is not None else ""
+        target = class_name + suffix
+        candidates = constructors.get(target, [])
+        resolved = (
+            name != target
+            and len(constructors[name]) == len(candidates) == 1
+            and candidates[0].type in _GENERATIVE
+            and not candidates[0].has_error
+        )
+        graph.edges.append(
+            CodeEdge(
+                f"{class_id}.{name}",
+                f"{class_id}.{target}" if resolved else "this" + suffix,
+                EdgeKind.CALLS,
+                EdgeConfidence.INFERRED if resolved else EdgeConfidence.UNCERTAIN,
+                make_location(redirect, file_path),
+                () if resolved else (("binding_blocked", True),),
+            )
+        )
+
+
+def _constructor_name(signature: Node) -> str:
+    return ".".join(node_text(c) for c in signature.named_children if c.type == "identifier")
 
 
 @bounded_nesting
@@ -227,9 +268,9 @@ def _extract_function_from_signature(
     name_node = _function_name_node(inner)
     if name_node is None and name_override is None:
         return
-    constructor = inner.type in {"constructor_signature", "factory_constructor_signature"}
+    constructor = inner.type in _CONSTRUCTORS
     func_name = (
-        ".".join(node_text(c) for c in inner.named_children if c.type == "identifier")
+        _constructor_name(inner)
         if constructor
         else name_override or (node_text(name_node) if name_node is not None else "")
     )
@@ -243,12 +284,9 @@ def _extract_function_from_signature(
         else f"{container_id}:{func_name}"
     )
 
-    branches, exception_types, calls = _declaration_body(signature, body, file_path)
-
-    location = make_location(signature, file_path)
-    # Extend the end line to cover the body too.
-    if body is not None:
-        location = _merge_locations(signature, body, file_path)
+    initializers = _initializers(signature)
+    branches, exception_types, calls = _declaration_body(initializers, body, file_path)
+    location = _merge_locations(signature, body or initializers or signature, file_path)
 
     unit = CodeUnit(
         id=func_id,
@@ -266,6 +304,7 @@ def _extract_function_from_signature(
     graph.nodes[func_id] = unit
     add_contains_edge(graph, container_id, func_id)
 
+    _extract_nested_functions(initializers, file_path, module_id, func_id, graph)
     _extract_nested_functions(body, file_path, module_id, func_id, graph)
     _add_call_edges(calls, func_id, file_path, graph)
 
@@ -274,12 +313,7 @@ def _unwrap_method_signature(node: Node) -> Node:
     """Return the inner function_signature inside a method_signature wrapper."""
     if node.type == "method_signature":
         inner = next(
-            (
-                c
-                for c in node.named_children
-                if c.type
-                in {"function_signature", "constructor_signature", "factory_constructor_signature"}
-            ),
+            (c for c in node.named_children if c.type in _SIGNATURES),
             None,
         )
         if inner is not None:
@@ -557,10 +591,7 @@ def _merge_locations(
     )
 
 
-def _declaration_body(
-    signature: Node, body: Node | None, file_path: str
-) -> tuple[list[BranchInfo], list[TypeRef], list[tuple[str, Node]]]:
-    branches, exception_types, calls = _collect_func_body(body, file_path)
+def _initializers(signature: Node) -> Node | None:
     declaration = signature.parent
     initializers = first_child_by_type(signature, "initializers")
     if initializers is None and declaration is not None and declaration.type == "declaration":
@@ -568,6 +599,13 @@ def _declaration_body(
             (c for c in declaration.named_children if c.type in {"initializers", "redirection"}),
             None,
         )
+    return initializers
+
+
+def _declaration_body(
+    initializers: Node | None, body: Node | None, file_path: str
+) -> tuple[list[BranchInfo], list[TypeRef], list[tuple[str, Node]]]:
+    branches, exception_types, calls = _collect_func_body(body, file_path)
     if initializers is not None:
         extra_branches, extra_exceptions, extra_calls = _collect_func_body(initializers, file_path)
         branches = extra_branches + branches

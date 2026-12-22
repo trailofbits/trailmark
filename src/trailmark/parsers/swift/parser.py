@@ -27,6 +27,7 @@ from trailmark.parsers._common import (
     compute_complexity,
     extract_type_parameters,
     first_child_by_type,
+    link_cross_file_calls,
     make_location,
     module_id_from_path,
     node_text,
@@ -40,7 +41,20 @@ from trailmark.parsers._declarations import (
 )
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._nesting import bounded_nesting
+from trailmark.parsers._swift_syntax import (
+    generic_suffix,
+    split_qualifier,
+    swift_callee,
+    swift_full_call,
+    swift_start,
+)
 from trailmark.parsers._walk import walk_owned
+from trailmark.parsers.swift._recovery import recover_declarations
+from trailmark.parsers.swift._type_calls import (
+    bind_type_calls,
+    guard_type_receiver,
+    type_call_attributes,
+)
 
 _EXTENSIONS = (".swift",)
 
@@ -77,6 +91,7 @@ _SWIFT_TYPE_NODES = frozenset(
 # Class-like declarations that can contain methods.
 _CLASS_LIKE_KIND = {
     "class": NodeKind.CLASS,
+    "actor": NodeKind.CLASS,
     "struct": NodeKind.STRUCT,
     "enum": NodeKind.ENUM,
     "protocol": NodeKind.INTERFACE,
@@ -98,35 +113,35 @@ class SwiftParser:
     def parse_file(self, file_path: str) -> CodeGraph:
         """Parse a single Swift file into a CodeGraph."""
         source = Path(file_path).read_bytes()
-        tree = self._parser.parse(source)
+        root = self._parser.parse(source).root_node
         graph = CodeGraph(language="swift", root_path=file_path)
         module_id = module_id_from_path(file_path)
+        add_module_node(root, file_path, module_id, graph)
+        root = recover_declarations(self._parser, source, root)
         with callable_scope(graph):
-            _visit_module(tree.root_node, file_path, module_id, graph)
+            for child in root.named_children:
+                _visit_top_level_node(child, file_path, module_id, graph)
         _merge_extensions(graph)
         bind_lexical_calls(graph)
         _bind_self_calls(graph)
-        collect_source_evidence(tree.root_node, file_path, graph, source=source)
+        collect_source_evidence(root, file_path, graph, source=source)
+        bind_type_calls(graph, root)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
         """Parse all .swift files under dir_path into a merged graph."""
-        graph = parse_directory(self.parse_file, "swift", dir_path, _EXTENSIONS)
-        _merge_extensions(graph)
-        bind_lexical_calls(graph)
-        _bind_self_calls(graph)
-        return graph
+        return parse_directory(
+            self.parse_file, "swift", dir_path, _EXTENSIONS, link_calls=_link_directory
+        )
 
 
-def _visit_module(
-    root: Node,
-    file_path: str,
-    module_id: str,
-    graph: CodeGraph,
-) -> None:
-    add_module_node(root, file_path, module_id, graph)
-    for child in root.children:
-        _visit_top_level_node(child, file_path, module_id, graph)
+def _link_directory(graph: CodeGraph) -> None:
+    """Resolve members of the merged types before materializing unresolved proxies."""
+    link_cross_file_calls(graph)
+    _merge_extensions(graph)
+    bind_lexical_calls(graph)
+    _bind_self_calls(graph)
+    bind_type_calls(graph)
 
 
 def _visit_top_level_node(
@@ -170,7 +185,7 @@ def _extract_protocol(
     if body is None:
         return
     for member in body.children:
-        if member.type == "protocol_function_declaration":
+        if member.type in {"protocol_function_declaration", "init_declaration"}:
             _extract_function(member, file_path, module_id, proto_id, graph)
 
 
@@ -215,7 +230,7 @@ def _extract_class_like(
     if body is None:
         return
     for member in body.children:
-        if member.type == "function_declaration":
+        if member.type in {"function_declaration", "init_declaration", "deinit_declaration"}:
             _extract_function(member, file_path, module_id, class_id, graph)
         elif member.type == "class_declaration":
             _extract_class_like(member, file_path, module_id, graph, class_id)
@@ -240,7 +255,10 @@ def _extract_function(
     name_override: str | None = None,
 ) -> None:
     """Extract a Swift function or method."""
-    name_node = first_child_by_type(node, "simple_identifier")
+    # The name of an operator overload can be an anonymous token such as ==.
+    name_node = node.child_by_field_name("name")
+    if node.type == "deinit_declaration":
+        name_override = "deinit"
     if name_node is None and name_override is None:
         return
     func_name = name_override or (node_text(name_node) if name_node is not None else "")
@@ -294,6 +312,7 @@ def _function_unit(
         type_parameters=extract_type_parameters(node),
         cyclomatic_complexity=complexity,
         branches=tuple(branches),
+        attributes=type_call_attributes(node),
     )
     return unit, calls, body
 
@@ -323,7 +342,7 @@ def _nested_functions(
                 if statements is not None:
                     pending.append(statements)
             elif deferred.type in {"function_declaration", "lambda_literal"}:
-                name = first_child_by_type(deferred, "simple_identifier")
+                name = deferred.child_by_field_name("name")
                 nested_name = (
                     node_text(name)
                     if deferred.type == "function_declaration" and name is not None
@@ -385,7 +404,7 @@ def _collect_func_body(
             current,
             file_path,
             _BRANCH_NODE_TYPES,
-            "call_expression",
+            None,
             _THROW_TYPES,
             branches,
             exception_types,
@@ -393,12 +412,65 @@ def _collect_func_body(
             skip_types=boundaries,
         )
         for node in walk_owned(current, boundaries=boundaries):
-            if _is_defer_body(node):
+            if node.type in {"call_expression", "constructor_expression"}:
+                if name := _swift_call_name(node):
+                    calls.append((name, node))
+            elif node.type == "comparison_expression":
+                suffix = generic_suffix(node)
+                if suffix is not None and suffix.type == "lambda_literal":
+                    calls.append(("$constructor." + node_text(node.children[0]), node))
+            elif _is_defer_body(node):
                 statements = first_child_by_type(node, "statements")
                 if statements is not None:
                     pending.append(statements)
-    calls = [(name, node) for name, node in calls if not _is_defer_call(node)]
     return branches, exception_types, calls
+
+
+def _swift_call_name(node: Node) -> str:
+    """Separate invocations from Swift subscripts and unapplied method references."""
+    if node.type == "constructor_expression":
+        constructed = node.child_by_field_name("constructed_type")
+        if constructed is None:
+            return ""
+        parts = [node_text(c) for c in constructed.named_children if c.type == "type_identifier"]
+        return "$constructor." + ".".join(parts) if parts else ""
+    if not node.named_children or _is_defer_call(node):
+        return ""
+    callee = swift_callee(node)
+    suffix = first_child_by_type(node, "call_suffix")
+    if suffix is None:
+        return ""
+    args = first_child_by_type(suffix, "value_arguments")
+    if args is not None:
+        if args.children and args.children[0].type == "[":
+            return ""
+        if any(arg.child_by_field_name("reference_specifier") for arg in args.named_children):
+            return ""
+        # Swift parses unsafe (x, y) as a marker on a tuple, but unsafe(x) as a call.
+        if callee.text == b"unsafe" and callee.end_byte < args.start_byte:
+            return ""
+    if callee.type == "prefix_expression":
+        operation = callee.child_by_field_name("operation")
+        target = callee.child_by_field_name("target")
+        if operation is not None and operation.type == "." and target is not None:
+            return split_qualifier(node) + "." + node_text(target)
+    if callee.type in {
+        "lambda_literal",
+        "call_expression",
+        "tuple_expression",
+        "postfix_expression",
+        "array_literal",
+        "dictionary_literal",
+    }:
+        # Some grammar versions wrap a call with arguments and its trailing
+        # closure in a second call_expression. There is only one invocation.
+        if callee.type == "call_expression" and args is None:
+            return ""
+        return f"$indirect@{node.start_point.row + 1}_{node.start_point.column}_{node.end_byte}"
+    if callee.type in {"simple_identifier", "navigation_expression"}:
+        start = swift_start(node)
+        return (callee.text or b"")[start.start_byte - callee.start_byte :].decode(errors="replace")
+    return ""
 
 
 def _add_call_edges(
@@ -408,27 +480,37 @@ def _add_call_edges(
     graph: CodeGraph,
 ) -> None:
     for call_name, call_node in calls:
+        full = swift_full_call(call_node)
+        start = swift_start(full)
+        location = make_location(full, file_path)
+        location = replace(
+            location, start_line=start.start_point.row + 1, start_col=start.start_point.column
+        )
         confidence = EdgeConfidence.CERTAIN if "." not in call_name else EdgeConfidence.INFERRED
         attributes = (("bare_name", call_name),) if call_name.isidentifier() else ()
-        if call_name.startswith("self.") and call_name[5:].isidentifier():
-            attributes = (("swift_self_method", call_name[5:]),)
+        if call_name.startswith("$constructor."):
+            attributes = (("swift_constructor", call_name.removeprefix("$constructor.")),)
+            confidence = EdgeConfidence.UNCERTAIN
+        elif call_name.startswith((".", "$indirect@")):
+            confidence = EdgeConfidence.UNCERTAIN
+        elif (
+            call_name.startswith(("self.", "self?.")) and call_name.partition(".")[2].isidentifier()
+        ):
+            attributes = (("swift_self_method", call_name.partition(".")[2]),)
             if _self_binding_blocked(call_node):
                 attributes += (("binding_blocked", True),)
                 confidence = EdgeConfidence.UNCERTAIN
-        graph.edges.append(
-            guard_call(
-                CodeEdge(
-                    source_id=source_id,
-                    target_id=call_name,
-                    kind=EdgeKind.CALLS,
-                    confidence=confidence,
-                    location=make_location(call_node, file_path),
-                    attributes=attributes,
-                ),
-                call_node,
-                graph=graph,
-            )
+        edge = CodeEdge(
+            source_id=source_id,
+            target_id=call_name,
+            kind=EdgeKind.CALLS,
+            confidence=confidence,
+            location=location,
+            attributes=attributes,
         )
+        if not attributes and "." in call_name:
+            edge = guard_type_receiver(edge, call_node, graph)
+        graph.edges.append(guard_call(edge, call_node, graph=graph))
 
 
 def _extract_import(node: Node, graph: CodeGraph) -> None:
@@ -474,8 +556,9 @@ def _extension_indexes(graph: CodeGraph) -> tuple[dict[str, list[CodeUnit]], dic
     children: dict[str, list[str]] = {}
     for unit in graph.nodes.values():
         if unit.kind in {NodeKind.CLASS, NodeKind.STRUCT, NodeKind.INTERFACE, NodeKind.ENUM}:
-            for key in {unit.name, unit.id.split(":", 1)[-1]}:
-                types.setdefault(key, []).append(unit)
+            # A file-level extension of Result cannot name PathMonitor.Result.
+            qualified = unit.id.split(":", 1)[-1]
+            types.setdefault(qualified, []).append(unit)
     for edge in graph.edges:
         if edge.kind == EdgeKind.CONTAINS:
             children.setdefault(edge.source_id, []).append(edge.target_id)
@@ -597,6 +680,13 @@ def _bind_self_calls(graph: CodeGraph) -> None:
                 if len(candidates) == 1:
                     graph.edges[index] = replace(
                         edge, target_id=candidates[0], confidence=EdgeConfidence.INFERRED
+                    )
+                elif len(candidates) > 1:
+                    # A later extension can overload a formerly unique method.
+                    graph.edges[index] = replace(
+                        edge,
+                        target_id=f"{owner}.{name}@overload",
+                        confidence=EdgeConfidence.UNCERTAIN,
                     )
                 break
             owner = owners.get(owner, "")

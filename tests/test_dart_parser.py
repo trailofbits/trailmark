@@ -107,6 +107,66 @@ class TestCallEdges:
 
 
 @pytest.mark.mutation_fast
+@pytest.mark.parametrize("qualifier", ["", "const "])
+def test_constructor_redirections_include_operands_and_initializer_spans(
+    tmp_path: Path, qualifier: str
+) -> None:
+    graph = _parse(
+        tmp_path,
+        "class Box {\n"
+        f"  {qualifier}Box(int x)\n"
+        "    : this.named(x);\n"
+        f"  {qualifier}Box.named(int x);\n"
+        f"  {qualifier}Box.empty()\n"
+        "    : this(0);\n"
+        "}\n"
+        "class Other { Other.named(int x); }\n",
+    )
+    engine = QueryEngine.from_graph(graph)
+    for source, target, arg, line, syntax in (
+        ("app:Box.Box", "app:Box.Box.named", "x", 3, ": this.named(x)"),
+        ("app:Box.Box.empty", "app:Box.Box", "0", 6, ": this(0)"),
+    ):
+        (site,) = engine.call_sites(source)
+        assert site["bindings"] == [{"target_id": target, "confidence": "inferred"}]
+        assert site["syntax"] == syntax
+        assert site["gaps"] == ()
+        assert site["arguments"][0]["expression"] == arg
+        assert site["location"]["start_line"] == graph.nodes[source].location.end_line == line
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    "target",
+    ["", "void named() {}", "factory Box.named() => Box();", "Box.named(); Box.named();"],
+)
+def test_redirect_needs_unique_generative_constructor_in_this_class(
+    tmp_path: Path, target: str
+) -> None:
+    graph = _parse(
+        tmp_path,
+        f"class Box {{ Box() : this.named(); {target} }}\nclass Other {{ Other.named(); }}\n",
+    )
+    (site,) = QueryEngine.from_graph(graph).call_sites("app:Box.Box")
+    assert site["bindings"][0]["target_id"].startswith("proxy.")
+
+
+def test_initializer_callbacks_own_their_bodies(tmp_path: Path) -> None:
+    graph = _parse(
+        tmp_path,
+        "void helper() {}\n"
+        "class Job {\n"
+        "  final void Function() task;\n"
+        "  Job()\n"
+        "    : task = () { helper(); };\n"
+        "}\n",
+    )
+    assert graph.nodes["app:Job.Job"].location.end_line == 5
+    (caller,) = QueryEngine.from_graph(graph).callers_of("app:helper")
+    assert caller["id"].startswith("app:Job.Job.$lambda@5_")
+
+
+@pytest.mark.mutation_fast
 def test_named_and_factory_constructor_navigation(tmp_path: Path) -> None:
     from trailmark.models.edges import EdgeKind
     from trailmark.query.api import QueryEngine
