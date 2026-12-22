@@ -36,6 +36,8 @@ This product bundles the following third-party components:
   Copyright (c) 2025 Miden
   Licensed under the MIT License
   https://github.com/trailofbits/tree-sitter-masm
+  Trailmark extends the grammar for modules, visibility, pointer types,
+  trailing parameter commas and the adv_pushw instruction.
 
 - Move grammar (src/trailmark/tree_sitter_custom/move/)
   Copyright (c) The Move Contributors

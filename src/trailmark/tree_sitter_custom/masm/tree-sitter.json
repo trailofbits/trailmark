@@ -1,0 +1,16 @@
+{
+  "grammars": [
+    {
+      "name": "masm",
+      "camelcase": "Masm",
+      "scope": "source.masm",
+      "path": ".",
+      "file-types": ["masm"]
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT",
+    "description": "Miden Assembly grammar"
+  }
+}
