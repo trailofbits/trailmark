@@ -103,6 +103,15 @@ def _invocation(command: Node) -> tuple[str, list[Node], bool]:
     return raw, args, forced_builtin
 
 
+def _in_loop(node: Node) -> bool:
+    parent = node.parent
+    while parent is not None:
+        if parent.type in {"for_statement", "c_style_for_statement", "while_statement"}:
+            return True
+        parent = parent.parent
+    return False
+
+
 class BashParser:
     """Extract shell functions, script execution, dependencies and command calls."""
 
@@ -144,6 +153,7 @@ class BashParser:
                     10 if byte == 10 else 32 for byte in normalized[start:end]
                 )
             root = self._parser.parse(bytes(normalized)).root_node
+        coprocess_starts = {end for _, end in prefixes}
         if root.has_error:
             _LOG.warning("Bash syntax errors in %s; graph may be incomplete", file_path)
         module = module_id_from_path(file_path)
@@ -160,6 +170,8 @@ class BashParser:
         aliases: list[tuple[int, str | None]] = []
         parse_positions: dict[str, int] = {}
         script = f"{module}:<script>"
+        previous_command: dict[int, int] = {}
+        last_script_command = -1
         dynamic_mutation = False
 
         def unit(node: Node, owner: str, name: str, body: Node) -> None:
@@ -169,19 +181,34 @@ class BashParser:
             parse_positions[ident] = node.start_byte if owner == module else parse_positions[owner]
             branches: list[BranchInfo] = []
             if name != "<script>":
-                parent = node.parent
+                statement = node
+                # Braces run in the current shell. Stop at every conditional,
+                # pipeline, subshell or function boundary.
+                while True:
+                    following = statement.next_sibling
+                    if statement.start_byte in coprocess_starts or (
+                        following is not None and following.type == "&"
+                    ):
+                        parent = None
+                        break
+                    parent = statement.parent
+                    if parent is None or parent.type != "compound_statement":
+                        break
+                    statement = parent
                 direct = parent == root or (
                     parent is not None
-                    and parent.parent is not None
-                    and parent.parent.type == "function_definition"
-                    and parent.parent.child_by_field_name("body") == parent
+                    and parent.type == "function_definition"
+                    and parent.child_by_field_name("body") == statement
                 )
                 names[name].append(
                     (ident, node.end_byte, parent == root, owner if direct else None)
                 )
 
             def scan(current: Node) -> None:
-                nonlocal dynamic_mutation
+                nonlocal dynamic_mutation, last_script_command
+                if ident == script and current.type in {"command", "unset_command"}:
+                    previous_command[current.id] = last_script_command
+                    last_script_command = max(last_script_command, current.end_byte)
                 if current.type == "function_definition":
                     name_node = current.child_by_field_name("name")
                     function_body = current.child_by_field_name("body")
@@ -285,13 +312,21 @@ class BashParser:
             if name_text == "time":
                 raw, _, _ = _invocation(command)
             candidates = names.get(raw, [])
+            # A not-yet-invoked function cannot mutate a just-defined script
+            # binding. Any intervening command can run a mutator indirectly.
+            fresh = (
+                owner == script
+                and len(candidates) == 1
+                and candidates[0][2]
+                and previous_command[command.id] < candidates[0][1] <= command.start_byte
+                and not _in_loop(command)
+            )
             # Nested definitions become available only after direct execution in
             # the same body. They do not create unconditional script bindings.
             target = None
             if (
                 re.fullmatch(r"[A-Za-z_][\w-]*", raw)
-                and not dynamic_mutation
-                and raw not in mutations
+                and (fresh or not dynamic_mutation and raw not in mutations)
                 and not aliased(owner, command, raw)
                 and len(candidates) == 1
                 and (

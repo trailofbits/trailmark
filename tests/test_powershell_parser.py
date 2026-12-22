@@ -20,6 +20,65 @@ def _file(tmp_path: Path, source: str) -> Path:
 
 
 @pytest.mark.mutation_fast
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_assigned_if_continuations_keep_the_original_caller(tmp_path: Path, newline: str) -> None:
+    text = """function Test-It {}
+function Use-It {}
+function Entry { $x = if ($ok) { 1 }
+# comment between clauses
+ELSEIF (Test-It) { Use-It }
+else { Use-It } }
+"""
+    graph = parse_file(str(_file(tmp_path, text.replace("\n", newline))))
+    calls = [
+        (e.source_id, e.target_id, e.location.start_line)
+        for e in graph.edges
+        if e.kind == EdgeKind.CALLS and e.location is not None
+    ]
+    assert calls == [
+        ("sample:Entry", "sample:Test-It", 5),
+        ("sample:Entry", "sample:Use-It", 5),
+        ("sample:Entry", "sample:Use-It", 6),
+    ]
+    assert graph.nodes["sample:Entry"].cyclomatic_complexity == 3
+    assert not any("<lambda>" in node for node in graph.nodes)
+
+
+@pytest.mark.mutation_fast
+def test_recovered_else_keeps_nested_script_block_and_conditional_definition(
+    tmp_path: Path,
+) -> None:
+    path = _file(
+        tmp_path,
+        """function Use-It {}
+function Entry {
+    $x = if ($ok) { 1 }
+    else { function Maybe {} ; & $runner { Use-It } }
+    Maybe
+}
+""",
+    )
+    graph = parse_file(str(path))
+    callbacks = [name for name in graph.nodes if name.startswith("sample:Entry.<lambda>")]
+    assert len(callbacks) == 1
+    assert any(e.source_id == callbacks[0] and e.target_id == "sample:Use-It" for e in graph.edges)
+    after = next(
+        e
+        for e in graph.edges
+        if e.kind == EdgeKind.CALLS and e.location is not None and e.location.start_line == 5
+    )
+    assert graph.nodes[after.target_id].kind == NodeKind.PROXY
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("command", ["& else", "Invoke-Thing"])
+def test_command_after_assigned_if_keeps_its_real_callback(tmp_path: Path, command: str) -> None:
+    path = _file(tmp_path, f"function Entry {{ $x = if ($ok) {{ 1 }}\n{command} {{ Use-It }} }}")
+    graph = parse_file(str(path))
+    assert any(name.startswith("sample:Entry.<lambda>") for name in graph.nodes)
+
+
+@pytest.mark.mutation_fast
 def test_parameters_filters_classes_and_case_insensitive_calls(tmp_path: Path) -> None:
     path = _file(
         tmp_path,

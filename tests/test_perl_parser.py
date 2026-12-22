@@ -73,6 +73,93 @@ sub main { my sub helper {}; helper(); $cb->(); $obj->helper(); Missing::helper(
     assert graph.source_file_counts == {"perl": 2}
 
 
+_PROVIDER = """package App::Util;
+use Exporter 'import';
+our @EXPORT_OK = (qw(run), qw(worker));
+sub run {}
+sub worker {}
+sub internal {}
+"""
+
+
+@pytest.mark.mutation_fast
+def test_explicit_exporter_import_and_qualified_package_call(tmp_path: Path) -> None:
+    (tmp_path / "App").mkdir()
+    (tmp_path / "App/Util.pm").write_text(_PROVIDER)
+    _file(
+        tmp_path,
+        """package Example;
+use App::Util qw(run);
+sub caller { run 1; App::Util::internal(); worker(); internal(); }
+sub shadow { my sub run {}; run(); }
+package Another;
+sub caller { run(); }
+""",
+    )
+    graph = parse_directory(str(tmp_path), language="auto")
+    imports = [e for e in graph.edges if e.kind == EdgeKind.IMPORTS and e.source_id == "sample"]
+    assert [e.target_id for e in imports] == ["App.Util:App.Util"]
+    assert "App::Util" in graph.dependencies
+    calls = [
+        (e.source_id, e.target_id)
+        for e in graph.edges
+        if e.kind == EdgeKind.CALLS and e.confidence == EdgeConfidence.INFERRED
+    ]
+    assert calls == [
+        ("sample:Example.caller", "App.Util:App.Util.run"),
+        ("sample:Example.caller", "App.Util:App.Util.internal"),
+    ]
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    ("setup", "provider"),
+    [
+        ("use App::Util ();", _PROVIDER),
+        ("use App::Util qw(run); no App::Util;", _PROVIDER),
+        ("use App::Util qw(run); use Other qw(run);", _PROVIDER),
+        ("use App::Util qw(run);", _PROVIDER.replace("qw(run)", "qw(other)")),
+        ("use App::Util qw(run);", _PROVIDER.replace("use Exporter 'import';", "")),
+        ("use App::Util qw(run);", _PROVIDER + "sub import {}"),
+        ("use App::Util qw(run);", _PROVIDER + "sub run {}"),
+        ("use App::Util qw(run);", _PROVIDER + "@EXPORT_OK = ();"),
+        ("use App::Util qw(run);", _PROVIDER + "*run = \\&worker;"),
+        ("use App::Util qw(run);", _PROVIDER + "eval $src;"),
+        ("use App::Util qw(run); eval $src;", _PROVIDER),
+    ],
+)
+def test_uncertain_perl_imports_remain_dynamic(tmp_path: Path, setup: str, provider: str) -> None:
+    (tmp_path / "App").mkdir()
+    (tmp_path / "App/Util.pm").write_text(provider)
+    _file(tmp_path, setup + "\nsub caller { run(); }")
+    graph = parse_directory(str(tmp_path), language="perl")
+    call = next(
+        e for e in graph.edges if e.source_id == "sample:caller" and e.kind == EdgeKind.CALLS
+    )
+    assert graph.nodes[call.target_id].kind == NodeKind.PROXY
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("mismatch", ["path", "package", "duplicate", "replacement"])
+def test_qualified_call_needs_unique_inspected_loaded_package(
+    tmp_path: Path, mismatch: str
+) -> None:
+    (tmp_path / "App").mkdir()
+    path = tmp_path / ("Util.pm" if mismatch == "path" else "App/Util.pm")
+    path.write_text(_PROVIDER.replace("App::Util", "Other") if mismatch == "package" else _PROVIDER)
+    if mismatch == "duplicate":
+        (tmp_path / "second/App").mkdir(parents=True)
+        (tmp_path / "second/App/Util.pm").write_text(_PROVIDER)
+    if mismatch == "replacement":
+        (tmp_path / "other.pm").write_text("sub App::Util::run {}")
+    _file(tmp_path, "use App::Util (); sub caller { App::Util::run(); }")
+    graph = parse_directory(str(tmp_path), language="perl")
+    call = next(
+        e for e in graph.edges if e.source_id == "sample:caller" and e.kind == EdgeKind.CALLS
+    )
+    assert graph.nodes[call.target_id].kind == NodeKind.PROXY
+
+
 @pytest.mark.mutation_fast
 def test_dependencies_and_anonymous_body_ownership(tmp_path: Path) -> None:
     path = _file(

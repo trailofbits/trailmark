@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 
 from tree_sitter import Node, Parser
@@ -12,7 +13,7 @@ from tree_sitter_language_pack import get_language
 
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
-from trailmark.models.nodes import BranchInfo, CodeUnit, NodeKind, Parameter
+from trailmark.models.nodes import BranchInfo, CodeUnit, NodeKind, Parameter, SourceLocation
 from trailmark.parsers._common import (
     add_contains_edge,
     add_module_node,
@@ -21,6 +22,8 @@ from trailmark.parsers._common import (
     module_id_from_path,
     node_text,
     parse_directory,
+    planned_root,
+    planned_source,
 )
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._simple import first_child_type
@@ -36,6 +39,7 @@ class _Table:
     methods: dict[str, list[tuple[str, int, Node]]] = field(default_factory=dict)
     writes: set[str] = field(default_factory=set)
     escaped: bool = False
+    require_id: int | None = None
 
 
 @dataclass
@@ -65,6 +69,43 @@ class _Scope:
         return None
 
 
+class _RequiredTables:
+    """Match a literal require to one selected file returning a local table."""
+
+    def __init__(self) -> None:
+        self.methods: dict[tuple[str, str], str] = {}
+        self.calls: dict[SourceLocation, tuple[str, str]] = {}
+        self.escaped: set[str] = set()
+        self.writes: set[tuple[str, str]] = set()
+
+    def link(self, graph: CodeGraph) -> None:
+        for index, edge in enumerate(graph.edges):
+            if edge.kind != EdgeKind.CALLS or edge.location is None:
+                continue
+            key = self.calls.get(edge.location)
+            if key is None or key[0] in self.escaped or key in self.writes:
+                continue
+            target = self.methods.get(key)
+            if target is not None and target in graph.nodes:
+                graph.edges[index] = replace(
+                    edge, target_id=target, confidence=EdgeConfidence.INFERRED
+                )
+
+
+def _module_target(name: str) -> str | None:
+    root = planned_root()
+    parts = name.split(".")
+    if root is None or not all(part.isidentifier() for part in parts):
+        return None
+    path = root.joinpath(*parts)
+    matches = [
+        source[0]
+        for candidate in (path.with_suffix(".lua"), path / "init.lua")
+        if (source := planned_source(str(candidate))) is not None and source[1] == "lua"
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
 class LuaParser:
     """Parse Lua source without evaluating tables, metatables, or callbacks."""
 
@@ -76,19 +117,25 @@ class LuaParser:
         self._parser = Parser(get_language("lua"))
 
     def parse_file(self, file_path: str) -> CodeGraph:
+        return self._parse_file(None, file_path)
+
+    def _parse_file(self, imports: _RequiredTables | None, file_path: str) -> CodeGraph:
         root = self._parser.parse(Path(file_path).read_bytes()).root_node
         if root.has_error:
             _LOG.warning("Lua syntax errors in %s; graph may be incomplete", file_path)
         module = module_id_from_path(file_path)
         graph = CodeGraph(language="lua", root_path=file_path)
         add_module_node(root, file_path, module, graph)
-        extractor = _Extractor(graph, module, file_path)
+        extractor = _Extractor(graph, module, file_path, None if root.has_error else imports)
         extractor.chunk(root)
         collect_source_evidence(root, file_path, graph)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
-        return parse_directory(self.parse_file, "lua", dir_path, (".lua",))
+        imports = _RequiredTables()
+        return parse_directory(
+            partial(self._parse_file, imports), "lua", dir_path, (".lua",), link_calls=imports.link
+        )
 
 
 def _owned_nodes(root: Node) -> Iterator[Node]:
@@ -114,6 +161,26 @@ def _receiver_root(node: Node) -> Node:
     return node
 
 
+def _loader_write(node: Node, top_level: bool) -> bool:
+    """Recognize replacements of require or the module cache/search machinery."""
+    while (table := node.child_by_field_name("table")) is not None:
+        table = _unparenthesized(table)
+        if table.type == "identifier":
+            root = node_text(table)
+            if root not in {"package", "_G", "_ENV"}:
+                return False
+            field = node.child_by_field_name("field") or node.child_by_field_name("method")
+            if node.type == "bracket_index_expression" or field is None:
+                return True
+            if root == "package":
+                return node_text(field) in {"loaded", "preload", "loaders", "searchers"} or (
+                    top_level and node_text(field) == "path"
+                )
+            return node_text(field) == "require"
+        node = table
+    return False
+
+
 def _value_names(node: Node) -> Iterator[str]:
     """Names whose values can escape through an expression or container."""
     node = _unparenthesized(node)
@@ -131,7 +198,9 @@ def _value_names(node: Node) -> Iterator[str]:
 
 
 class _Extractor:
-    def __init__(self, graph: CodeGraph, module: str, path: str) -> None:
+    def __init__(
+        self, graph: CodeGraph, module: str, path: str, imports: _RequiredTables | None
+    ) -> None:
         self.graph = graph
         self.module = module
         self.path = path
@@ -144,6 +213,10 @@ class _Extractor:
         self.node_scopes: dict[int, _Scope] = {}
         self.method_tables: dict[int, _Table] = {}
         self.global_writes: set[str] = set()
+        self.imports = imports
+        self.import_tables: dict[int, _Table] = {}
+        self.import_targets: dict[int, str] = {}
+        self.loader_changed = False
 
     def child_id(self, owner: str, name: str, node: Node) -> str:
         ident = f"{owner}:{name}" if owner == self.module else f"{owner}.{name}"
@@ -165,6 +238,7 @@ class _Extractor:
                 global_writes.add(name)
         self.global_writes = global_writes
         self.table_escapes()
+        self.export_table(root, scope)
         for owner, node, call_scope in self.pending:
             callee = node.child_by_field_name("name")
             if callee is None:
@@ -179,6 +253,14 @@ class _Extractor:
                         target = binding.target
                         if target:
                             confidence = EdgeConfidence.CERTAIN
+                        elif (
+                            raw == "require"
+                            and binding.initializer is not None
+                            and binding.initializer.type == "identifier"
+                            and node_text(binding.initializer) == raw
+                            and self.unshadowed(raw, call_scope, binding.initializer.start_byte)
+                        ):
+                            self.import_node(node)
                 elif (
                     call_scope.lookup("_ENV", node.start_byte) is None
                     and "_ENV" not in global_writes
@@ -200,7 +282,11 @@ class _Extractor:
                 if member is not None:
                     table, name = member
                     definitions = table.methods.get(name, [])
-                    if not table.escaped and name not in table.writes and len(definitions) == 1:
+                    if table.require_id is not None:
+                        provider = self.import_targets.get(table.require_id)
+                        if provider is not None and self.imports is not None:
+                            self.imports.calls[make_location(node, self.path)] = (provider, name)
+                    elif not table.escaped and name not in table.writes and len(definitions) == 1:
                         ident, available, _ = definitions[0]
                         if owner != f"{self.module}:<chunk>" or available <= node.start_byte:
                             target, confidence = ident, EdgeConfidence.INFERRED
@@ -216,6 +302,28 @@ class _Extractor:
                     location=make_location(node, self.path),
                 )
             )
+
+    def export_table(self, root: Node, scope: _Scope) -> None:
+        if self.imports is None:
+            return
+        returns = [n for n in _owned_nodes(root) if n.type == "return_statement"]
+        if len(returns) != 1 or returns[0].parent != root:
+            return
+        values = first_child_type(returns[0], {"expression_list"})
+        if values is None or len(values.named_children) != 1:
+            return
+        value = _unparenthesized(values.named_children[0])
+        if value.type != "identifier":
+            return
+        binding = scope.lookup(node_text(value), value.start_byte)
+        if binding is None or binding.reassigned or binding.table is None:
+            return
+        table = binding.table
+        if table.require_id is not None or table.escaped:
+            return
+        for name, definitions in table.methods.items():
+            if name not in table.writes and len(definitions) == 1:
+                self.imports.methods[self.module, name] = definitions[0][0]
 
     def table_member(self, raw: str, scope: _Scope, position: int) -> tuple[_Table, str] | None:
         parts = raw.replace(":", ".").split(".")
@@ -592,6 +700,9 @@ class _Extractor:
                             binding.table.escaped = True
         if node.type == "function_declaration":
             local = any(c.type == "local" for c in node.children)
+            name = node.child_by_field_name("name")
+            if name is not None and _loader_write(name, owner == self.module):
+                self.loader_changed = True
             self.function(node, scope, owner, local=local)
             return
         if node.type == "function_definition":
@@ -652,17 +763,30 @@ class _Extractor:
                     self.function(value, scope, owner, raw, local=True, available=node.end_byte)
                     handled.add(value.id)
                 else:
+                    table = (
+                        _Table()
+                        if value is not None and value.type == "table_constructor"
+                        else None
+                    )
+                    if (
+                        self.imports is not None
+                        and value is not None
+                        and value.type == "function_call"
+                        and (callee := value.child_by_field_name("name")) is not None
+                        and node_text(callee) == "require"
+                    ):
+                        table = self.import_tables[value.id] = _Table(require_id=value.id)
                     scope.add(
                         raw,
                         _Binding(
                             node.end_byte,
-                            table=_Table()
-                            if value is not None and value.type == "table_constructor"
-                            else None,
+                            table=table,
                             initializer=value,
                         ),
                     )
             else:
+                if _loader_write(name_node, owner == self.module):
+                    self.loader_changed = True
                 if name_node.type == "identifier":
                     self.writes.append((raw, node.start_byte, scope))
                 elif (
@@ -715,6 +839,8 @@ class _Extractor:
                 self.scan(child, scope, owner)
 
     def import_node(self, node: Node) -> None:
+        if self.loader_changed:
+            return
         arguments = node.child_by_field_name("arguments")
         if arguments is None or len(arguments.named_children) != 1:
             return
@@ -725,10 +851,22 @@ class _Extractor:
         if content is None:
             return
         target = node_text(content)
+        provider = _module_target(target) if self.imports is not None else None
+        table = self.import_tables.get(node.id)
+        if provider is not None and self.imports is not None and table is not None:
+            self.import_targets[node.id] = provider
+            if table.escaped:
+                self.imports.escaped.add(provider)
+            self.imports.writes.update(
+                (provider, name) for name in table.writes | table.methods.keys()
+            )
         if target not in self.graph.dependencies:
             self.graph.dependencies.append(target)
             self.graph.edges.append(
                 CodeEdge(
-                    self.module, target, EdgeKind.IMPORTS, location=make_location(node, self.path)
+                    self.module,
+                    provider or target,
+                    EdgeKind.IMPORTS,
+                    location=make_location(node, self.path),
                 )
             )
