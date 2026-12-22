@@ -128,9 +128,9 @@ def guard_type_receiver(edge: CodeEdge, call: Node, graph: CodeGraph) -> CodeEdg
 
 
 def _mark_intact_callers(graph: CodeGraph, root: Node) -> None:
-    """Confine a file's syntax errors to other, fully delimited function bodies."""
+    """Allow a clean retry or confine remaining errors to other delimited bodies."""
     starts = set()
-    pending = [root]
+    pending = [root] if root.has_error else []
     while pending:
         node = pending.pop()
         if node.is_error or node.is_missing:
@@ -156,9 +156,8 @@ def _mark_intact_callers(graph: CodeGraph, root: Node) -> None:
         pending.extend(node.children)
     # The tree is unavailable when directory merging revisits a type call.
     for key, unit in graph.nodes.items():
-        if (
-            unit.kind in {NodeKind.METHOD, NodeKind.FUNCTION}
-            and (unit.location.start_line, unit.location.start_col) in starts
+        if unit.kind in {NodeKind.METHOD, NodeKind.FUNCTION} and (
+            not root.has_error or (unit.location.start_line, unit.location.start_col) in starts
         ):
             graph.nodes[key] = replace(
                 unit, attributes=(*unit.attributes, ("swift_intact_caller", True))
@@ -217,7 +216,7 @@ def _enclosing_type(caller: str, owners: dict[str, str], graph: CodeGraph) -> st
 
 def bind_type_calls(graph: CodeGraph, root: Node | None = None) -> None:
     """Recheck a file's bindings when other files add types or overloads."""
-    if root is not None and root.has_error:
+    if root is not None and (root.has_error or graph.parse_diagnostics):
         _mark_intact_callers(graph, root)
     shadowed = _shadowed_names(root) if root is not None else {}
     owners = {e.target_id: e.source_id for e in graph.edges if e.kind == EdgeKind.CONTAINS}

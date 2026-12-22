@@ -77,6 +77,7 @@ def test_issue_224_keeps_both_arms_and_the_independent_after_function(
     ]
     assert len(after) == 1 and after[0].confidence == EdgeConfidence.CERTAIN
     assert {item.kind for item in graph.parse_diagnostics} >= {"syntax_error", "syntax_recovery"}
+    assert all("source_parse_errors" in site.gaps for site in graph.call_sites.values())
     assert {
         site.location.start_line for site in graph.call_sites.values() if site.caller_id == setup.id
     } == {6, 9, 11, 13}

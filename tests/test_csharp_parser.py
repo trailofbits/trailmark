@@ -543,6 +543,7 @@ def test_conditional_fragments_preserve_callers_and_source(tmp_path: Path, newli
             loc = site["location"]
             assert site["source_sha256"] == sha256(source).hexdigest()
             assert site["syntax"] == "Mark()"
+            assert ("source_parse_errors" in site["gaps"]) == original.has_error
             assert (
                 source.splitlines()[loc["start_line"] - 1][loc["start_col"] : loc["end_col"]]
                 == b"Mark()"

@@ -617,6 +617,7 @@ def _call_site(
     data: bytes,
     *,
     root: Node,
+    source_has_errors: bool,
     path: str,
     digest: str,
     source_key: tuple[str, str],
@@ -641,7 +642,7 @@ def _call_site(
                 any(arg.kind == "unpacked" for arg in details.arguments),
                 "unpacked_argument_mapping_unknown",
             ),
-            (root.has_error, "source_parse_errors"),
+            (source_has_errors, "source_parse_errors"),
         )
         if present
     ]
@@ -683,9 +684,24 @@ def collect_call_sites(
     wanted = {_position(edge.location) for edge in edges if edge.location is not None}
     syntax = _collect_syntax(root, graph, declarations, wanted, data)
     source_key = source_path_key(path, graph.root_path)
+    # A frontend can recover calls with a clean tree after recording diagnostics
+    # on the original bytes. Keep that evidence on the sites from this file.
+    source_has_errors = root.has_error or any(
+        diagnostic.location.file_path == path
+        and diagnostic.kind in {"syntax_error", "missing_syntax"}
+        for diagnostic in graph.parse_diagnostics
+    )
     for edge in edges:
         site = _call_site(
-            edge, graph, syntax, data, root=root, path=path, digest=digest, source_key=source_key
+            edge,
+            graph,
+            syntax,
+            data,
+            root=root,
+            source_has_errors=source_has_errors,
+            path=path,
+            digest=digest,
+            source_key=source_key,
         )
         if edge.kind == EdgeKind.REFERENCES:
             graph._parse_state.call_sites[site.id] = site

@@ -140,8 +140,13 @@ def test_swift_unsafe_recovery_keeps_original_offsets_and_errors(tmp_path: Path)
     query = QueryEngine.from_graph(graph)
     (site,) = query.call_sites("Use:Status.inspect")
     assert site["syntax"] == "helper()"
+    assert "source_parse_errors" in site["gaps"]
     assert site["location"]["start_col"] == source.splitlines()[1].index("helper()")
-    assert query.call_sites("Use:Status.later")[0]["syntax"] == 'emit("unsafe text")'
+    (later,) = query.call_sites("Use:Status.later")
+    assert later["syntax"] == 'emit("unsafe text")'
+    assert "source_parse_errors" in later["gaps"]
+    restored = QueryEngine.from_snapshot(query.to_snapshot(), verify_sources=True)
+    assert restored.call_sites("Use:Status.inspect") == [site]
     with pytest.raises(ValueError):
         parse_file(str(path), strict=True)
 
@@ -181,6 +186,7 @@ def test_swift_recovery_preserves_unsafe_parameter_label(tmp_path: Path) -> None
     )
     query = QueryEngine.from_graph(parse_file(str(path)))
     correct, wrong = query.call_sites("App:run")
+    assert "source_parse_errors" in correct["gaps"]
     assert correct["bindings"][0]["target_id"] == "App:Box.init"
     assert wrong["bindings"][0]["target_id"].startswith("proxy.")
 

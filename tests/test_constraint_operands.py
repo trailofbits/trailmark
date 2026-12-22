@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from tree_sitter_language_pack import get_parser
 
-from trailmark.models import CodeEdge, CodeUnit, EdgeKind, NodeKind, SourceLocation
+from trailmark.models import CodeEdge, CodeUnit, EdgeKind, NodeKind, ParseDiagnostic, SourceLocation
 from trailmark.parse import parse_file
 from trailmark.parsers._call_sites import _callee_receiver, collect_call_sites
 
@@ -366,6 +366,32 @@ def test_incomplete_call_spans_cannot_borrow_an_enclosing_invocation(
     assert site.execution == "unknown"
     assert site.gaps == ("call_syntax_unavailable",)
     assert site.syntax == "" and site.arguments == () and site.receiver is None
+
+
+@pytest.mark.parametrize(
+    ("kind", "same_file", "expected"),
+    [
+        ("syntax_error", True, True),
+        ("missing_syntax", True, True),
+        ("syntax_error", False, False),
+        ("unsupported_syntax", True, False),
+    ],
+)
+def test_clean_retry_preserves_only_its_own_syntax_errors(
+    tmp_path: Path, kind: str, same_file: bool, expected: bool
+) -> None:
+    path = tmp_path / "caller.py"
+    data = b"def run(): target(1)\n"
+    path.write_bytes(data)
+    graph = parse_file(str(path), "python", strict=True)
+    original = path if same_file else tmp_path / "other.py"
+    location = SourceLocation(str(original), 1, 1, 0, 1)
+    graph.parse_diagnostics.append(ParseDiagnostic("python", "python", location, kind, "test"))
+    graph.call_sites.clear()
+    root = get_parser("python").parse(data).root_node
+    collect_call_sites(root, str(path), graph, source=data)
+    (site,) = graph.call_sites.values()
+    assert ("source_parse_errors" in site.gaps) == expected
 
 
 def test_unsupported_statement_locations_preserve_an_explicit_arity_gap(tmp_path: Path) -> None:

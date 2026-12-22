@@ -7,6 +7,12 @@ when interpreting results; `strict=True` and CLI `--strict` reject incomplete
 syntax analysis. Empty and comment-only files remain valid inputs, including
 PowerShell and GraphQL inputs whose pinned grammar reports an empty-root error.
 
+When a parser retries a file after a syntax error, `call_sites()` retains
+the file's `source_parse_errors` gap even if the retry succeeds. This includes
+Swift and C# retries, C macro recovery, and conditional compilation in C++ and
+Objective-C. The recovered call can still have a target. Check the file
+diagnostics for the original error locations.
+
 ## Callable ownership and binding
 
 When the analysis root contains `__init__.py`, Python treats that root as a
@@ -488,7 +494,6 @@ the backend name in `tact_native_name`. An `extends` function needs a matching
 receiver type and argument count. Explicitly typed values, string literals
 and inspected return types can supply the type. Duplicate extensions,
 optional receivers and unresolved chains can leave proxies.
-
 An incomplete Tact argument list leaves an uncertain proxy even when a
 same-named function exists. Intact calls in the same file can still resolve.
 
