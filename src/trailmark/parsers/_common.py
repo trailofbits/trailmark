@@ -36,7 +36,7 @@ from trailmark.parsers._binding import resolve_inherited_method_calls
 from trailmark.parsers._binding_index import initialize_bindings, record_unit
 from trailmark.parsers._c_headers import HeaderSources
 from trailmark.parsers._callable_syntax import unwrap_callable
-from trailmark.parsers._php_linking import link_php_functions
+from trailmark.parsers._php_linking import link_php_calls
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -141,6 +141,12 @@ def module_id_from_path(file_path: str) -> str:
         if module_id is not None:
             return module_id
     return path.stem if path.stem != "__init__" else path.parent.name
+
+
+def planned_root() -> Path | None:
+    """Return the selected directory root, or None for a standalone file."""
+    sources = _DIRECTORY_SOURCES.get()
+    return sources.root if sources is not None else None
 
 
 def planned_source(file_path: str) -> tuple[str, str] | None:
@@ -421,7 +427,7 @@ def collect_body_info(
     body: Node,
     file_path: str,
     branch_types: frozenset[str],
-    call_type: str,
+    call_type: str | None,
     throw_types: frozenset[str],
     branches: list[BranchInfo],
     exception_types: list[TypeRef],
@@ -435,13 +441,16 @@ def collect_body_info(
     Uses an explicit stack instead of recursion to avoid stack overflow
     on deeply nested ASTs from untrusted source files. When every selected
     type is a named node type (``named_types``), a syntax query finds them in
-    the same pre-order instead of visiting every token in Python.
+    the same pre-order instead of visiting every token in Python. Pass
+    `None` for a frontend that handles its own invocation syntax.
     """
     if named_types:
         from trailmark.parsers._walk import owned_syntax
 
         boundaries = _BODY_BOUNDARIES.get()
-        selected = (branch_types | throw_types | {call_type}) - skip_types
+        selected = (branch_types | throw_types) - skip_types
+        if call_type is not None and call_type not in skip_types:
+            selected |= {call_type}
         if boundaries is not None:
             selected |= skip_types
         for node in owned_syntax(body, selected, boundaries=skip_types):
@@ -474,7 +483,7 @@ def _collect_body_node(
     node: Node,
     file_path: str,
     branch_types: frozenset[str],
-    call_type: str,
+    call_type: str | None,
     throw_types: frozenset[str],
     branches: list[BranchInfo],
     exception_types: list[TypeRef],
@@ -862,7 +871,7 @@ def link_cross_file_calls(
     A unique name across files is a heuristic, so its confidence is inferred.
     """
     if graph.language == "php":
-        link_php_functions(graph)
+        link_php_calls(graph)
         return
     name_to_ids = _free_functions(graph, eligible_ids)
     targets = _CrossFileTargets(graph, included_files)
