@@ -14,6 +14,21 @@ from trailmark.query.api import QueryEngine
 FIXTURE = Path(__file__).parent / "fixtures/kat/fstar/taxonomy.fst"
 
 
+# Run this bounded parse first. Every F* parse computes the ghost effect fixed point.
+@pytest.mark.mutation_fast
+def test_ghost_effect_aliases_reach_a_fixed_point(tmp_path: Path) -> None:
+    path = tmp_path / "Effects.fst"
+    path.write_text(
+        "module Effects\neffect Erased (a:Type) = GTot a\n"
+        "effect Hidden (a:Type) = Erased a\n"
+        "let proof (x:int) : Hidden int = x\nlet run (x:int) : Tot int = x\n"
+    )
+    graph, _ = parse_work(path, language="fstar", max_work=100_000)
+    functions = {node.name: dict(node.attributes) for node in graph.nodes.values()}
+    assert functions["proof"]["executable"] is False
+    assert functions["run"]["executable"] is True
+
+
 @pytest.mark.mutation_fast
 @pytest.mark.parametrize("interface", [False, True])
 def test_only_explicit_signature_clauses_get_contracts(tmp_path: Path, interface: bool) -> None:
@@ -125,20 +140,6 @@ def test_smt_pattern_keeps_proof_references_and_respects_binders(tmp_path: Path)
     assert not any(
         e.target_id == "Proof:Proof.shadow" and e.kind != EdgeKind.CONTAINS for e in graph.edges
     )
-
-
-@pytest.mark.mutation_fast
-def test_ghost_effect_aliases_reach_a_fixed_point(tmp_path: Path) -> None:
-    path = tmp_path / "Effects.fst"
-    path.write_text(
-        "module Effects\neffect Erased (a:Type) = GTot a\n"
-        "effect Hidden (a:Type) = Erased a\n"
-        "let proof (x:int) : Hidden int = x\nlet run (x:int) : Tot int = x\n"
-    )
-    graph, _ = parse_work(path, language="fstar", max_work=100_000)
-    functions = {node.name: dict(node.attributes) for node in graph.nodes.values()}
-    assert functions["proof"]["executable"] is False
-    assert functions["run"]["executable"] is True
 
 
 @pytest.mark.mutation_fast

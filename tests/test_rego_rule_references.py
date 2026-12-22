@@ -11,6 +11,23 @@ from trailmark.parse import parse_directory, parse_file
 from trailmark.query.api import QueryEngine
 
 
+# Run this bounded parse before other binders in case the scope walk never stops.
+@pytest.mark.mutation_fast
+def test_rule_parameters_some_and_assignments_shadow_rule_names(tmp_path: Path) -> None:
+    source = tmp_path / "shadow.rego"
+    source.write_text(
+        "package shadow\n"
+        "invalid = true\n"
+        "parameter(invalid) { invalid == true }\n"
+        "local { invalid := true; invalid }\n"
+        "quantified { some invalid; invalid == 1 }\n"
+    )
+
+    graph, _ = parse_work(source, language="rego", max_work=100_000)
+
+    assert not [edge for edge in graph.edges if edge.kind == EdgeKind.REFERENCES]
+
+
 @pytest.mark.mutation_fast
 def test_dotted_rules_merge_clauses_without_merging_siblings(tmp_path: Path) -> None:
     (tmp_path / "first.rego").write_text(
@@ -236,22 +253,6 @@ def test_negated_and_indexed_rule_references_retain_clause_sites(tmp_path: Path)
     assert engine.paths_between(
         "admission:admit", "admission:allowed_keys", edge_kinds=("calls", "references")
     )
-
-
-@pytest.mark.mutation_fast
-def test_rule_parameters_some_and_assignments_shadow_rule_names(tmp_path: Path) -> None:
-    source = tmp_path / "shadow.rego"
-    source.write_text(
-        "package shadow\n"
-        "invalid = true\n"
-        "parameter(invalid) { invalid == true }\n"
-        "local { invalid := true; invalid }\n"
-        "quantified { some invalid; invalid == 1 }\n"
-    )
-
-    graph, _ = parse_work(source, language="rego", max_work=100_000)
-
-    assert not [edge for edge in graph.edges if edge.kind == EdgeKind.REFERENCES]
 
 
 def test_rule_reference_arguments_do_not_turn_callees_into_references(tmp_path: Path) -> None:
