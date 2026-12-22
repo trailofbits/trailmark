@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 
 from tree_sitter import Node
 
-from trailmark.models.edges import CodeEdge, EdgeKind
+from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import NodeKind, SourceLocation
 from trailmark.parsers._common import make_location, node_text
@@ -47,6 +47,33 @@ def _use_paths(node: Node, prefix: tuple[str, ...] = ()) -> Iterator[tuple[tuple
             path = prefix + _path_parts(node)
             alias = "*" if node.type == "use_wildcard" else path[-1]
             yield path, alias
+
+
+def verus_aliases(scope: Node) -> frozenset[str]:
+    """Select unambiguous macro aliases explicitly imported in this Rust module."""
+    imports: dict[str, list[tuple[str, ...]]] = {}
+    blocked: set[str] = set()
+    for item in scope.named_children:
+        if item.type == "macro_definition":
+            if name := item.child_by_field_name("name"):
+                blocked.add(node_text(name))
+        elif item.type == "use_declaration" and (arg := item.child_by_field_name("argument")):
+            prev = item.prev_named_sibling
+            while prev is not None and prev.is_extra:
+                prev = prev.prev_named_sibling
+            attributed = prev is not None and prev.type == "attribute_item"
+            for path, alias in _use_paths(arg):
+                if alias not in {"*", "_"}:
+                    imports.setdefault(alias, []).append(path)
+                    if item.has_error or attributed:
+                        blocked.add(alias)
+    prelude = ("vstd", "prelude", "verus")
+    allow_bare = "verus" not in blocked and imports.get("verus", [prelude]) == [prelude]
+    return frozenset(
+        alias
+        for alias, paths in imports.items()
+        if alias not in blocked and (paths == [prelude] or (allow_bare and paths == [("verus",)]))
+    )
 
 
 def _lexical_scopes(source: str) -> Iterator[str]:
@@ -94,7 +121,17 @@ def _resolve_edge(edge: CodeEdge, context: _Resolution) -> CodeEdge:
     prefix = f"{edge.source_id.partition(':')[0]}:"
     if edge.target_id.startswith(prefix):
         name = edge.target_id.removeprefix(prefix)
-        target = _bare_target(edge.source_id, name, context, edge.location)
+        candidates = _bare_candidates(edge.source_id, name, context, edge.location)
+        if len(candidates) > 1:
+            # The provisional module:name ID belongs to the first definition.
+            # No target configuration selects among competing #[cfg] bodies.
+            return replace(
+                edge,
+                target_id=name,
+                confidence=EdgeConfidence.UNCERTAIN,
+                attributes=(*edge.attributes, ("binding_blocked", True)),
+            )
+        target = candidates[0] if candidates else None
     elif "." in edge.target_id:
         target = _receiver_target(edge, context)
     else:
@@ -110,6 +147,13 @@ def _resolve_edge(edge: CodeEdge, context: _Resolution) -> CodeEdge:
 def _member_target(
     scope: str, name: str, context: _Resolution, location: SourceLocation | None
 ) -> str | None:
+    candidates = _member_candidates(scope, name, context, location)
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _member_candidates(
+    scope: str, name: str, context: _Resolution, location: SourceLocation | None
+) -> list[str]:
     candidates = [
         node_id
         for node_id in context.locals.get((scope, name), [])
@@ -117,12 +161,11 @@ def _member_target(
     ]
     # An inner block shadows a declaration with the same name in an outer block.
     if not candidates:
-        return None
+        return []
     nearest = max(_block_start(context.declarations[node_id]) for node_id in candidates)
-    candidates = [
+    return [
         node_id for node_id in candidates if _block_start(context.declarations[node_id]) == nearest
     ]
-    return candidates[0] if len(candidates) == 1 else None
 
 
 def _binding_name(node_id: str, graph: CodeGraph, declarations: dict[str, Node]) -> str:
@@ -147,6 +190,13 @@ def _bare_target(
     context: _Resolution,
     location: SourceLocation | None,
 ) -> str | None:
+    candidates = _bare_candidates(source, name, context, location)
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _bare_candidates(
+    source: str, name: str, context: _Resolution, location: SourceLocation | None
+) -> list[str]:
     for scope in _lexical_scopes(source):
         owner = context.graph.nodes.get(scope)
         if owner is None or owner.kind not in {
@@ -156,15 +206,16 @@ def _bare_target(
             NodeKind.TEMPLATE,
         }:
             continue
-        candidate = _member_target(scope, name, context, location)
-        if candidate:
-            return candidate
+        # Even competing local definitions shadow a glob import or outer item.
+        local = _member_candidates(scope, name, context, location)
+        if local:
+            return local
         candidate = _import_target(scope, name, context, location)
         if candidate:
-            return candidate
+            return [candidate]
         if owner.kind == NodeKind.MODULE:
             break
-    return None
+    return []
 
 
 def _import_target(
@@ -240,7 +291,10 @@ def _scope_members(
     members: dict[tuple[str, str], list[str]] = {}
     for edge in graph.edges:
         if edge.kind == EdgeKind.CONTAINS and edge.source_id in graph.nodes:
-            attrs = dict(graph.nodes[edge.target_id].attributes)
+            member = graph.nodes[edge.target_id]
+            if member.kind == NodeKind.SPECIFICATION:
+                continue
+            attrs = dict(member.attributes)
             if attrs.get("macro_template") or attrs.get("template_name_parameter"):
                 continue
             name = _binding_name(edge.target_id, graph, declarations)

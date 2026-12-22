@@ -30,7 +30,9 @@ This product bundles the following third-party components:
   Copyright (c) 2017 Maxim Sokolov
   Licensed under the MIT License
   https://github.com/secure-foundations/tree-sitter-verus
-  Trailmark preserves full Unicode code points when scanning block comments.
+  Trailmark preserves full Unicode code points when scanning block comments
+  and recognizes axiom and uninterpreted function signatures and tracked
+  tuple return patterns.
 
 - tree-sitter-masm grammar (src/trailmark/tree_sitter_custom/masm/)
   Copyright (c) 2025 Miden
