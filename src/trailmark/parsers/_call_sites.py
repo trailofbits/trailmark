@@ -306,9 +306,12 @@ def _julia_keyword(node: Node) -> tuple[Node, Node] | None:
 def _argument_label(node: Node) -> tuple[Node, Node] | None:
     if node.type == "assignment":
         return _julia_keyword(node)
-    if node.type == "actual_binding" and any(c.type == ":=" for c in node.children):
-        parts = [n for n in node.named_children if "comment" not in n.type]
-        return (parts[0], parts[1]) if len(parts) == 2 and parts[0].type == "identifier" else None
+    if node.type == "actual_binding":
+        # Dafny admits both positional expressions and identifier := expression.
+        match [child for child in node.children if "comment" not in child.type]:
+            case [Node(type="identifier") as label, Node(type=":="), value]:
+                return label, value
+        return None
     if node.type in _LABELLED:
         label, value = _labelled_argument(node)
     elif node.type == "paren":
@@ -571,10 +574,12 @@ class _Invocation(NamedTuple):
 
 def _invocation_site(node: Node, language: str, path: str, data: bytes) -> _Invocation:
     node = _dart_selector(node) if language == "dart" else node
-    if language == "dafny" and node.type in {"qualified_name", "named_type"}:
+    if language == "dafny":
+        # An allocation edge points to the type name. Its arguments belong to the RHS.
         typed = node.parent if node.type == "qualified_name" else node
-        if typed and typed.type == "named_type" and typed.parent and typed.parent.type == "rhs":
-            node = typed.parent
+        match typed:
+            case Node(type="named_type", parent=Node(type="rhs") as rhs):
+                node = rhs
     if language == "solidity" and node.type == "expression" and len(node.named_children) == 1:
         node = node.named_children[0]
     if language == "swift":

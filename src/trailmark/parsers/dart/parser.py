@@ -400,9 +400,7 @@ def _collect_func_body(
             body,
             file_path,
             _BRANCH_NODE_TYPES,
-            # Pass a sentinel that will never match so collect_body_info
-            # skips its own call extraction; we handle calls separately.
-            "__dart_calls_collected_separately__",
+            None,
             _THROW_TYPES,
             branches,
             exception_types,
