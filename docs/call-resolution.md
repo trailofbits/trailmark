@@ -133,6 +133,32 @@ macros supply signatures or trailing annotations. See
 [C-family preprocessing limitations](parser-coverage.md#c-family-preprocessing-limitations)
 for an agent workflow that checks source completeness and analyzes preprocessed views.
 
+## Qualified C++ functions
+
+A literal namespace path such as `detail::compare(x)` or `::outer::helper()`
+can resolve to a unique earlier definition in the same file. The edge has
+`inferred` confidence. A closer declaration, namespace alias, type parameter
+or competing overload can block the match. The parser checks visible macro
+definitions and competing declarations in directly included, selected quoted
+headers. Macro qualification and declarations outside those sources can
+change lookup.
+
+For a bare or namespace-qualified call, Trailmark can reject a local
+function when the call supplies more arguments than its fixed signature
+allows. The limit includes unnamed and defaulted parameters. Variadic
+signatures, parameter packs and unresolved signature macros do not
+supply this limit.
+
+## Java and Kotlin type calls
+
+A simple type name can identify a Java static method or a Kotlin object or
+companion method. The type must be in the current package or visible through
+an explicit import, including a Kotlin import alias. For example,
+`Streams.parse(reader)` can resolve when only one accessible declaration
+accepts one positional argument. These links have `inferred` confidence.
+Local values, competing overloads of the same arity, computed receivers and
+wildcard imports alone cannot establish this binding.
+
 ## Dart explicit receivers
 
 An explicit `this.method(...)` call can navigate to a unique method in its
@@ -204,9 +230,11 @@ return types, branches, and `using`/`import` dependencies. A synthetic
 script node. Anonymous functions and `do` blocks own their calls and branches.
 
 Multiple dispatch is not inferred. Every same-name method survives with an
-`@line_column` ID suffix, and calls to that name stay uncertain. A unique,
-unshadowed lexical function can resolve as `inferred`; script calls must follow
-its declaration. Conditional definitions and parameter/local/loop bindings block
+`@line_column` ID suffix. Trailmark can infer a single compatible method by
+positional argument count, accounting for optional positional defaults.
+Overlapping arities, opaque signatures, keyword lists, splats and `do` blocks
+prevent this selection. A unique unshadowed lexical function can resolve as
+`inferred`. Script calls must follow its declaration. Conditional definitions and parameter/local/loop bindings block
 inference. Nested modules do not inherit enclosing module bindings. Qualified,
 broadcast, constructor, callable-object, imported/aliased, and cross-file calls
 remain uncertain proxies. These are syntax-based candidates, not Julia compiler
@@ -232,14 +260,41 @@ caller and callee queries. Constructor binding has `inferred` confidence.
 Imported class aliases and inferred receiver types do not participate in
 constructor type lookup.
 
+The parser also retains `const` constructions and initializer arguments.
+An explicit `this(...)` or `this.name(...)` redirect can target a unique
+generative constructor in the same class. A factory or ordinary method
+cannot satisfy a generative redirect.
+
 ## Swift self and cleanup
+
+When Trailmark merges a Swift extension with a type declared in another file,
+`call_sites()` uses the method's final node ID and preserves the location of
+each call in the extension file. The full nominal path must match. For
+example, `extension Result` cannot attach to `PathMonitor.Result`.
+The parser keeps actors, operator declarations, initializer bodies and
+deinitializers. Trailing closures keep their own callers inside the enclosing
+invocation's span. Subscripts and unapplied references such as `load(id:)`
+do not count as calls.
 
 An explicit `self.method()` call resolves to a unique method on its nearest
 lexical type, including merged extensions. Capture rebinding, syntax recovery,
-and lexical binding barriers block this inference. Overloads and other value receivers
-remain unresolved; Trailmark does not perform Swift type checking or infer
-inherited implementations. These local method bindings have `inferred`
+and lexical binding barriers block this inference. Overloads and other value
+receivers remain unresolved. These local method bindings have `inferred`
 confidence.
+
+A unique explicit initializer can match `Box(value: x)` or `Box<Int>(value: x)`
+when all external labels match. `Self.make(...)` and `Box.make(...)` can
+resolve to a unique `static` or `class` method on the enclosing type or an
+unambiguous top-level type. These inferred links account for omitted default
+arguments on type methods and a final trailing closure. Shadowed type names,
+incompatible labels and overloads can prevent a match. Directory merging can
+retract a per-file match. Trailmark does not type-check Swift or infer
+inherited implementations.
+
+When every parse error is inside another function's braced body, a clean
+Swift caller can still resolve a type method or initializer. Its call sites
+retain the file's `source_parse_errors` gap. Errors in the caller, an
+unclosed body or an error at file scope still block this inference.
 
 A Swift `defer` body belongs to its enclosing function or method. Its calls and
 branches retain that owner; `defer` does not create a function call or a closure
@@ -258,8 +313,26 @@ A `global::` type qualification retains its absolute meaning.
 
 ## C# optional-default overloads
 
-C# bare calls have one bounded overload tie-breaker: when all declared candidates
-have identical provided parameter types, a unique declaration with every parameter
+For ordinary bare positional calls, Trailmark first removes overloads that
+cannot accept the argument count. A unique exact arity can win. A competing
+accessible signature on an inspected base class can prevent a match.
+If the local method cannot take that many arguments, a unique public or
+protected instance method on the direct base class can win by exact
+arity. For a single bare argument, the explicit type of a local or field
+can keep the call on the derived class. Trailmark treats `T?` and `T` as
+the same type here only when it can identify `T` as a class. These
+inferences do not model implicit conversions or runtime dispatch.
+
+An apparent recursive call can instead refer to an unseen generic base
+method. In a class derived from `Base<Item>`, a call such as `Remove(value)`
+inside `Remove(string)` stays unresolved when the inspected class `Item`
+matches the declared type of `value`. An explicit `out Item value` declaration
+can block a recursive match, but cannot select a target. A directly listed
+base type or an implicit conversion declared on `Item` can keep the local
+method eligible. This check does not resolve generic dispatch.
+
+When all remaining candidates have identical provided parameter types,
+a unique declaration with every parameter
 supplied wins over declarations that need optional defaults. This inferred binding
 requires ordinary positional arguments, one nongeneric class/struct declaration
 context, and no uninspected base-class family. Named arguments, generic methods,

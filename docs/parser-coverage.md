@@ -9,6 +9,12 @@ PowerShell and GraphQL inputs whose pinned grammar reports an empty-root error.
 
 ## Callable ownership and binding
 
+When the analysis root contains `__init__.py`, Python treats that root as a
+package for relative imports. It keeps the same root-relative node IDs.
+For example, `from . import sessions` can lead to the inspected sibling
+`sessions.py`. An absolute import such as `import json` does not select a
+same-named sibling on that basis.
+
 Python nested `def` and `async def` declarations have owner-qualified IDs such as
 `file:factory.hidden`. Their calls, branches and exceptions belong to the nested
 function. Nested callable bodies are also reachable through conservative `calls`
@@ -32,6 +38,11 @@ bodies remain deferred. Eager expressions bind before the new parameters exist.
 Explicitly postponed annotations never become calls. Other annotation calls produce
 a coverage diagnostic because target Python version and annotation evaluation policy
 are not configured; Trailmark does not assume eager or deferred annotation execution.
+
+For JavaScript, TypeScript and TSX, an explicit relative default import can
+identify a locally exported function, arrow or class. The export must supply
+one stable declaration. Computed defaults, property lookup on a factory
+result and local shadowing can leave a proxy.
 
 JavaScript and TypeScript retain nested functions, arrows, anonymous callbacks,
 class-field arrows, object methods, CommonJS handler assignments, and anonymous
@@ -62,6 +73,11 @@ Python assignment-expression (`:=`) targets also block unrelated function names,
 including calls before the assignment and captures in nested functions. Defaults
 bind these targets in the enclosing scope, rather than the function being defined.
 
+Rust and Verus retain each same-name module function, including alternatives
+under `#[cfg]`. Later definitions receive byte-offset suffixes. Each body owns
+its calls. Without a selected configuration, competing definitions leave an
+ambiguous call unresolved.
+
 Rust and Verus preserve repeated same-name impl methods with source-offset
 suffixes instead of combining their bodies. Ambiguous trait and concrete generic
 impl dispatch remains unresolved. Declaration-owned `unsafe(no_mangle)` and
@@ -74,6 +90,9 @@ slots use `$argN`; variadic types retain `...`. Explicit single-type generic
 calls are distinguished from locally declared generic type conversions.
 Unqualified directory call inference stays within the source directory. Calls
 inside Go function literals stay with their enclosing named function.
+A call on the declared value or pointer receiver can reach a unique method
+of its type in the same package and directory. Receiver shadowing, promoted
+methods and chained fields prevent this inference.
 
 PHP namespace owners appear in declaration IDs, including semicolon namespaces;
 namespace separators become dots. Closures and arrows own their calls and body
@@ -84,10 +103,18 @@ PHP 8.5 pipe stages and syntactically explicit inline invocations add located ca
 to first-class callables, partials and inline closures. Dynamic pipe targets retain
 uncertain, unresolved call sites; variable-held callable propagation is not modeled.
 Argument unpacking still calls its target. Nullsafe and scoped calls retain sites.
-Local `self`, named-class and
-unambiguous `parent` targets can resolve; late-static dispatch stays uncertain.
-Free functions link across files by namespace and name, including fully qualified
-references. Unqualified namespace calls retain PHP's global-function fallback.
+Across files, PHP resolves literal class and function names through the
+current namespace and explicit imports, including grouped imports and
+`use function` aliases. Lookup is case-insensitive. Only unqualified,
+unimported functions can fall back to a global name. The parser uses the
+same naming rules for callable references. When a declaration and a namespace
+would share an ID, the namespace gains a `#namespace` suffix.
+
+A literal `Config::create()` can reach a unique visible static method.
+`self` uses the declaring class body. `parent` can follow a unique inspected
+direct base. Instance methods require an available instance and compatible
+class scope. Duplicate declarations, inaccessible methods, arbitrary value
+receivers and late-static dispatch can leave unresolved calls.
 Mixed PHP/HTML `.phtml` files have a synthetic `<template>` function; executable
 top-level `.php` statements have a synthetic `<script>` function. These bodies
 own direct calls, including database calls, while nested functions and classes
@@ -122,6 +149,10 @@ recursive list/non-null wrappers retain named type relationships. Thrift uses
 source-file IDs, preserves target namespaces as metadata, and retains recursive
 container types and declared exceptions. These schema graphs contain no runtime
 call edges.
+Custom scalars and unions are type nodes. Fields link to these declarations
+through `type_uses`. Union definitions and extensions link each member to a
+unique inspected object type at its source location. Ambiguous, missing or
+non-object members stay unlinked.
 The GraphQL frontend accepts `.graphqls` and preserves source offsets when
 recovering valid quoted-string escapes rejected by the packaged grammar.
 
@@ -131,12 +162,20 @@ identifiers to lowercase and preserves quoted case. Recovered procedure bodies
 exclude comments, strings and later statements. SQL dependencies are
 `corresponds_to` edges, not runtime calls; search paths are not evaluated. Replacing
 a routine overload removes its previous body dependencies and containment edge.
+SQL can recover grouped joins when a clean reparse covers a truncated view.
+The original diagnostics remain. Relation targets of `INSERT` and `DELETE`
+can produce dependencies. PL/pgSQL `SELECT INTO` variables and expression
+operands such as `EXTRACT(YEAR FROM stamp)` do not name tables.
 
 Cairo module, trait, impl, struct and enum IDs retain their owners. A bundled
 Cairo grammar retains generic impl declarations, including anonymous `+Trait<T>`
 and named `impl Bound: Trait<T>` parameters, with concrete method owners and sites.
-Impl namespaces
-are explicit containment nodes. Concrete methods of contract `abi(embed_v0)`
+The grammar accepts `pub` and `pub(crate)` declarations and fields, and enum
+variants without payloads. An explicit `crate::module::function` path or
+imported module alias can identify a unique public sibling function. A
+selected `lib.cairo` must declare that file module. Competing aliases,
+private functions and unrelated trait methods cannot supply that target.
+Impl namespaces are explicit containment nodes. Concrete methods of contract `abi(embed_v0)`
 implementations are exposed entrypoints; private helpers remain private. The
 literal `self` receiver can link to a unique inspected method in the same lexical
 module when self types, impl parameter signatures, receiver modes and positional
@@ -160,8 +199,13 @@ strict mode rejects its diagnostics. A complete Zig version range is not claimed
 Miden `exec`, `call`, and `syscall` edges carry opcode metadata. `procref` acquires
 a procedure hash and contributes no execution call. Qualified library targets
 retain their paths as unresolved proxies when unavailable. `begin` program
-blocks and `pub proc` declarations are entrypoints. The bundled grammar does not
-cover all recent Miden syntax, including some visibility and branch forms.
+blocks and `pub proc` declarations are entrypoints. The parser accepts
+`mod` declarations, procedure visibility, typed pointers such as `ptr<T>`
+and trailing parameter commas. A `mod.masm` can link to a unique selected
+child file. A qualified `exec` or `call` can follow a unique `use` through
+public modules in that same package to a public procedure. A bare invocation
+cannot reach a private procedure in another file. Missing module roots and
+conflicting paths can leave proxies. Some branch forms remain unsupported.
 
 Bash command effects use statically decoded words without shell evaluation.
 An unconditional nested function definition can bind later calls in the same
@@ -174,10 +218,17 @@ the timed call. Named `coproc` compound bodies retain enclosing function spans
 and command ownership. Bash 5.3 `${ command; }` and `${| command; }` substitutions
 remain grammar limitations and can produce diagnostics.
 
-FunC specialized dot/tilde declarations, bare fallbacks and callable shadowing are
-retained. `method_id` identifies getters; `get_` alone does not. Sway ABI exposure
+FunC treats `op::item` as one name. A local declaration wins, followed by
+a unique exact match in another inspected file. An unqualified suffix cannot
+supply that match. FunC specialized dot/tilde declarations, bare fallbacks
+and callable shadowing are retained. `method_id` identifies getters; `get_` alone does not. Sway ABI exposure
 uses declaration metadata; generic impl methods retain their owners, and an
 implemented ABI signature remains available with a `#declaration` suffix.
+Sway records top-level `use` paths, including grouped and absolute imports.
+A unique same-file inherent method can match `Type::method`, `Self::method`
+or `self.field.method` when the declared struct, receiver form and arity
+agree. Trait dispatch, specialized impls and competing declarations can
+leave proxies.
 
 PowerShell recognizes known built-in mutator aliases and module-qualified mutators
 when suppressing stale binding inference. Function header defaults and param-block
@@ -321,6 +372,11 @@ lambdas have separate owners. Anonymous `delegate` bodies retain their calls, an
 curried C# and Dart lambdas assign each call to the innermost callable. Generic and
 conditional-access calls are retained.
 
+Erlang can resolve `?MODULE:name(args)` when a preceding module attribute
+identifies one module and the exact function and arity are exported
+unconditionally. Macro overrides, uncertain arity and dynamic names can
+prevent resolution.
+
 Java lambdas and local/anonymous classes own deferred bodies. Explicit construction
 and constructor chaining have located edges; unknown or overloaded constructors
 remain proxies. Anonymous Java subclasses record source-located base type relationships
@@ -337,8 +393,17 @@ Servlet entrypoints require servlet ancestry, an instance method,
 a void return and request/response parameters. Unrecognized framework
 intermediates such as `FrameworkServlet` do not establish servlet ancestry.
 
+[Java and Kotlin type calls](call-resolution.md#java-and-kotlin-type-calls)
+can also reach methods across files by package or explicit import.
+
 Swift extensions retain methods and attach to an unambiguous extracted type without
 replacing its kind or source location. Local functions and closures own their bodies.
+See [Swift call resolution](call-resolution.md#swift-self-and-cleanup).
+For selected contextual keywords, ownership modifiers and subscript accessors,
+the parser can retry with a same-width source view. A `borrowing get`
+retry must restore a getter inside a property. The parser requires a clean
+reparse and preserves original positions, source text and diagnostics.
+Strict parsing still rejects original syntax errors.
 Kotlin recursively extracts nested and companion containers. Both prefer known
 lexical methods over same-named free functions and preserve uncertain callable values.
 Kotlin bare calls can distinguish local overloads with different fixed positional
@@ -389,7 +454,8 @@ Dart constructors use `module:Class.Class` and `module:Class.Class.named` IDs.
 Constructor initializers and arrow bodies retain calls, and deferred local bodies
 have separate owners. These syntax edges do not imply runtime dispatch inference.
 
-Circom include linking follows literal include paths and their transitive closure.
+Circom records `imports` edges for literal includes of selected files.
+Call linking follows literal include paths and their transitive closure.
 Same-file calls retain certain confidence; cross-file include bindings are
 inferred. Ambiguous included template/function names remain unresolved. Main-component
 arguments retain nested calls; anonymous-component `_` discard syntax is supported.
@@ -407,12 +473,21 @@ initializer and respect block scopes. A syntax error affects calls in that error
 context, rather than the entire file. Imports retain both dependency metadata and
 `imports` edges. Logical module names include the address, such as `0x1::bank`;
 unsupported address-block syntax does not synthesize a logical module node.
-Move lambda calls remain with the enclosing function; callback values and macro
-expansion do not have complete value-flow coverage.
+Move retains `requires` and `ensures` from named specification blocks as
+[source contracts](python-api.md#source-contracts) on a unique function in the same module.
+Module requirements, schemas and ambiguous targets are excluded.
+Move excludes calls in inline `spec` blocks from executable bodies. Lambda
+calls remain with the enclosing function. Callback values and macro expansion
+do not have complete value-flow coverage.
 
 Tact distinguishes static global calls from `self` member calls. Receiver parameters
-and optional/map/bounced signature types are retained. Trait bodies and inherited
-receivers are not yet extracted; inherited attack surface is consequently incomplete.
+and optional/map/bounced signature types are retained. An explicit `with`
+clause can supply a unique concrete trait method when no local method wins.
+Receivers stay on the declaring trait. Native calls use Tact names and keep
+the backend name in `tact_native_name`. An `extends` function needs a matching
+receiver type and argument count. Explicitly typed values, string literals
+and inspected return types can supply the type. Duplicate extensions,
+optional receivers and unresolved chains can leave proxies.
 
 Rego keeps logical rule IDs such as `policy:allow` and separate source-position
 clause IDs such as `policy:allow.$clause@file_3_0`. Logical rules have potential
@@ -421,8 +496,19 @@ alternatives, not a runtime evaluation sequence. Calls and branches belong to th
 individual clause. Defaults and clauses in different files remain separate.
 Rego bracket indices accept compound references such as
 `types[input.request.object.spec.type]` without entering file-wide error recovery.
-The pinned grammar rejects nested reference rule heads and some qualified calls;
-inline-if call syntax that is split without an ERROR node is explicitly diagnosed.
+The parser separates adjacent facts and value rules and retains calls in
+inline and multiline `if` and `else` bodies. Directory linking follows `data`
+paths and file-local imports to inspected policies, checks function arity
+and uses `references` for value reads. Duplicate aliases, dynamic selectors
+and ambiguous paths can block matches. For a dotted rule head such as
+`found.vars[i].ref`, the static prefix `found.vars` identifies the rule.
+The parser retains dynamic selectors as expressions. Conflicting arities,
+malformed clauses and path collisions can prevent qualified links.
+
+Ruby records literal top-level `require_relative` imports. An explicit
+constant receiver can target a unique public singleton method in that
+required file, respecting lexical nesting. Assigned constants, nearer
+declarations, instance methods and conditional requires block this inference.
 
 Ruby namespaces qualify nested type/method IDs. Instance methods use
 `file:Class.method`; singleton methods use `file:Class.self.method`. Bare method
@@ -448,6 +534,11 @@ tables and call targets use the same identity. Anonymous fun bodies have distinc
 source-position owners; acquiring `fun module:name/arity` adds no invocation edge.
 Qualified and imported calls preserve their module, and variable targets remain
 uncertain. OTP callback invocation and higher-order target recovery are not inferred.
+
+Haskell links explicit imports to unique source module headers. Qualified
+calls can use the module name or an imported alias. Named exports, import
+lists, `qualified` and `hiding` constrain lookup. Ambiguous headers and
+unresolved re-exports do not establish targets.
 
 Haskell local where/let declarations have owner-qualified IDs and separate body
 metrics. Function/lambda/case binders prevent unrelated global binding. Parenthesized,
@@ -635,6 +726,26 @@ and diagnostics; `cpp_declaration_markers` records each excluded token and role.
 Macro-generated namespace prefixes and unproven annotations remain unexpanded.
 
 ## C-family preprocessing limitations
+
+When a C# parse fails, a simple `#if NAME` guard can interrupt an enum
+member, an `else` branch or a switch label. Trailmark retries those fragments
+with spaces in place of the directive tokens. It keeps the guarded code,
+original diagnostics and byte offsets. The retry must parse the whole file
+without errors. It leaves nested guards, compound conditions and guards
+with alternative branches intact. A recovered call can still depend on
+which symbols the build defines.
+
+C can infer the target of a single, unconditional forwarding macro such as
+`#define wrap(a,b) target(a,b)`. The definition must precede the call and
+preserve argument order. The site retains its source spelling. The edge
+records `macro_wrapper` and `expansion_alias`. Competing definitions,
+variadics, nested expansions and callable shadows can block the match.
+
+Objective-C can recover literal methods after standalone declaration markers
+following `@implementation` and selected `API_AVAILABLE` annotations. The
+reparse must preserve intact literal methods and recover more. Original
+positions and diagnostics remain available along with
+`objc_declaration_markers`. Generated methods remain opaque.
 
 The C, C++, and Objective-C frontends parse source without running a build's C preprocessor. Their bounded
 recovery handles selected patterns, but these cases can still omit a function or
