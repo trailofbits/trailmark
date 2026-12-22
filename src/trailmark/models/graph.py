@@ -172,7 +172,10 @@ class CodeGraph:
     def add_call_site(self, site: CallSite) -> None:
         """Preserve source occurrences independently of target-resolution changes."""
         if site.caller_id not in self.nodes:
-            raise ValueError("Call-site caller does not exist")
+            raise ValueError(
+                f"Call-site caller does not exist: {site.caller_id!r} at "
+                f"{site.location.file_path}:{site.location.start_line}"
+            )
         if self.source_digests.get(site.location.file_path) != site.source_sha256:
             raise ValueError("Call-site source digest does not match its graph")
         previous = self.call_sites.get(site.id)

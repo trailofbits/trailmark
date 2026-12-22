@@ -491,6 +491,8 @@ def _extension_owner(extension: CodeUnit, types: dict[str, list[CodeUnit]]) -> s
 
 
 def _apply_extension_moves(graph: CodeGraph, moved: dict[str, str], removed: set[str]) -> None:
+    if not moved:
+        return
     graph.nodes = {
         moved.get(ident, ident): replace(unit, id=moved[ident]) if ident in moved else unit
         for ident, unit in graph.nodes.items()
@@ -505,6 +507,12 @@ def _apply_extension_moves(graph: CodeGraph, moved: dict[str, str], removed: set
         for e in graph.edges
         if not (e.kind == EdgeKind.CONTAINS and e.target_id in removed)
     ]
+    # Directory merges happen after each file's call sites were collected.
+    # An overload suffix can change the site ID as well as the caller ID.
+    for site in tuple(graph.call_sites.values()):
+        if site.caller_id in moved:
+            del graph.call_sites[site.id]
+            graph.add_call_site(replace(site, caller_id=moved[site.caller_id]))
 
 
 def _extension_moves(
@@ -516,19 +524,26 @@ def _extension_moves(
     reserved: set[str],
     moved: dict[str, str],
 ) -> None:
-    pending = list(children.get(extension, ()))
-    while pending:
-        ident = pending.pop()
-        if ident not in graph.nodes or ident in moved:
-            continue
-        unit = graph.nodes[ident]
-        destination = owner + ident[len(extension) :]
-        if destination in reserved:
-            destination += f"@{unit.location.start_line}_{unit.location.start_col or 0}"
-        reserved.add(destination)
-        moved[ident] = destination
-        pending.extend(children.get(ident, ()))
     moved[extension] = owner
+    pending = [extension]
+    while pending:
+        parent = pending.pop()
+        for ident in children.get(parent, ()):
+            if ident not in graph.nodes or ident in moved:
+                continue
+            destination = moved[parent] + ident[len(parent) :]
+            if destination in reserved:
+                location = graph.nodes[ident].location
+                positioned = f"{destination}@{location.start_line}_{location.start_col or 0}"
+                destination = positioned
+                # Separate extension files can declare overloads at the same position.
+                index = 2
+                while destination in reserved:
+                    destination = f"{positioned}_{index}"
+                    index += 1
+            reserved.add(destination)
+            moved[ident] = destination
+            pending.append(ident)
 
 
 def _is_defer_call(node: Node) -> bool:
