@@ -469,7 +469,31 @@ def _extract_function(
             recovered=recovered,
             unknown_signature=declaration.unresolved,
         )
-        graph.edges.append(guard_call(edge, site, graph=graph))
+        forwarded = None
+        if macros is not None and edge.confidence == EdgeConfidence.CERTAIN:
+            forwarded = macros.forwarded_call(call_name, site)
+            if forwarded is not None and macros.blocks_forwarding(site, forwarded):
+                graph.edges.append(
+                    replace(
+                        edge,
+                        target_id=call_name,
+                        confidence=EdgeConfidence.UNCERTAIN,
+                        attributes=(*edge.attributes, ("binding_blocked", True)),
+                    )
+                )
+                continue
+        if forwarded is not None:
+            edge = replace(
+                edge,
+                target_id=f"{module_id}:{forwarded}",
+                confidence=EdgeConfidence.INFERRED,
+                attributes=(
+                    *edge.attributes,
+                    ("macro_wrapper", call_name),
+                    ("expansion_alias", forwarded),
+                ),
+            )
+        graph.edges.append(guard_call(edge, site, graph=graph, call_name=forwarded))
 
 
 def _declaration_parameters(

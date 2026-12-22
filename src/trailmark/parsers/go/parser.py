@@ -17,7 +17,7 @@ from trailmark.models.nodes import (
     Parameter,
     TypeRef,
 )
-from trailmark.parsers._binding_index import binding_scope
+from trailmark.parsers._binding_index import binding_scope, scope_index
 from trailmark.parsers._bindings import guard_call
 from trailmark.parsers._common import (
     add_contains_edge,
@@ -51,6 +51,18 @@ _BRANCH_NODE_TYPES = frozenset(
 _THROW_TYPES: frozenset[str] = frozenset()
 
 _EXTENSIONS = (".go",)
+_RECEIVER_SCOPES = _BRANCH_NODE_TYPES | {"method_declaration", "func_literal", "block"}
+_RECEIVER_BINDINGS = (
+    ("parameter_declaration", "name"),
+    ("variadic_parameter_declaration", "name"),
+    ("var_spec", "name"),
+    ("const_spec", "name"),
+    ("type_spec", "name"),
+    ("type_alias", "name"),
+    ("short_var_declaration", "left"),
+    ("range_clause", "left"),
+    ("receive_statement", "left"),
+)
 
 _GO_TYPE_NODES = frozenset(
     {
@@ -111,6 +123,8 @@ class GoParser:
 
 def _link_receiver_owners(graph: CodeGraph) -> None:
     owners: dict[tuple[str, object, str], list[str]] = {}
+    method_owners: dict[str, str] = {}
+    methods: dict[tuple[str, str], list[str]] = {}
     for unit in graph.nodes.values():
         if unit.kind in {NodeKind.STRUCT, NodeKind.INTERFACE, NodeKind.TYPE}:
             key = (
@@ -132,6 +146,8 @@ def _link_receiver_owners(graph: CodeGraph) -> None:
         candidates = owners.get(key, [])
         attributes = tuple((k, v) for k, v in edge.attributes if k != "unresolved_reason")
         if len(candidates) == 1:
+            method_owners[method.id] = candidates[0]
+            methods.setdefault((candidates[0], method.name), []).append(method.id)
             graph.edges[index] = replace(
                 edge,
                 source_id=candidates[0],
@@ -146,6 +162,19 @@ def _link_receiver_owners(graph: CodeGraph) -> None:
                 confidence=EdgeConfidence.UNCERTAIN,
                 attributes=(*attributes, ("unresolved_reason", reason)),
             )
+    # Repeat after directory merging: a neighboring file can supply the owner
+    # or reveal a duplicate type or method that invalidates a file-local match.
+    for index, edge in enumerate(graph.edges):
+        raw = dict(edge.attributes).get("go_receiver_call")
+        if not isinstance(raw, str):
+            continue
+        owner = method_owners.get(edge.source_id, "")
+        targets = methods.get((owner, raw.rsplit(".", 1)[-1]), [])
+        graph.edges[index] = replace(
+            edge,
+            target_id=targets[0] if len(targets) == 1 else raw,
+            confidence=EdgeConfidence.INFERRED if len(targets) == 1 else EdgeConfidence.UNCERTAIN,
+        )
 
 
 def _link_go_calls(graph: CodeGraph) -> None:
@@ -337,7 +366,7 @@ def _extract_method(
         calls,
         method_id,
         module_id,
-        type_id,
+        node.child_by_field_name("receiver") if not node.has_error else None,
         file_path,
         graph,
     )
@@ -465,21 +494,41 @@ def _clean_go_comment(text: str) -> str:
     return text.strip()
 
 
+def _uses_receiver(call: Node, receiver: Node) -> bool:
+    """Require a simple selector whose operand still names this method's receiver."""
+    selector = call.child_by_field_name("function")
+    if selector is None or selector.type != "selector_expression":
+        return False
+    operand = selector.child_by_field_name("operand")
+    if operand is None or operand.type != "identifier" or operand.text == b"_":
+        return False
+    index = scope_index(call, _RECEIVER_SCOPES, _RECEIVER_BINDINGS)
+    binding = index.declaration(operand, node_text(operand), ordered=True)
+    if binding is None or binding.parent != receiver:
+        return False
+    # A type-switch alias is declared separately in each case body.
+    parent = call.parent
+    while parent is not None and parent.type != "method_declaration":
+        if parent.type == "type_switch_statement":
+            alias = parent.child_by_field_name("alias")
+            if alias and any(child.text == operand.text for child in alias.named_children):
+                return False
+        parent = parent.parent
+    return True
+
+
 def _add_call_edges(
     calls: list[tuple[str, Node]],
     source_id: str,
     module_id: str,
-    type_id: str | None,
+    receiver: Node | None,
     file_path: str,
     graph: CodeGraph,
 ) -> None:
     """Add CALLS edges for all collected call expressions."""
     for call_name, call_node in calls:
-        target_id = _resolve_call_target(
-            call_name,
-            module_id,
-            type_id,
-        )
+        target_id = _resolve_call_target(call_name, module_id)
+        direct = receiver is not None and _uses_receiver(call_node, receiver)
         confidence = _call_confidence(call_name)
         graph.edges.append(
             guard_call(
@@ -489,6 +538,7 @@ def _add_call_edges(
                     kind=EdgeKind.CALLS,
                     confidence=confidence,
                     location=make_location(call_node, file_path),
+                    attributes=(("go_receiver_call", call_name),) if direct else (),
                 ),
                 call_node,
                 graph=graph,
@@ -506,7 +556,6 @@ def _call_confidence(call_name: str) -> EdgeConfidence:
 def _resolve_call_target(
     call_name: str,
     module_id: str,
-    type_id: str | None,
 ) -> str:
     """Resolve a call name to a target node ID."""
     if "." not in call_name:
