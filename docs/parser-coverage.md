@@ -489,6 +489,9 @@ receiver type and argument count. Explicitly typed values, string literals
 and inspected return types can supply the type. Duplicate extensions,
 optional receivers and unresolved chains can leave proxies.
 
+An incomplete Tact argument list leaves an uncertain proxy even when a
+same-named function exists. Intact calls in the same file can still resolve.
+
 Rego keeps logical rule IDs such as `policy:allow` and separate source-position
 clause IDs such as `policy:allow.$clause@file_3_0`. Logical rules have potential
 `calls` edges to their clauses, marked `rego_clause`; these represent policy

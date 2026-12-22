@@ -203,6 +203,12 @@ def _extract_function(
             target = f"{node_text(receiver) if receiver is not None else '?'}.{name}"
             confidence = EdgeConfidence.UNCERTAIN
         extra = receiver_attributes(site, receiver, extension, _FUNCTION_TYPES)
+        if not extra:
+            # An incomplete argument list cannot distinguish a global from a
+            # same-named extension, even if the local declaration ID exists.
+            target = f"{func_id}.<incomplete>.{name}"
+            confidence = EdgeConfidence.UNCERTAIN
+            extra = (("syntax_error_context", True),)
         graph.edges.append(
             CodeEdge(
                 func_id,

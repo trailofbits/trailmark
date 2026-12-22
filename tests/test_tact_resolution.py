@@ -9,6 +9,35 @@ from trailmark.query.api import QueryEngine
 
 
 @pytest.mark.mutation_fast
+@pytest.mark.parametrize("local", [False, True])
+def test_incomplete_global_call_cannot_bind_a_namesake(tmp_path: Path, local: bool) -> None:
+    definitions = (
+        "extends fun read(self: Int): Int { return self; }\n"
+        "fun read(value: Int): Int { return value; }\n"
+    )
+    if not local:
+        (tmp_path / "other.tact").write_text(definitions)
+    (tmp_path / "app.tact").write_text(
+        (definitions if local else 'import "./other";\n')
+        + "fun broken(): Int { return read(1 + ); }\n"
+        + "fun run(x: Int): Int { return read(1) + x.read(); }\n"
+    )
+    graph = parse_directory(str(tmp_path), "tact")
+    assert graph.parse_diagnostics
+    engine = QueryEngine.from_graph(graph)
+    (broken,) = engine.call_sites("app:broken")
+    assert broken["syntax"] == "read(1 + )"
+    assert "source_parse_errors" in broken["gaps"]
+    (binding,) = broken["bindings"]
+    assert binding["target_id"].startswith("proxy.")
+    assert binding["confidence"] == "uncertain"
+    module = "app" if local else "other"
+    static, extension = engine.call_sites("app:run")
+    assert static["bindings"] == [{"target_id": f"{module}:read_2", "confidence": "inferred"}]
+    assert extension["bindings"] == [{"target_id": f"{module}:read", "confidence": "inferred"}]
+
+
+@pytest.mark.mutation_fast
 def test_native_names_and_chained_extension_receiver_types(tmp_path: Path) -> None:
     (tmp_path / "cells.tact").write_text(
         "@name(read_cell) extends native read(self: Cell): Slice;\n"

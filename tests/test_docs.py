@@ -1398,6 +1398,7 @@ def test_zig_typed_local_navigation_contract() -> None:
     ("guide", "passage"),
     [
         ("call-resolution", "A literal namespace path such as `detail::compare(x)`"),
+        ("parser-coverage", "An incomplete Tact argument list leaves an uncertain proxy"),
         ("call-resolution", "The limit includes unnamed and defaulted parameters"),
         ("parser-coverage", "restore a getter inside a property"),
         ("call-resolution", "a Kotlin object or companion method"),
