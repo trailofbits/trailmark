@@ -181,3 +181,53 @@ def test_parse_errors_warn(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> 
     path.write_text("Module App\nSub broken(")
     parse_file(str(path))
     assert "VB.NET syntax errors" in caplog.text
+
+
+@pytest.mark.mutation_fast
+def test_unrelated_recovery_keeps_intact_local_calls(tmp_path: Path) -> None:
+    path = tmp_path / "sample.vb"
+    path.write_text(
+        "Module App\nSub Broken()\n ???\nEnd Sub\n"
+        "Sub Helper()\nEnd Sub\nSub Run()\n helper()\n App.Helper()\nEnd Sub\nEnd Module\n"
+    )
+    graph = parse_file(str(path), "vb")
+    assert graph.parse_diagnostics
+    local, qualified = QueryEngine.from_graph(graph).call_sites("sample:App.Run")
+    assert local["location"]["start_line"] == 8
+    assert local["bindings"] == [{"target_id": "sample:App.Helper", "confidence": "inferred"}]
+    assert qualified["bindings"][0]["target_id"].startswith("proxy.")
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    ("helper", "caller"),
+    [
+        ("Sub Helper()\n ???\nEnd Sub", "Sub Run()\n helper()"),
+        ("Sub Helper()\nEnd Sub", "Sub Run()\n ???\n helper()"),
+        ("Sub Helper()\nEnd Sub", "Sub Run(Helper As Object)\n helper()"),
+        ("Sub Helper()\nEnd Sub\nSub Helper(i As Integer)\nEnd Sub", "Sub Run()\n helper()"),
+        ("#If FLAG Then\nSub Helper()\nEnd Sub\n#End If", "Sub Run()\n helper()"),
+    ],
+)
+def test_ambiguous_or_damaged_local_calls_remain_uncertain(
+    tmp_path: Path, helper: str, caller: str
+) -> None:
+    path = tmp_path / "sample.vb"
+    path.write_text(
+        f"Module App\nSub Broken()\n ???\nEnd Sub\n{helper}\n{caller}\nEnd Sub\nEnd Module\n"
+    )
+    graph = parse_file(str(path), "vb")
+    assert graph.parse_diagnostics
+    (site,) = QueryEngine.from_graph(graph).call_sites("sample:App.Run")
+    assert site["bindings"][0]["target_id"].startswith("proxy.")
+
+
+def test_alias_does_not_select_a_local_module(tmp_path: Path) -> None:
+    path = tmp_path / "sample.vb"
+    path.write_text(
+        "Imports Item = Other.Item\nNamespace Demo\nModule Item\nSub Run()\nEnd Sub\n"
+        "End Module\nModule App\nSub Start()\n Item.Run()\nEnd Sub\nEnd Module\nEnd Namespace\n"
+    )
+    graph = parse_file(str(path), "vb", strict=True)
+    (site,) = QueryEngine.from_graph(graph).call_sites("sample:Demo.App.Start")
+    assert site["bindings"][0]["target_id"].startswith("proxy.")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,8 @@ import pytest
 from trailmark.models.edges import EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import NodeKind
-from trailmark.parsers.csharp.parser import CSharpParser
+from trailmark.parsers.csharp.parser import CSharpParser, _recover_conditional_fragments
+from trailmark.query.api import QueryEngine
 
 SAMPLE_CODE = """\
 using System;
@@ -487,3 +489,82 @@ def test_file_scoped_namespace_constructor_alias_is_a_barrier(tmp_path: Path) ->
     assert len(calls) == 1
     assert graph.nodes[calls[0].target_id].kind == NodeKind.PROXY
     assert dict(calls[0].attributes)["constructor_binding_blocked"] is True
+
+
+_CONDITIONAL_READER = """\
+enum Phase {
+   Start,
+#if EXTRAS
+   Middle,
+#endif
+   End
+}
+class Reader {
+  static void Mark() {}
+  void Read(bool flag, bool second, Phase stage) {
+    if (flag) { Mark(); }
+#if EXTRAS
+    else if (second) { Mark(); }
+#endif
+    else { Mark(); }
+    switch (stage) {
+       case Phase.Start: Mark(); break;
+#if EXTRAS
+       case Phase.Middle: Mark(); break;
+#endif
+       default:
+#if EXTRAS
+          if (flag) { Mark(); } else
+#endif
+          { Mark(); }
+          break;
+    }
+  }
+  void Later() { /* é */ Mark(); }
+}
+"""
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_conditional_fragments_preserve_callers_and_source(tmp_path: Path, newline: str) -> None:
+    path = tmp_path / "Input.cs"
+    source = _CONDITIONAL_READER.replace("\n", newline).encode()
+    path.write_bytes(source)
+    parser = CSharpParser()
+    original = parser._parser.parse(source).root_node
+    graph = parser.parse_directory(str(tmp_path))
+    assert bool(graph.parse_diagnostics) == original.has_error
+    engine = QueryEngine.from_graph(graph)
+    for caller, lines in (("Read", [11, 13, 15, 17, 19, 23, 25]), ("Later", [29])):
+        sites = engine.call_sites(f"Input:Reader.{caller}")
+        assert [s["location"]["start_line"] for s in sites] == lines
+        for site in sites:
+            loc = site["location"]
+            assert site["source_sha256"] == sha256(source).hexdigest()
+            assert site["syntax"] == "Mark()"
+            assert (
+                source.splitlines()[loc["start_line"] - 1][loc["start_col"] : loc["end_col"]]
+                == b"Mark()"
+            )
+            assert [b["target_id"] for b in site["bindings"]] == ["Input:Reader.Mark"]
+
+
+@pytest.mark.parametrize(
+    ("existing", "replacement"),
+    [
+        ("#if EXTRAS", "#if !EXTRAS"),
+        ("#if EXTRAS", "#if EXTRAS && OTHER"),
+        ("   Middle,", "   Middle,\n#else\n   Other,"),
+        ("   Middle,", "   Middle,\n#elif OTHER\n   Other,"),
+        ("   Middle,", "#if OTHER\n   Middle,\n#endif"),
+        ("void Later()", "void Later("),
+    ],
+)
+def test_conditional_recovery_rejects_ambiguous_or_broken_retry(
+    existing: str, replacement: str
+) -> None:
+    source = _CONDITIONAL_READER.replace(existing, replacement).encode()
+    parser = CSharpParser()._parser
+    original = parser.parse(source).root_node
+    assert _recover_conditional_fragments(parser, source, original) == original

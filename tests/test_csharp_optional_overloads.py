@@ -30,7 +30,7 @@ def _parse(
     calls = [
         e
         for e in graph.edges
-        if e.kind == EdgeKind.CALLS and graph.nodes[e.source_id].name == "Run"
+        if e.kind == EdgeKind.CALLS and not dict(e.attributes).get("deferred")
     ]
     assert len(calls) == 1
     return graph, calls[0]
@@ -50,6 +50,46 @@ def test_zero_arguments_selects_declared_zero_parameter_method(tmp_path: Path) -
     graph, call = _parse(tmp_path, "void Add() {} void Add(int n = 0) {}", "Add();")
     assert graph.nodes[call.target_id].origin != NodeOrigin.PROXY
     assert not graph.nodes[call.target_id].parameters
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(("call", "arity"), [('Add("x");', 1), ('Add(1, "x");', 2)])
+def test_positional_count_can_exclude_inapplicable_overloads(
+    tmp_path: Path, call: str, arity: int
+) -> None:
+    graph, edge = _parse(tmp_path, "void Add(string x) {} void Add(int n, string x) {}", call)
+    assert edge.confidence.value == "inferred"
+    assert len(graph.nodes[edge.target_id].parameters) == arity
+    (site,) = QueryEngine.from_graph(graph).call_sites(edge.source_id)
+    assert site["bindings"][0]["target_id"] == edge.target_id
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("call", ["Add();", 'Add(1, "x");'])
+def test_impossible_arity_cannot_bind_to_local_namesake(tmp_path: Path, call: str) -> None:
+    graph, edge = _parse(tmp_path, "void Add(string x) {}", call, base=": ExternalBase")
+    assert graph.nodes[edge.target_id].origin == NodeOrigin.PROXY
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(("visibility", "blocked"), [("protected", True), ("private", False)])
+def test_inspected_inherited_overload_can_retract_false_recursion(
+    tmp_path: Path, visibility: str, blocked: bool
+) -> None:
+    (tmp_path / "Base.cs").write_text(
+        f"namespace N {{ class Base {{ {visibility} void Add(object x) {{}} }} }}"
+    )
+    argument = "(object)item" if blocked else "item"
+    (tmp_path / "Bag.cs").write_text(
+        "namespace N.Inner { class Bag : Base { "
+        f"public void Add(string item) {{ Add({argument}); }} }} }}"
+    )
+    graph = parse_directory(str(tmp_path), "c_sharp", strict=True)
+    (edge,) = [e for e in graph.edges if e.kind == EdgeKind.CALLS]
+    if blocked:
+        assert graph.nodes[edge.target_id].origin == NodeOrigin.PROXY
+    else:
+        assert edge.source_id == edge.target_id
 
 
 @pytest.mark.mutation_fast
@@ -177,3 +217,164 @@ def test_overload_priority_attribute_blocks_the_optional_default_tie(tmp_path: P
     assert graph.nodes[call.target_id].origin == NodeOrigin.PROXY
     longer = next(u for u in graph.nodes.values() if u.name == "Add" and len(u.parameters) == 2)
     assert "csharp_optional_signature" not in dict(longer.attributes)
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("same_file", [True, False])
+def test_derived_method_cannot_hide_an_applicable_base_arity(
+    tmp_path: Path, same_file: bool
+) -> None:
+    parent = (
+        "namespace N { class Parent { protected void Add(int i) {} "
+        "protected void Add(int i, int j) {} protected void Add(int i,int j,int k) {} } }"
+    )
+    if not same_file:
+        (tmp_path / "Parent.cs").write_text(parent)
+    graph, call = _parse(
+        tmp_path, "void Add(string s) {}", "Add(1, 2);", parent if same_file else "", ": Parent"
+    )
+    target = graph.nodes[call.target_id]
+    assert target.origin == NodeOrigin.SOURCE
+    assert "Parent.Add" in target.id and len(target.parameters) == 2
+    assert call.confidence.value == "inferred"
+    (site,) = QueryEngine.from_graph(graph).call_sites(call.source_id)
+    assert site["bindings"][0]["target_id"] == target.id
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    "methods",
+    [
+        "private void Add(int x, int y) {}",
+        "internal void Add(int x, int y) {}",
+        "public virtual void Add(int x, int y) {}",
+        "public static void Add(int x, int y) {}",
+        "public void Add(int x, int y) {} public void Add(int x, string y) {}",
+        "public void Add(int x, int y) {} public void Add(int x,int y,int z=0) {}",
+        "public void Add(int x, int y) {} public void Add<T>(T x, int y) {}",
+        "public void Add(params int[] args) {}",
+    ],
+)
+def test_unmodeled_base_overloads_stay_unresolved(tmp_path: Path, methods: str) -> None:
+    graph, edge = _parse(
+        tmp_path, "void Add(string s) {}", "Add(1, 2);", f"class Base {{ {methods} }}", ": Base"
+    )
+    assert graph.nodes[edge.target_id].origin == NodeOrigin.PROXY
+
+
+def test_later_global_using_alias_revokes_inherited_selection(tmp_path: Path) -> None:
+    (tmp_path / "Global.cs").write_text("global using Parent = Other;")
+    graph, edge = _parse(
+        tmp_path,
+        "void Add(string s) {}",
+        "Add(1, 2);",
+        "class Parent { protected void Add(int x, int y) {} }",
+        ": Parent",
+    )
+    assert graph.nodes[edge.target_id].origin == NodeOrigin.PROXY
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    "kind,field,body,local",
+    [
+        ("class", "Item? item;", "Add(item);", True),
+        ("class", "", "Item? item = null; Add(item);", True),
+        ("struct", "", "Item item = default; Add(item);", True),
+        ("struct", "Item? item;", "Add(item);", False),
+        ("class", "Item item;", "object item = null; Add(item);", False),
+        ("class", "Item item;", "var item = value; Add(item);", False),
+        ("class", "Item item;", "if (value is object item) Add(item);", False),
+        ("class", "Item item;", "System.Action<object> f = item => Add(item);", False),
+    ],
+)
+def test_exact_local_type_can_rule_out_inherited_overload(
+    tmp_path: Path, kind: str, field: str, body: str, local: bool
+) -> None:
+    graph, edge = _parse(
+        tmp_path,
+        field + " object value; void Add(Item x) {}",
+        body,
+        f"{kind} Item {{}} class Base {{ protected void Add(object x) {{}} }}",
+        ": Base",
+    )
+    if local:
+        assert graph.nodes[edge.target_id].origin == NodeOrigin.SOURCE
+        assert "Bag.Add" in edge.target_id
+        assert edge.confidence.value == "inferred"
+    else:
+        assert graph.nodes[edge.target_id].origin == NodeOrigin.PROXY
+
+
+def test_optional_base_parameter_can_prevent_false_recursion(tmp_path: Path) -> None:
+    graph, edge = _parse(
+        tmp_path,
+        "void Add(string s) {}",
+        "Add((object)1);",
+        "class Parent { protected void Add(object x, int extra = 0) {} }",
+        ": Parent",
+    )
+    assert graph.nodes[edge.target_id].origin == NodeOrigin.PROXY
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    ("prefix", "base", "parameter", "body", "blocked"),
+    [
+        ("", "External<Item>", "string", "return Find(out Item? v) && Drop(v);", True),
+        ("", "External< Item >", "string", "Item v = Get(); return Drop(v);", True),
+        ("", "External<Item>", "Item", "return Find(out Item? v) && Drop(v);", False),
+        ("", "External<Item>", "object", "return Find(out Item v) && Drop(v);", False),
+        ("", "External<Item>", "string", "return Drop(key);", False),
+        ("", "External<Item>", "string", "return Find(out string v) && Drop(v);", False),
+        ("", "External<Item>", "string", "return Find(out var v) && Drop(v);", False),
+        ("", "External<int>", "long", "int v = 0; return Drop(v);", False),
+        (
+            'partial class Item { public static implicit operator string(Item v) => ""; }',
+            "External<Item>",
+            "string",
+            "return Find(out Item v) && Drop(v);",
+            False,
+        ),
+        (
+            'partial class Item { public static explicit operator string(Item v) => ""; }',
+            "External<Item>",
+            "string",
+            "return Find(out Item v) && Drop(v);",
+            True,
+        ),
+        (
+            "class Base {} partial class Item : Base {}",
+            "External<Item>",
+            "Base",
+            "Item v = Get(); return Drop(v);",
+            False,
+        ),
+        (
+            "interface Tag<T> {} "
+            'partial class Item { public static implicit operator string(Item v) => ""; }',
+            "Tag<Item>",
+            "string",
+            "return Find(out Item v) && Drop(v);",
+            False,
+        ),
+    ],
+)
+def test_generic_base_challenges_only_apparent_recursion(
+    tmp_path: Path, prefix: str, base: str, parameter: str, body: str, blocked: bool
+) -> None:
+    (tmp_path / "Item.cs").write_text("namespace N { partial class Item {} " + prefix + " }")
+    (tmp_path / "Bag.cs").write_text(
+        f"namespace N {{ class Bag : {base} {{ bool Drop({parameter} key) {{ {body} }} }} }}"
+    )
+    graph = parse_directory(str(tmp_path), "c_sharp", strict=True)
+    (call,) = [
+        e
+        for e in graph.edges
+        if e.kind == EdgeKind.CALLS and dict(e.attributes).get("bare_name") == "Drop"
+    ]
+    if blocked:
+        assert graph.nodes[call.target_id].origin == NodeOrigin.PROXY
+        assert call.confidence.value == "uncertain"
+    else:
+        assert call.target_id == call.source_id
