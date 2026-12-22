@@ -177,26 +177,15 @@
       "reason": "Equivalent in the parser workflow: this helper only recurses into itself or supplies _extract_import. A no-match result is propagated unchanged through recursion and tested for truthiness before appending a dependency. Both an empty string and None suppress that append. Nonempty identifier returns and import deduplication have behavioral regressions and are not exempted."
     },
     {
-      "fingerprint": "af57158f125e551d9e5e2b65fd3fa4753f429b6a03914c7c008de65460ff3bc7",
+      "fingerprint": "93f1ac705b0a71ef42091c4fa0b38f8c11217baf7acd46bfff828d35ee95bb82",
       "function": "<module>",
-      "line": 61,
-      "mutated": "False",
-      "operator": "boolean",
-      "original": "True",
-      "path": "src/trailmark/parsers/_common.py",
-      "source_hash": "6fe0bbb5db921fe801bd7b3665b38f1b725e0ceb132f8f36c7b9a666b438c6b6",
-      "reason": "Equivalent private planning-record mutability: _DirectorySources is constructed with all fields, stored in a private ContextVar, read by directory parsing and module ID planning, and reset in finally. directory_sources yields None rather than exposing the record. No consumer rebinds its fields or hashes, serializes, or compares the record. Mutable nested maps remain equally mutable under either decorator. Re-reviewed against the current source and graph callers during exception-evidence review preparation; public NativeGrammar immutability remains separately tested and is not exempted. Re-reviewed after syntax-diagnostic coalescing and capping: those changes do not alter this private record or its readers; the module-level fingerprint changed because it includes the whole source file. Re-reviewed after planned_source was added: it reads the same private record maps without rebinding or exposing record fields; simplifying its redundant membership check does not change this mutability equivalence. Re-reviewed when merging the Thrift exact-target guard with planned_source: both source changes leave this private record, its consumers and its mutability behavior unchanged. Only the existing decorator exception fingerprint is refreshed; no exception or scope is added. Re-reviewed after source fingerprints and literal function-reference linking: neither change modifies the private planning record or exposes it through analysis snapshots. The existing mutability equivalence remains unchanged; only its whole-module fingerprint is refreshed. Re-reviewed for PR #220 review fixes: helper extraction and fingerprint caching preserve this equivalence and its stated producer invariants. Re-reviewed for PR #233: progress reporting only reads the existing owners map to count selected files; it does not rebind, expose, hash, serialize, or compare the private planning record. The frozen-field mutation remains equivalent; only the existing module fingerprint is refreshed. Re-reviewed after integrating PRs #228, #231, and #232: source ownership and cached parser facts still use the private planning record without rebinding or exposing its fields. The existing mutability equivalence remains unchanged; the fingerprint now covers the combined source."
-    },
-    {
-      "fingerprint": "9383335aec94247d07f2737ee8ecb4f67e119d4122dbc909c45bfba7d6ce49e9",
-      "function": "<module>",
-      "line": 60,
+      "line": 87,
       "mutated": "False",
       "operator": "boolean",
       "original": "True",
       "path": "src/trailmark/parsers/rust/_scopes.py",
-      "source_hash": "06c33bb58b6e5acea0a7a0e31b5773caa2810e68a4d80e8eecf236df71c16450",
-      "reason": "Equivalent private resolution-record mutability: _Resolution is constructed with graph, imports, locals, declarations and root; consumers read its fields or mutate the referenced graph. Updates use dataclasses.replace to construct another record, not field rebinding. It is neither returned by the parser nor hashed, serialized, or compared. Re-reviewed against current resolver callers; the frozen-field guard has no observable parser effect. Re-reviewed after macro template source navigation: the resolver changes admit private template owner scopes and exclude macro containers/dynamic names as runtime bindings. Record construction and consumers still use reads or dataclasses.replace; no private record fields are rebound or exposed. Only the whole-module fingerprint changes."
+      "source_hash": "16c5ba208a87663fc263a26c41e8da8ae03be7776cb152be906951ef0c5d8f3f",
+      "reason": "Equivalent private resolution-record mutability: _Resolution is constructed with graph, imports, locals, declarations and root; consumers read its fields or mutate the referenced graph. Updates use dataclasses.replace to construct another record, not field rebinding. It is neither returned by the parser nor hashed, serialized, or compared. Re-reviewed against current resolver callers; the frozen-field guard has no observable parser effect. Re-reviewed after macro template source navigation: the resolver changes admit private template owner scopes and exclude macro containers/dynamic names as runtime bindings. Record construction and consumers still use reads or dataclasses.replace; no private record fields are rebound or exposed. Only the whole-module fingerprint changes. The updated Verus resolver still reads _Resolution fields and constructs replacements with dataclasses.replace. It never rebinds fields or exposes the private record."
     },
     {
       "fingerprint": "a2bb79f1ae7b3acfd41c8887936f84d55e6596d958cdcaafb9535cbea4271fc6",
@@ -210,37 +199,37 @@
       "reason": "Equivalent for parser-produced call and trait locations: a location starts at an expression or trait token, never the opening-brace token of the declaration's enclosing block. Equality with that enclosing block's start_point cannot occur. Removing equality at the lower bound therefore changes no resolver decision. The closing bound and other comparisons remain gated; arbitrary manually fabricated locations passed to this private helper are outside this exception."
     },
     {
-      "fingerprint": "b2e15a65cb14c960a04e5b103384d60f0b92e304a1f40de3ca89bd1cc9c32568",
-      "source_hash": "ccc5c1be2cccd5df44d95750b2bd29c9bba1846745712cff3b9064ecf3ce485d",
+      "fingerprint": "db93c7913cec708087b4fa8de106b2ad6402d9a5450cdb68a960b3c7972712bc",
+      "source_hash": "8e0cbffb3ed4ffbf45d5b7e00c756604708bd999d02b63eb531b55861a4b8298",
       "path": "src/trailmark/models/snapshot.py",
       "function": "_decode",
-      "line": 101,
+      "line": 108,
       "operator": "boolean",
       "original": "True",
       "mutated": "False",
-      "reason": "Equivalent after the explicit fixed-tuple length check immediately above: both input and type lists have equal lengths before zip runs. strict=True and strict=False therefore visit the same pairs and raise the same item-validation errors for every supported snapshot input. Wrong tuple lengths remain rejected before this iterator; malformed tuples and element types are covered by snapshot regressions. No other decoder mutation is exempted. Origin-aware node-location validation leaves this equal-length precondition unchanged. Re-reviewed after adding recursive constraint aliases: fixed tuple lengths are still checked before zip; aliases do not bypass that guard."
+      "reason": "Equivalent after the explicit fixed-tuple length check immediately above: both input and type lists have equal lengths before zip runs. strict=True and strict=False therefore visit the same pairs and raise the same item-validation errors for every supported snapshot input. Wrong tuple lengths remain rejected before this iterator; malformed tuples and element types are covered by snapshot regressions. No other decoder mutation is exempted. Origin-aware node-location validation leaves this equal-length precondition unchanged. Re-reviewed after adding recursive constraint aliases: fixed tuple lengths are still checked before zip; aliases do not bypass that guard. The optional annotation span changes dataclass decoding only. Fixed tuples still require an exact length match before zip runs."
     },
     {
-      "fingerprint": "cd30000a7f59455851430ca6e8f5aa71fb1507fe5c81d246edfd221a300aac6e",
-      "source_hash": "d3769f21ced4304478965841790b6799d2edbc8938971a1e0cb700058817e6fa",
+      "fingerprint": "4a5cf8eb3deece1944ce91bbf6c9108d8f50b7021f9534fdb850cd7d0e81880b",
+      "source_hash": "c5ee3e59fa243dda0a21ae5ba0b3e6739516f993883ce5b89a2b85fabcacb334",
       "path": "src/trailmark/models/graph.py",
       "function": "<module>",
       "line": 48,
       "operator": "boolean",
       "original": "False",
       "mutated": "True",
-      "reason": "Representation-only private-field change: this mutation adds _parse_state to the generated CodeGraph debug repr. Queries, equality, graph fingerprints, snapshots and JSON serializers read explicit data fields and never consume that repr. Private debug display has no published contract. Equality exclusion remains separately tested and is not exempted. Re-reviewed after parser plugins (#270): the field declaration and its consumers are unchanged; the new exception-support logic changes only the enclosing module fingerprint."
+      "reason": "Representation-only private-field change: this mutation adds _parse_state to the generated CodeGraph debug repr. Queries, equality, graph fingerprints, snapshots and JSON serializers read explicit data fields and never consume that repr. Private debug display has no published contract. Equality exclusion remains separately tested and is not exempted. Re-reviewed after parser plugins (#270): the field declaration and its consumers are unchanged; the new exception-support logic changes only the enclosing module fingerprint. The new caller error prints the missing ID and source coordinates directly. It never formats the graph or its private parse state."
     },
     {
-      "fingerprint": "e01320976faf669d0c2dccc14f4ec2642195fd1dba48c36b071d903cf267eff3",
-      "source_hash": "d3769f21ced4304478965841790b6799d2edbc8938971a1e0cb700058817e6fa",
+      "fingerprint": "825b3ba32eb6953d2b6b7762ec58965dfe9eedd7cb9c288f130d4b9e75d7a00b",
+      "source_hash": "c5ee3e59fa243dda0a21ae5ba0b3e6739516f993883ce5b89a2b85fabcacb334",
       "path": "src/trailmark/models/graph.py",
       "function": "<module>",
       "line": 49,
       "operator": "boolean",
       "original": "False",
       "mutated": "True",
-      "reason": "Representation-only private-field change: this mutation adds _snapshot_provenance to the generated CodeGraph debug repr. Queries, equality, graph fingerprints, snapshots and JSON serializers read explicit data fields and never consume that repr. Private debug display has no published contract. Equality exclusion remains separately tested and is not exempted. Re-reviewed after parser plugins (#270): the field declaration and its consumers are unchanged; the new exception-support logic changes only the enclosing module fingerprint."
+      "reason": "Representation-only private-field change: this mutation adds _snapshot_provenance to the generated CodeGraph debug repr. Queries, equality, graph fingerprints, snapshots and JSON serializers read explicit data fields and never consume that repr. Private debug display has no published contract. Equality exclusion remains separately tested and is not exempted. Re-reviewed after parser plugins (#270): the field declaration and its consumers are unchanged; the new exception-support logic changes only the enclosing module fingerprint. The new caller error reads the call site directly and never formats the graph or its snapshot provenance."
     },
     {
       "fingerprint": "9a661ba7c87dd2776bbe554476eb702662fd5f0b1ae5f7c6e70962226b6d3673",
@@ -276,17 +265,6 @@
       "reason": "Equivalent empty-input shortcut: if either named subgraph is empty, the following nested source/target loops emit no paths and return the same empty list even when this early return does not run. max_depth validation remains before the guard. Nonempty traversal, trivial shared-node paths and deduplication remain gated."
     },
     {
-      "fingerprint": "560c16ee9ac0b823ab254506165916d3c2b3815b9b6cd15a813e627a7df0ea10",
-      "source_hash": "db7f5da00a882f5d42f9857bc51b5649714c5ad58740380ac1c6d286e00abab2",
-      "path": "src/trailmark/parsers/_call_sites.py",
-      "function": "_direct_operands",
-      "line": 198,
-      "operator": "boundary",
-      "original": "len(node.named_children) >= 2",
-      "mutated": "len(node.named_children) >= 1",
-      "reason": "Equivalent for published application forms: these registered grammar application nodes contain a callee and at least one operand/suffix when they produce a CALLS edge. A lone identifier is a reference rather than such an application. The lower bound change cannot change extraction for an admitted application; malformed parse paths retain source_parse_errors and cannot establish a summary. Other arity and operand mutations remain gated. Re-reviewed for PR #220 review fixes: helper extraction and fingerprint caching preserve this equivalence and its stated producer invariants."
-    },
-    {
       "fingerprint": "8ec2f92e9690583b16ce4895763894e5ce08d0592c0e04b40ddde9cd66d8fbfe",
       "source_hash": "b27af79e0e4a1ffbb16fcbfa5442cb185a7452066d407fe6a9100c5317df664b",
       "path": "src/trailmark/parsers/_call_sites.py",
@@ -320,59 +298,37 @@
       "reason": "Equivalent pre-separator fallback for registered named-argument forms: the first child before the separator is the named label; other forms supply an explicit label field or wrapper. Leading argument-list comments belong outside that label node, and comments after the label do not change the first selected child. Value-side comment filtering remains independently tested and is not exempted. Re-review when adding a grammar with a different label production. Re-reviewed for PR #220 review fixes: helper extraction and fingerprint caching preserve this equivalence and its stated producer invariants."
     },
     {
-      "fingerprint": "f2f4517fd8d9d3dc387074f9dce6ba56b7cb163b27dc46bfbdc341cfccec1951",
-      "source_hash": "2f2034d027695c3cd23362047c68f7601f6fb4fa33097fa045d23319d9827a50",
+      "fingerprint": "c707a74bc96b806782dbb836584fbe0df8879ce6bb4eca22094e11bd4afbe8b8",
+      "source_hash": "140c6cbedcbaed2ecc691474f1d29006c6ebf0f69b02716b87fbd1b4a93f0f40",
       "path": "src/trailmark/parsers/_call_sites.py",
       "function": "_dart_prefix",
-      "line": 350,
+      "line": 420,
       "operator": "boolean",
       "original": "not prefix or prefix[0].type in selectors",
       "mutated": "not prefix and prefix[0].type in selectors",
-      "reason": "Unreachable defensive fallback through the registered Dart frontend: it emits an argument-selector call edge only after _resolve_dart_callee or the detached-arrow resolver found its adjacent callee prefix. After selector normalization, this helper therefore receives a prefix containing a named primary expression, not an empty or selector-only sequence. Exact bare/member/chained/parenthesized/literal receivers are tested. Arbitrary unbound CST fragments passed directly to this private helper are outside this exception; re-review if the Dart call producer changes."
+      "reason": "Unreachable defensive fallback through the registered Dart frontend: it emits an argument-selector call edge only after _resolve_dart_callee or the detached-arrow resolver found its adjacent callee prefix. After selector normalization, this helper therefore receives a prefix containing a named primary expression, not an empty or selector-only sequence. Exact bare/member/chained/parenthesized/literal receivers are tested. Arbitrary unbound CST fragments passed directly to this private helper are outside this exception; re-review if the Dart call producer changes. Redirects use redirection nodes, so only selectors reach this helper. The shared receiver span helper runs after the prefix guard."
     },
     {
-      "fingerprint": "fb3692d1fba9ef60268625185bf8ba37087edeb34febc9691b6d338709fdef71",
-      "source_hash": "2f2034d027695c3cd23362047c68f7601f6fb4fa33097fa045d23319d9827a50",
+      "fingerprint": "821efdd24985393d68f43407196676bb6bbbb7ca5e5511d355f778bdb4de8b2c",
+      "source_hash": "140c6cbedcbaed2ecc691474f1d29006c6ebf0f69b02716b87fbd1b4a93f0f40",
       "path": "src/trailmark/parsers/_call_sites.py",
       "function": "_dart_prefix",
-      "line": 351,
+      "line": 421,
       "operator": "return",
       "original": "return (node.start_byte, None)",
       "mutated": "return",
-      "reason": "Unreachable defensive fallback through the registered Dart frontend: it emits an argument-selector call edge only after _resolve_dart_callee or the detached-arrow resolver found its adjacent callee prefix. After selector normalization, this helper therefore receives a prefix containing a named primary expression, not an empty or selector-only sequence. Exact bare/member/chained/parenthesized/literal receivers are tested. Arbitrary unbound CST fragments passed directly to this private helper are outside this exception; re-review if the Dart call producer changes."
+      "reason": "Unreachable defensive fallback through the registered Dart frontend: it emits an argument-selector call edge only after _resolve_dart_callee or the detached-arrow resolver found its adjacent callee prefix. After selector normalization, this helper therefore receives a prefix containing a named primary expression, not an empty or selector-only sequence. Exact bare/member/chained/parenthesized/literal receivers are tested. Arbitrary unbound CST fragments passed directly to this private helper are outside this exception; re-review if the Dart call producer changes. Redirects bypass the selector-only helper. Both selector producers still require an adjacent callee before creating an edge."
     },
     {
-      "fingerprint": "8dd64771f9f3b03d7a2152efa803288bdc48a4138d85463b06d74f48cfaab55b",
-      "source_hash": "d2247b7614b20de87e7d6e3a12bf8f1330e11ba52ce10c3c855647bfa5eb4b13",
-      "path": "src/trailmark/parsers/_call_sites.py",
-      "function": "_collect_syntax",
-      "line": 501,
-      "operator": "comparison",
-      "original": "len(node.named_children) > len(syntax[position].named_children)",
-      "mutated": "len(node.named_children) >= len(syntax[position].named_children)",
-      "reason": "Equivalent tie choice for the registered occurrence shapes: equal-span, equal-child-count candidates are transparent CST wrappers that yield the same normalized invocation, operands and gaps. Nodes with more named children still win under both comparisons; Dart argument wrappers normalize to their selector before extraction. Exact syntax, receiver and byte-span regressions cover the admitted forms. Re-review this tie exception when adding a new wrapper grammar. Re-reviewed for PR #220 review fixes: helper extraction and fingerprint caching preserve this equivalence and its stated producer invariants."
-    },
-    {
-      "fingerprint": "08014e1930edac9cc4ab63fe5e3a3c95492ac89a24ea2579c8b1cc5720d073a0",
-      "source_hash": "0726387d1e0e4adb01adcb832d8a2f8835af2d20a208313619e62ff6087deb96",
-      "path": "src/trailmark/parsers/_call_sites.py",
-      "function": "_invocation_prefix",
-      "line": 517,
-      "operator": "boolean",
-      "original": "language == 'dart' and invocation.type == 'selector'",
-      "mutated": "language == 'dart' or invocation.type == 'selector'",
-      "reason": "Equivalent producer invariant: current Dart call occurrences normalize to selector nodes, and other registered frontends do not supply selector invocation nodes to this branch. Both operands therefore have the same truth value for admitted occurrences. Missing syntax is handled before this branch, with an unknown execution/gap. Re-review if a frontend begins emitting a different Dart call shape or uses selector as its invocation kind. Re-reviewed for PR #220 review fixes: helper extraction and fingerprint caching preserve this equivalence and its stated producer invariants."
-    },
-    {
-      "fingerprint": "c7dcdbd9e33663ae113e15dbfaab6f80809e3edde82e577908df47ed1faddcd6",
-      "source_hash": "f0fc155889dc949e44c56217656b4b7c17db61681a71658ab91d34f87e0d9f91",
+      "fingerprint": "aeda6b1546bf225645260dd6975f0727b94d5ee6ab56826690b2acbd2350c0b3",
+      "source_hash": "59c6923419f741b3352e8ce044afc56dc43dc76da7b28f81b18bc7c8e4af2565",
       "path": "src/trailmark/parsers/c/parser.py",
       "function": "_extract_function",
       "line": 434,
       "operator": "boolean",
       "original": "False",
       "mutated": "True",
-      "reason": "Equivalent private default under both parser call paths: visit_c_declaration always passes resolve_casts explicitly. _recover_conditional_definitions omits it but always passes recovered=True, so the cast_shadows condition (resolve_casts and not recovered and not declaration.unresolved) is false with either default. No other production caller exists. Explicit cast-resolution policy, recovered-function metadata, and ordinary typedef-cast binding remain tested and are not exempted. Re-review if a caller begins omitting resolve_casts with recovered=False."
+      "reason": "Equivalent private default under both parser call paths: visit_c_declaration always passes resolve_casts explicitly. _recover_conditional_definitions omits it but always passes recovered=True, so the cast_shadows condition (resolve_casts and not recovered and not declaration.unresolved) is false with either default. No other production caller exists. Explicit cast-resolution policy, recovered-function metadata, and ordinary typedef-cast binding remain tested and are not exempted. Re-review if a caller begins omitting resolve_casts with recovered=False. Forwarding macros change call targets after cast handling. Both extraction paths still pass the same flags, so the default remains unobservable."
     },
     {
       "fingerprint": "121f63088d29390b7972cb93683409958298d68d1db6ac98b7a9bcea21366281",
