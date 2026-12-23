@@ -1,0 +1,558 @@
+"""Identify R, Perl, Julia and PowerShell handlers by their declaration spans."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from pathlib import Path
+
+from tree_sitter import Node
+
+from trailmark._paths import lower_suffix
+from trailmark.analysis._entrypoint_declarations import DeclarationCache
+from trailmark.models.annotations import AssetValue, EntrypointKind, EntrypointTag
+from trailmark.models.edges import EdgeKind
+from trailmark.models.entrypoints import EntrypointEvidence
+from trailmark.models.graph import CodeGraph
+from trailmark.models.nodes import NodeKind
+from trailmark.parsers._binding_index import syntax_nodes
+from trailmark.parsers._common import make_location, node_text
+from trailmark.parsers.julia.parser import _definition as julia_definition
+
+_PLUMBER = re.compile(r"^#[*']\s*@(get|post|put|patch|delete|head|options)\s+/\S*")
+_SHINY = {"shinyApp", "shinyServer", "runGadget"}
+_PERL_WEB = {"Mojolicious::Lite", "Dancer", "Dancer2"}
+_PERL_METHODS = {"get", "post", "put", "patch", "del", "delete", "options", "any", "websocket"}
+_PS_NAME = re.compile(r"""(['"]?)([\w-]+)\1""")
+
+# Each detector returns the exact handler declaration, the marker and its rule.
+type _Handlers = Iterator[tuple[Node, Node, str]]
+
+
+def _field(node: Node, field: str) -> str:
+    value = node.child_by_field_name(field)
+    return node_text(value) if value else ""
+
+
+def _r_markers(item: Node) -> Iterator[Node]:
+    """Only contiguous comment lines immediately before this declaration belong to it."""
+    marker = item.prev_named_sibling
+    row = item.start_point.row
+    while marker and marker.type == "comment" and marker.end_point.row == row - 1:
+        previous = marker.prev_named_sibling
+        if not previous or previous.end_point.row < row - 1:
+            yield marker
+        row = marker.start_point.row
+        marker = previous
+
+
+def _r_handlers(root: Node) -> _Handlers:
+    # A gadget often declares its own server inside an add-in function. Keep
+    # handler bindings local to that body and carry only visible Shiny imports.
+    scopes: list[tuple[Node, set[str], set[str]]] = [(root, set(), set())]
+    while scopes:
+        block, imports, shadowed = scopes.pop()
+        bindings: dict[str, Node] = {}
+        for item in block.named_children:
+            value = item
+            if item.type == "binary_operator" and _field(item, "operator") in {"<-", "="}:
+                name = item.child_by_field_name("lhs")
+                value = item.child_by_field_name("rhs")
+                if not name or name.type != "identifier" or not value:
+                    continue
+                key = node_text(name).strip("`")
+                bindings[key] = value
+                if key in _SHINY or key in {"library", "require"}:
+                    shadowed.add(key)
+            if value.type == "function_definition":
+                nested = imports.copy()
+                for marker in _r_markers(item):
+                    text = node_text(marker)
+                    if block == root and _PLUMBER.match(text):
+                        yield value, marker, "Plumber"
+                    words = text.split()
+                    if words[:3] == ["#'", "@import", "shiny"]:
+                        nested.update(_SHINY)
+                    if words[:3] == ["#'", "@importFrom", "shiny"]:
+                        nested.update(_SHINY.intersection(words[3:]))
+                body = value.child_by_field_name("body")
+                params = value.child_by_field_name("parameters")
+                if body and body.type == "braced_expression" and params:
+                    names = {_field(p, "name") for p in params.children_by_field_name("parameter")}
+                    scopes.append((body, nested, shadowed | names))
+            elif value.type == "call" and (args := value.child_by_field_name("arguments")):
+                callee = _field(value, "function")
+                arguments = args.children_by_field_name("argument")
+                if (
+                    callee in {"library", "require"}
+                    and callee not in shadowed
+                    and arguments
+                    and _field(arguments[0], "value") in {"shiny", "'shiny'", '"shiny"'}
+                ):
+                    imports.update(_SHINY)
+                yield from _shiny_handlers(value, imports - shadowed, bindings)
+
+
+def _shiny_handlers(call: Node, imported: set[str], bindings: dict[str, Node]) -> _Handlers:
+    """Bind a direct server argument or a shinyApp nested as the app of runGadget."""
+    for depth in range(2):
+        callee = _field(call, "function")
+        name = callee.removeprefix("shiny::")
+        args = call.child_by_field_name("arguments")
+        if not args or name not in _SHINY or (callee == name and name not in imported):
+            return
+        if depth and name != "shinyApp":
+            return
+        arguments = args.children_by_field_name("argument")
+        keyword, position = ("func", 0) if name == "shinyServer" else ("server", 1)
+        server = next((a for a in arguments if _field(a, "name") == keyword), None)
+        if not server and len(arguments) > position and not _field(arguments[position], "name"):
+            server = arguments[position]
+        if server and (target := server.child_by_field_name("value")):
+            if target.type == "identifier":
+                target = bindings.get(node_text(target).strip("`"))
+            if target and target.type == "function_definition":
+                yield target, call, "Shiny"
+            return
+        if name != "runGadget" or not arguments:
+            return
+        app = next((a for a in arguments if _field(a, "name") == "app"), arguments[0])
+        nested = app.child_by_field_name("value")
+        if _field(app, "name") not in {"", "app"} or not nested or nested.type != "call":
+            return
+        call = nested
+
+
+def _http_blocks(scope: Node) -> _Handlers:
+    """A Julia do block supplies the first positional argument of its call."""
+    pending = [scope]
+    found = []
+    while pending:
+        node = pending.pop()
+        if node.type in {
+            "module_definition",
+            "quote_expression",
+            "quote_statement",
+            "macro_definition",
+        }:
+            continue
+        if (
+            node.type == "assignment"
+            and node.named_children
+            and node_text(node.named_children[0]) == "HTTP"
+        ):
+            return
+        if (definition := julia_definition(node)) and "HTTP" in definition.binding_names:
+            continue
+        if (
+            node.type == "call_expression"
+            and node.named_children
+            and node_text(node.named_children[0])
+            in {
+                "HTTP.listen",
+                "HTTP.listen!",
+                "HTTP.serve",
+                "HTTP.serve!",
+            }
+        ):
+            for child in node.named_children:
+                if child.type == "do_clause":
+                    found.append((child, node, "HTTP.jl"))
+        pending.extend(reversed(node.named_children))
+    yield from found
+
+
+def _julia_handlers(root: Node) -> _Handlers:
+    """Resolve unique local methods at module-level HTTP.jl server calls."""
+    modules = [root]
+    while modules:
+        functions: dict[str, Node | None] = {}
+        imported = False
+        for item in modules.pop().named_children:
+            if item.type == "module_definition":
+                modules.extend(c for c in item.named_children if c.type == "block")
+            if item.type in {"using_statement", "import_statement"}:
+                imported |= any(
+                    c.type == "identifier" and node_text(c) == "HTTP" for c in item.named_children
+                )
+            if item.type == "const_statement" and item.named_child_count:
+                item = item.named_child(0)
+            if imported and "HTTP" not in functions:
+                yield from _http_blocks(item)
+            if definition := julia_definition(item):
+                name = definition.name
+                functions[name] = item if name not in functions else None
+                continue
+            if item.type == "assignment" and item.named_child_count >= 2:
+                functions[node_text(item.named_child(0))] = None
+                item = item.named_children[-1]
+            if not imported or "HTTP" in functions or item.type != "call_expression":
+                continue
+            parts = [c for c in item.named_children if not c.is_extra]
+            if len(parts) != 2 or node_text(parts[0]) not in {"HTTP.serve", "HTTP.serve!"}:
+                continue
+            args = [c for c in parts[1].named_children if not c.is_extra]
+            if (
+                args
+                and args[0].type == "identifier"
+                and (target := functions.get(node_text(args[0])))
+            ):
+                yield target, item, "HTTP.jl"
+
+
+def _mojo_base(item: Node) -> str:
+    if (
+        item.type != "use_statement"
+        or item.children[0].type != "use"
+        or _field(item, "module") != "Mojo::Base"
+        or item.named_child_count < 2
+    ):
+        return ""
+    base = item.named_child(1)
+    if base.type == "list_expression" and base.named_child_count:
+        base = base.named_child(0)
+    if base.type not in {"string_literal", "interpolated_string_literal"}:
+        return ""
+    return _field(base, "content")
+
+
+def _perl_handlers(root: Node) -> _Handlers:
+    framework = ""
+    loaded: set[str] = set()
+    local = {
+        _field(stmt, "name")
+        for stmt in root.named_children
+        if stmt.type == "subroutine_declaration_statement"
+    }
+    for item in root.named_children:
+        if item.type == "package_statement":
+            framework = ""
+            loaded.clear()
+        if item.type == "use_statement":
+            module = _field(item, "module")
+            imports = item.children[0].type == "use" and not any(
+                c.type == "stub_expression" for c in item.named_children
+            )
+            if imports:
+                loaded.add(module)
+            else:
+                loaded.discard(module)
+            if module in _PERL_WEB:
+                framework = module if imports else ""
+            if _mojo_base(item) == "Mojolicious":
+                framework = "Mojolicious"
+            elif imports and not framework and module.startswith("Mojolicious::Plugin::"):
+                framework = "Mojolicious helper"
+        if not framework:
+            continue
+        if framework in {"Mojolicious", "Mojolicious helper"}:
+            if item.type == "subroutine_declaration_statement" and (
+                body := item.child_by_field_name("body")
+            ):
+                yield from _mojo_handlers(body, application=framework == "Mojolicious")
+            continue
+        if item.type != "expression_statement" or item.named_child_count != 1:
+            continue
+        call = item.named_child(0)
+        if call.type not in {"ambiguous_function_call_expression", "function_call_expression"}:
+            continue
+        method = _field(call, "function")
+        if method in local or not (handler := _perl_route_argument(call, method)):
+            continue
+        if (
+            framework == "Dancer2"
+            and "Dancer2::Plugin::Auth::Extensible" in loaded
+            and "require_login" not in local
+            and _field(handler, "function") == "require_login"
+        ):
+            handler = handler.child_by_field_name("arguments")
+        if handler and handler.type == "anonymous_subroutine_expression":
+            yield handler, call, framework
+        elif handler and handler.type == "refgen_expression":
+            module = node_text(handler).removeprefix("\\&").rpartition("::")[0]
+            if module in loaded:
+                yield handler, call, framework
+
+
+def _perl_route_argument(call: Node, method: str) -> Node | None:
+    args = call.child_by_field_name("arguments")
+    if method not in _PERL_METHODS or not args or args.type != "list_expression":
+        return None
+    parts = [c for c in args.named_children if not c.is_extra]
+    if parts and parts[0].type == "anonymous_array_expression" and method == "any":
+        parts = parts[1:]
+    if len(parts) >= 2 and parts[0].type in {"string_literal", "interpolated_string_literal"}:
+        return parts[1]
+    return None
+
+
+def _mojo_router(node: Node | None) -> bool:
+    if node and node.type == "method_call_expression" and _field(node, "method") == "namespaces":
+        node = node.child_by_field_name("invocant")
+    return bool(
+        node
+        and node.type == "method_call_expression"
+        and _field(node, "invocant") == "$self"
+        and _field(node, "method") == "routes"
+    )
+
+
+def _mojo_scope(value: Node | None, routers: dict[str, bool]) -> bool | None:
+    """Return whether a known router uses the default controller namespace."""
+    if not value:
+        return None
+    if _mojo_router(value):
+        return _field(value, "method") == "routes"
+    if value.type == "scalar":
+        return routers.get(node_text(value))
+    if _field(value, "method") == "to":
+        value = value.child_by_field_name("invocant")
+    if value and _field(value, "method") == "under":
+        return routers.get(_field(value, "invocant"))
+    return None
+
+
+def _mojo_handlers(body: Node, *, application: bool) -> _Handlers:
+    """Follow a direct $self->routes call or a lexical router in this subroutine."""
+    routers: dict[str, bool] = {}
+    for statement in body.named_children:
+        if statement.type != "expression_statement" or statement.named_child_count != 1:
+            # A branch may replace a router with a subroute in the same scope.
+            if routers:
+                for write in syntax_nodes(statement, frozenset({"assignment_expression"})):
+                    name = _field(write, "left")
+                    value = write.child_by_field_name("right")
+                    if name in routers and _mojo_scope(value, routers) != routers[name]:
+                        del routers[name]
+            continue
+        call = statement.named_child(0)
+        if call.type == "assignment_expression" and (left := call.child_by_field_name("left")):
+            variable = left.child_by_field_name("variable") or left
+            routers.pop(node_text(variable), None)
+            scope = _mojo_scope(call.child_by_field_name("right"), routers)
+            if (
+                left.type == "variable_declaration"
+                and variable.type == "scalar"
+                and scope is not None
+            ):
+                routers[node_text(variable)] = scope
+        if call.type != "method_call_expression":
+            continue
+        if _field(call, "method") == "namespaces" and _field(call, "invocant") in routers:
+            routers[_field(call, "invocant")] = False
+        controller = _field(call, "method") == "to"
+        route = call.child_by_field_name("invocant") if controller else call
+        if not route or route.type != "method_call_expression":
+            continue
+        receiver = route.child_by_field_name("invocant")
+        if not receiver or (node_text(receiver) not in routers and not _mojo_router(receiver)):
+            continue
+        if controller:
+            # Explicit controller namespaces override the conventional App::Controller.
+            if not routers.get(node_text(receiver), _field(receiver, "method") == "routes"):
+                continue
+            target = call.child_by_field_name("arguments")
+            path = route.child_by_field_name("arguments")
+            if (
+                _field(route, "method") in _PERL_METHODS
+                and path
+                and path.type in {"string_literal", "interpolated_string_literal"}
+                and target
+                and target.type in {"string_literal", "interpolated_string_literal"}
+                and target.named_child_count == 1
+                and re.fullmatch(r"[a-z]\w*#[a-z]\w*", _field(target, "content"))
+            ):
+                yield target, call, "Mojolicious"
+            continue
+        handler = _perl_route_argument(route, _field(route, "method"))
+        if application and handler and handler.type == "anonymous_subroutine_expression":
+            yield handler, call, "Mojolicious"
+
+
+class _PerlImports:
+    """Resolve qualified code references through the parser's package import edges."""
+
+    def __init__(self, graph: CodeGraph, declarations: DeclarationCache) -> None:
+        self.packages: dict[tuple[str, str], str | None] = {}
+        self.functions: dict[tuple[str, str], str | None] = {}
+        self.controllers: dict[Path, str] = {}
+        self.routers: dict[str, list[Path]] = {}
+        for unit in graph.nodes.values():
+            path = unit.location.file_path
+            if unit.kind != NodeKind.NAMESPACE or lower_suffix(path) != ".pm":
+                continue
+            parts = unit.name.split("::")
+            file = Path(path).with_suffix("")
+            if file.parts[-len(parts) :] != tuple(parts):
+                continue
+            root = declarations.syntax_root(path)
+            if not root or sum(c.type == "package_statement" for c in root.named_children) != 1:
+                continue
+            if (
+                len(parts) > 2
+                and parts[-2] == "Controller"
+                and any(
+                    _mojo_base(item) == "Mojolicious::Controller" for item in root.named_children
+                )
+            ):
+                self.controllers[file] = unit.id
+            elif any(_mojo_base(item) == "Mojolicious" for item in root.named_children):
+                self.routers[path] = [file]
+            else:
+                # A routing helper may sit below the application's package.
+                self.routers[path] = [file, *file.parents[: len(parts) - 1]]
+        for edge in graph.edges:
+            if edge.kind not in {EdgeKind.IMPORTS, EdgeKind.CONTAINS}:
+                continue
+            source = graph.nodes.get(edge.source_id)
+            target = graph.nodes.get(edge.target_id)
+            if (
+                not source
+                or not target
+                or lower_suffix(source.location.file_path) not in {".pl", ".pm"}
+            ):
+                continue
+            if edge.kind == EdgeKind.IMPORTS and target.kind == NodeKind.NAMESPACE:
+                key = source.location.file_path, target.name
+                self.packages[key] = target.id if key not in self.packages else None
+            elif (
+                edge.kind == EdgeKind.CONTAINS
+                and source.kind == NodeKind.NAMESPACE
+                and target.kind == NodeKind.FUNCTION
+            ):
+                key = source.id, target.name
+                self.functions[key] = target.id if key not in self.functions else None
+
+    def resolve(self, path: str, reference: str) -> str | None:
+        package, _, name = reference.removeprefix("\\&").rpartition("::")
+        owner = self.packages.get((path, package))
+        return self.functions.get((owner, name)) if owner else None
+
+    def controller(self, path: str, action: str) -> str | None:
+        """Require a unique conventional controller in the same package tree."""
+        controller, _, method = action.partition("#")
+        name = "".join(part.capitalize() for part in controller.split("_"))
+        candidates = [
+            owner
+            for directory in self.routers.get(path, ())
+            if (owner := self.controllers.get(directory / "Controller" / name))
+        ]
+        return self.functions.get((candidates[0], method)) if len(candidates) == 1 else None
+
+
+def _powershell_handlers(root: Node) -> _Handlers:
+    # Match only direct module statements. Nested functions and commands inside
+    # pipelines, script blocks and conditional branches cannot supply bindings.
+    functions: dict[str, Node | None] = {}
+    for statements in root.named_children:
+        if statements.type != "statement_list":
+            continue
+        for item in statements.named_children:
+            if item.type == "function_statement":
+                name = next(
+                    (
+                        node_text(c).casefold()
+                        for c in item.named_children
+                        if c.type == "function_name"
+                    ),
+                    "",
+                )
+                functions[name] = item if name not in functions else None
+                continue
+            if (
+                item.type != "pipeline"
+                or item.named_child_count != 1
+                or "export-modulemember" in functions
+                or item.has_error
+            ):
+                continue
+            chain = item.named_child(0)
+            if chain.type != "pipeline_chain" or chain.named_child_count != 1:
+                continue
+            command = chain.named_child(0)
+            if _field(command, "command_name").casefold() != "export-modulemember":
+                continue
+            elements = command.child_by_field_name("command_elements")
+            if not elements:
+                continue
+            exports = False
+            for part in elements.named_children:
+                if part.type == "command_parameter":
+                    exports = node_text(part).casefold() == "-function"
+                elif exports and part.type in {"generic_token", "array_literal_expression"}:
+                    names = node_text(part)
+                    if names.startswith("@(") and names.endswith(")"):
+                        names = names[2:-1]
+                    literals = [_PS_NAME.fullmatch(name.strip()) for name in names.split(",")]
+                    if all(literals):
+                        for literal in literals:
+                            if literal and (target := functions.get(literal[2].casefold())):
+                                yield target, command, "PowerShell"
+
+
+_HANDLERS = {
+    ".r": _r_handlers,
+    ".jl": _julia_handlers,
+    ".pl": _perl_handlers,
+    ".pm": _perl_handlers,
+    ".ps1": _powershell_handlers,
+    ".psm1": _powershell_handlers,
+}
+
+
+def detect_script_handlers(
+    graph: CodeGraph, declarations: DeclarationCache
+) -> dict[str, EntrypointTag]:
+    """Bind direct source markers to functions from inspected files only."""
+    files: dict[str, dict[tuple[int, int | None], str]] = {}
+    for unit in graph.nodes.values():
+        if unit.kind == NodeKind.MODULE and lower_suffix(unit.location.file_path) in {".pl", ".pm"}:
+            # A router module may contain only imported code references.
+            files.setdefault(unit.location.file_path, {})
+        if unit.kind != NodeKind.FUNCTION or unit.name == "<script>":
+            continue
+        location = unit.location
+        if lower_suffix(location.file_path) in _HANDLERS:
+            files.setdefault(location.file_path, {})[location.start_line, location.start_col] = (
+                unit.id
+            )
+    result = {}
+    perl = None
+    for path, functions in files.items():
+        root = declarations.syntax_root(path)
+        if root is None:
+            continue
+        for handler, site, framework in _HANDLERS[lower_suffix(path)](root):
+            if handler.type in {
+                "refgen_expression",
+                "string_literal",
+                "interpolated_string_literal",
+            }:
+                if perl is None:
+                    perl = _PerlImports(graph, declarations)
+                if handler.type == "refgen_expression":
+                    target = perl.resolve(path, node_text(handler))
+                else:
+                    target = perl.controller(path, _field(handler, "content"))
+            else:
+                target = functions.get((handler.start_point.row + 1, handler.start_point.column))
+            if target:
+                export = framework == "PowerShell"
+                result[target] = EntrypointTag(
+                    EntrypointKind.API,
+                    description="PowerShell module export"
+                    if export
+                    else f"{framework} HTTP handler",
+                    asset_value=AssetValue.MEDIUM if export else AssetValue.HIGH,
+                )
+                graph.add_entrypoint_evidence(
+                    EntrypointEvidence(
+                        target,
+                        "heuristic",
+                        "powershell.export" if export else "script.handler",
+                        make_location(site, path),
+                        details=(("framework", framework),),
+                        unresolved=("runtime_activation",),
+                    )
+                )
+    return result

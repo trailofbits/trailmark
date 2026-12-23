@@ -32,7 +32,7 @@ def discover_entrypoint_candidates(graph: CodeGraph) -> None:
     from trailmark.analysis._reference_literals import scan_reference_literals
 
     for unit in graph.nodes.values():
-        if unit.name in {"<script>", "<template>"} and unit.kind == NodeKind.FUNCTION:
+        if unit.name in {"<script>", "<template>", "<chunk>"} and unit.kind == NodeKind.FUNCTION:
             graph.add_entrypoint_evidence(
                 EntrypointEvidence(
                     unit.id,

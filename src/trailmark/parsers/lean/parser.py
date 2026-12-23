@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
 
-from tree_sitter import Node, Parser
+from tree_sitter import Node, Parser, Point, Range
 from tree_sitter_language_pack import get_language
 
 from trailmark.models.edges import CodeEdge, EdgeKind
@@ -30,6 +31,7 @@ from trailmark.parsers.lean._syntax import (
     Context,
     Declaration,
     Task,
+    application,
     docstring,
     field,
     fields,
@@ -113,6 +115,136 @@ def _parse_root(parser: Parser, source: bytes) -> Node:
     return root
 
 
+def _trailing_io_definition(root: Node, source: bytes) -> Node | None:
+    """Recover a final definition split between a damaged header and an intact body."""
+    if not root.is_error or root.named_child_count < 2:
+        return None
+    error, body = root.named_children[-2:]
+    if not error.is_error or body.type != "do_block" or body.has_error:
+        return None
+    # Only a grammar token can start recovery. Reparse at most one suffix.
+    start = next((n for n in error.children if n.type == "def" and n.start_point.column == 0), None)
+    if start is None or start.is_named:
+        return None
+    # Reject ambiguous scope, quotations and modifiers in damaged syntax.
+    prefix = source[: start.start_byte]
+    if re.search(rb"\bnamespace\b|`[({\[]", prefix) or re.search(
+        rb"\b(?:where|by|private|protected|mutual)\b|@\[", prefix[error.start_byte :]
+    ):
+        return None
+    span = Range(start.start_point, body.end_point, start.start_byte, body.end_byte)
+    recovered = Parser(get_language("lean"), included_ranges=[span]).parse(source).root_node
+    if recovered.has_error or recovered.named_child_count != 1:
+        return None
+    wrapper = recovered.named_children[0]
+    definition = first_child_type(wrapper, {"def"})
+    if wrapper.type != "declaration" or definition is None:
+        return None
+    result = field(definition, "type")
+    if result is None or application(result)[0].text != b"IO":
+        return None
+    parsed = field(definition, "body")
+    return wrapper if parsed and parsed.range == body.range else None
+
+
+# A damaged file can end with a well-formed command after a named namespace.
+# Inspect only delimiters and scope commands, never names in the definition.
+_BOUNDARY = re.compile(
+    rb'/-|-/|--|\br#+"|\xc2\xab|"|\\["\\]|[(){}\[\]]|'
+    rb"\b(?:namespace|end|section|mutual)\b"
+)
+_CLOSE = {b"(": b")", b"{": b"}", b"[": b"]"}
+
+
+def _namespace_exit(source: bytes) -> int | None:
+    """Find the last matched root exit outside comments, strings and quotations."""
+    comment = 0
+    quoted = interpolated = False
+    skip = 0
+    names: list[bytes] = []
+    brackets: list[bytes] = []
+    exit_at = None
+    for token in _BOUNDARY.finditer(source):
+        if token.start() < skip:
+            continue
+        word = token[0]
+        if comment:
+            comment += (word == b"/-") - (word == b"-/")
+        elif word == b'"':
+            quoted = not quoted
+            interpolated = quoted and source[token.start() - 1 : token.start()] == b"!"
+        elif quoted:
+            if interpolated and word == b"{":
+                if source[token.end() : token.end() + 1] == b"{":
+                    skip = token.end() + 1
+                else:
+                    brackets.append(b"interpolation")
+                    quoted = False
+        elif word == b"}" and brackets and brackets[-1] == b"interpolation":
+            brackets.pop()
+            quoted = interpolated = True
+        elif word == b"--":
+            skip = source.find(b"\n", token.end())
+            if skip == -1:
+                break
+        elif word == b"/-":
+            comment = 1
+        elif word in _CLOSE:
+            brackets.append(_CLOSE[word])
+        elif word in _CLOSE.values():
+            if not brackets or brackets.pop() != word:
+                return None
+        elif (
+            word not in {b"end", b"namespace"}
+            or brackets
+            or (token.start() and source[token.start() - 1] != ord("\n"))
+        ):
+            return None
+        else:
+            newline = source.find(b"\n", token.end())
+            if newline < 0:
+                return None
+            line = source[token.end() : newline]
+            if not re.fullmatch(rb"[ \t]+\w+(?:\.\w+)*[ \t\r]*", line):
+                return None
+            parts = line.strip().split(b".")
+            if word == b"namespace":
+                names.extend(parts)
+            elif names[-len(parts) :] != parts:
+                return None
+            else:
+                del names[-len(parts) :]
+                if not names:
+                    exit_at = token.start()
+    return None if comment or quoted or brackets or names else exit_at
+
+
+def _after_namespace(root: Node, source: bytes) -> Node | None:
+    """Reparse only a named end command and an explicit public IO definition."""
+    if (
+        not root.is_error
+        or b"public def " not in source
+        or not any(n.type == "namespace" and not n.has_error for n in root.named_children)
+    ):
+        return None
+    start = _namespace_exit(source)
+    if start is None:
+        return None
+    span = Range(Point(source.count(b"\n", 0, start), 0), root.end_point, start, root.end_byte)
+    suffix = Parser(get_language("lean"), included_ranges=[span]).parse(source).root_node
+    commands = [n for n in suffix.named_children if not n.type.endswith("comment")]
+    if suffix.has_error or len(commands) != 2 or commands[0].type != "end":
+        return None
+    wrapper = commands[1]
+    if wrapper.type != "declaration" or wrapper.start_point.column != 0:
+        return None
+    if not first_child_type(wrapper, {"public"}):
+        return None
+    definition = first_child_type(wrapper, {"def"})
+    result = field(definition, "type") if definition else None
+    return wrapper if result and application(result)[0].text == b"IO" else None
+
+
 class LeanParser:
     """Parse Lean 4 without running Lean, Lake, elaboration, or tactics."""
 
@@ -140,7 +272,13 @@ class LeanParser:
         graph._parse_state.resolved_type_files.add(file_path)
         module = module_id_from_path(file_path)
         add_module_node(root, file_path, module, graph)
-        _Extractor(graph, module, file_path).declarations(root)
+        extractor = _Extractor(graph, module, file_path)
+        extractor.declarations(root)
+        if trailing := _trailing_io_definition(root, source):
+            extractor.declaration(trailing)
+        elif trailing := _after_namespace(root, source):
+            # The damaged prefix may have lost one or more end commands.
+            _Extractor(graph, module, file_path).declaration(trailing)
         collect_call_sites(root, file_path, graph, source=source)
         return graph
 
@@ -260,6 +398,17 @@ class _Extractor(TermExtractor):
         modifiers = first_child_type(wrapper, {"decl_modifiers"})
         words = node_text(modifiers).split() if modifiers else []
         result = (("lean_qualified_name", qualified), ("lean_private", "private" in words))
+        for group in wrapper.named_children:
+            if group.type != "attributes":
+                continue
+            for name in group.children_by_field_name("name"):
+                value = name.next_named_sibling
+                if (
+                    name.text == b"export"
+                    and value is not None
+                    and value in group.children_by_field_name("arg")
+                ):
+                    result += (("lean_export", node_text(value)),)
         if "protected" in words:
             result += (("lean_protected", True),)
         if self.mutual_group is not None:

@@ -96,6 +96,15 @@ def recover_declarations(parser: Parser, source: bytes, root: Node) -> Node:
         return root
     patched = bytearray(source)
     ownership = []
+    # An awaited condition inside a task group can swallow subsequent delegate
+    # declarations. Only trim the keyword in a simple member comparison.
+    for match in re.finditer(rb"\bif[ \t]+(await)(?=[ \t]+\w+\.\w+[ \t]*[!=]=)", source):
+        start, end = match.span(1)
+        token = root.descendant_for_byte_range(start, end)
+        if token is not None and (
+            token.type == "await" or (token.is_error and token.start_byte == match.start())
+        ):
+            patched[start:end] = b" " * (end - start)
     for match in _MODIFIERS.finditer(source):
         start, end = match.span()
         token = root.descendant_for_byte_range(start, start + 1)

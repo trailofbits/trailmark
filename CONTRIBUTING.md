@@ -368,6 +368,7 @@ lives in `docs/`:
 | `docs/constraints.md` | Constraint grammar, source evidence, agent workflow, conditional summaries |
 | `docs/graph-model.md` | Node/edge kinds, IDs, proxies, directory parsing, linking |
 | `docs/entrypoints.md` | Detection layers and `.trailmark/entrypoints.toml` |
+| [Entrypoint study](tests/fixtures/entrypoints/README.md) | Pinned framework examples, scoring and offline reproduction |
 | `docs/links.md` | `.trailmark/links.toml` |
 | `docs/augmenting.md` | SARIF, weAudit, binary imports, annotations, preanalysis |
 | `docs/binaries.md` | Native linked images, address ranges, disassembly, debug identities |

@@ -196,6 +196,9 @@ def _extract_function(
         branch_types=_BRANCH_TYPES,
         call_types=_CALL_TYPES,
     )
+    public = any(
+        c.type == "visibility_modifier" and node_text(c) == "pub" for c in node.named_children
+    )
     graph.nodes[func_id] = CodeUnit(
         id=func_id,
         name=name,
@@ -205,7 +208,7 @@ def _extract_function(
         return_type=return_type_after_params(node),
         cyclomatic_complexity=compute_complexity(branches),
         branches=tuple(branches),
-        attributes=(("sway_abi", abi),),
+        attributes=(("sway_abi", abi),) + ((("sway_public", True),) if public else ()),
     )
     add_contains_edge(graph, container_id, func_id)
     for call in calls:

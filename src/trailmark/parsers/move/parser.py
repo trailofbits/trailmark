@@ -268,7 +268,7 @@ def _function(node: Node, context: _Module) -> None:
         attributes=(
             ("move_symbol", f"{context.logical}::{name}"),
             ("move_entry", "entry" in modifiers),
-            ("move_public", any(m.startswith("public") or m == "package" for m in modifiers)),
+            ("move_public", "public" in modifiers),
         ),
     )
     add_contains_edge(context.graph, context.owner, ident)

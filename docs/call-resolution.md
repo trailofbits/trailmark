@@ -110,6 +110,11 @@ not proof that the graph contains every executable path. A large number of
 proxies does not mean calls were dropped; each one is a call that was kept but
 not resolved.
 
+[Registration evidence](entrypoints.md#registrations-and-bindings) can
+identify a handler even when the framework dispatches it at runtime. A
+Django view, Laravel controller action or Mojolicious controller action
+can receive an entrypoint tag without a call edge from the registration.
+
 ## C++ out-of-line methods
 
 Simple qualified definitions such as `Stream::flush` and `Stream::~Stream`
@@ -218,6 +223,12 @@ returned value. Given `make() -> Result<Engine, ()>`, the chain
 `make().unwrap().execute()` records three calls, to `make`, `unwrap`, and
 `execute`, but does not link `execute` to `Engine.execute`.
 
+In `items.iter().map(|x| render(x))`, the closure owns the call to `render`.
+An uncertain `deferred` edge connects the enclosing function to the closure.
+The [entrypoint pass](entrypoints.md#registrations-and-bindings) can tag a
+closure passed to a recognized HTTP builder. An iterator's `map` alone
+does not qualify.
+
 See [Rust and Verus](languages.md#rust-and-verus) for the scoping rules that do
 resolve.
 
@@ -243,12 +254,14 @@ resolution or a guarantee about runtime dispatch.
 Literal `include("helpers.jl")` paths become dependencies. Interpolated or
 computed paths do not. `include`, `include_string`, `eval`, and explicit global
 mutation disable local inference throughout the file. No Julia code is executed.
-The parser traverses `@inline` and `@noinline` wrappers. Other macro calls warn
+The parser traverses `@inline`, `@noinline`, `Base.Experimental.@sync` and
+unshadowed `@inbounds` wrappers. An unshadowed `@static if` preserves both
+branches. Calls to conditional definitions remain uncertain. Other macro calls warn
 that expansion was skipped and disable local inference; their bodies and macro
 definitions are not expanded. Generated methods, implicit constructors, compiler
 entrypoints, and operator desugaring are not invented. A missing edge is not proof
-of dead code. `main` follows the generic entrypoint rule; script execution needs
-an entrypoint override. Syntax errors warn that the graph may be incomplete.
+of dead code. Trailmark recognizes `main`, a Julia shebang, module-level HTTP.jl registrations
+and listener `do` blocks within functions. See [entrypoints](entrypoints.md#framework-coverage). Syntax errors warn that the graph may be incomplete.
 
 ## Dart constructors
 

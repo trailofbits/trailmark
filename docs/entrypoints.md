@@ -49,9 +49,9 @@ currently bounded to the forms described below.
   does not model arbitrary dynamic writes or monkeypatches from other files.
   Future imports and conditional bindings do not establish definite decorator
   provenance. Deferred scopes may use a sole unconditional enclosing binding.
-- ECMAScript file-route conventions require an exported module-level callable.
-  Aliases use the exported name; default and CommonJS exports retain their
-  source occurrences. Call wrappers record `export_value` uncertainty.
+- ECMAScript file-route conventions start from a module-level export.
+  Aliases use the exported name. Default and CommonJS exports retain their
+  source occurrences. Indirect exports through wrappers record `export_value` uncertainty.
   Their descriptions identify the convention without assigning a framework.
 - Python and PHP callable arguments and collection values retain references,
   including supported aliases, imports and statically qualified members.
@@ -59,12 +59,12 @@ currently bounded to the forms described below.
   in the current namespace.
   PHP partial application records `partial_application` references separately
   from the call edges made by explicit inline invocation or a pipe stage.
-  Dynamic member dispatch stays unresolved. Other frontends keep their existing
-  entrypoints and the common evidence API; automatic callable-value extraction
-  is not yet implemented for them.
-- Executable file bodies, including PHP `.phtml` templates, are candidates with
-  unknown invocation context. Their direct calls remain queryable. Anchored PHP
-  includes can link to inspected executable bodies through normal call edges.
+  Dynamic member dispatch stays unresolved. The framework rules below describe
+  which registration arguments Trailmark recognizes in each language.
+- Executable file bodies, including PHP `.phtml` templates, retain evidence of
+  unknown invocation context, even when a startup rule applies. Their direct
+  calls remain queryable. Anchored PHP includes can link to inspected
+  executable bodies through normal call edges.
 - Qualified symbol and file references in GraphQL values and selected
   JSON, YAML, XML and TOML values are matched against inspected declarations.
   Keys, comments and descriptions are excluded. Multiple exact qualified matches
@@ -93,79 +93,289 @@ before converting oversized significant digits to integers.
 Detection runs four layers. When two layers tag the same function, the later
 one wins.
 
-1. **Any function or method named `main`**, in any language, except declarations
-   explicitly marked non-executable. Tagged
-   `user_input`, `trusted_internal`, `low`.
-2. **Framework-aware patterns**: decorators, attributes, visibility, and
-   parser metadata (see the table below).
-3. **`pyproject.toml` `[project.scripts]` targets.** Tagged `user_input`,
-   `untrusted_external`, `medium`.
-4. **`.trailmark/entrypoints.toml`**, which you write. It always wins.
+1. **Program startup.** The fallback matches functions or methods named
+   `main`, except declarations explicitly marked non-executable. Language
+   rules below narrow or replace that convention. Startup functions default
+   to `user_input`, `trusted_internal`, `low`.
+2. **Language and framework markers.** Trailmark checks declarations, script
+   bodies, and registrations. The table below describes what qualifies.
+3. **Python package scripts.** Targets in `[project.scripts]` and
+   `[project.gui-scripts]` in `pyproject.toml` receive `user_input`,
+   `untrusted_external`, `medium`. A target must identify a Python module
+   function. An ambiguous path suffix stays unresolved.
+4. **Your overrides in `.trailmark/entrypoints.toml`.** These take precedence
+   over every automatic rule.
 
 ## Framework coverage
 
+The [entrypoint study](../tests/fixtures/entrypoints/README.md) lists the
+projects and source conventions we checked. It reports declaration matches,
+registration evidence and remaining gaps separately.
+
 | Language | Detected |
 | --- | --- |
-| Python | Flask, FastAPI, aiohttp, Pyramid, Click, Typer, Celery |
-| JavaScript / TypeScript | NestJS, Elysia HTTP registrations, exported HTTP-method/file-route conventions, AWS Lambda |
-| Java | Spring MVC / WebFlux, JAX-RS, Kafka listeners, servlets |
-| Kotlin | Spring MVC / WebFlux annotations, Android component lifecycle methods (`onCreate`, `onReceive`, `onBind`, ...) |
-| C# | ASP.NET Core, Azure Functions |
-| PHP | Symfony `#[Route]` attributes and legacy annotations |
-| Ruby | Rails controller actions, Sidekiq worker `perform` methods |
-| Lua | generic named `main` only; use overrides for chunk execution and host callbacks |
-| Go | `http.HandleFunc` / `http.Handle` registrations, gin/chi/echo-style `<router>.GET/POST/...` registrations |
-| Rust | actix-web, rocket, FFI exports (`#[no_mangle]`, `pub extern "C"`), async-main attributes |
-| Zig | `export fn` declarations; `main` uses the generic CLI rule |
-| C / C++ | `extern "C"` linkage, `__attribute__((visibility("default")))`, `__declspec(dllexport)` |
-| Swift | Explicit `static` or `class` `main` methods declared inside `@main` types |
-| Objective-C | `UIApplicationDelegate` lifecycle selectors such as `application:openURL:options:` |
-| Dart | `@pragma('vm:entry-point')` |
-| Haskell | top-level `main` |
-| Lean 4 | generic named `main` only; Lean and Lake are not executed |
-| Erlang | functions listed in `-export([...])` |
-| Solidity | `public` and `external` functions, `fallback`, and `receive` (see below) |
-| Aiken | validator `mint`, `spend`, `withdraw`, `publish`, `vote`, `propose`, and explicit `else` handlers |
-| Cairo / StarkNet | `#[external]`, `#[view]`, `#[l1_handler]`, `#[constructor]` |
-| Circom | `component main`, represented as a synthetic `main` function tagged `user_input`, `untrusted_external`, `high` |
+| Python | Flask, FastAPI, aiohttp, Starlette, Django and Django REST Framework, Pyramid, gRPC servicers, Click, Typer, Celery, `lambda_handler(event, context)`, script guards |
+| R | Plumber route comments, Shiny server functions and Rscript bodies |
+| JavaScript | Express, Fastify, Koa, Hono and Elysia HTTP registrations, Node.js HTTP and HTTPS listeners, Deno and Bun servers, Cloudflare Workers, Lambda exports, Next.js and SvelteKit file routes |
+| TypeScript | JavaScript conventions plus typed Fastify and Hono receivers and NestJS HTTP, WebSocket and message decorators |
+| PHP | Symfony Route attributes and annotations, Laravel routes, WordPress AJAX and admin-post hooks, PHP CLI scripts |
+| Perl | Mojolicious routers, Mojolicious::Lite, Dancer and Dancer2 routes, Perl scripts |
+| Ruby | Rails controller actions, Active Job and Sidekiq `perform`, Rack `call(env)`, Sinatra route blocks |
+| Lua | Lua script chunks and selected LÖVE callbacks such as `love.run`, `love.update` and `love.draw` in `main.lua` |
+| C | Free `main`, `wmain`, four-argument `WinMain` and `wWinMain`, explicit default visibility, `dllexport` and libuv stream callbacks |
+| Bash | Named `main` and shell scripts with a matching shebang |
+| C++ | C startup and export conventions, `extern "C"`, GNU visibility attributes, libuv stream callbacks and Qt user actions |
+| C# | Static `Main` with a supported signature, ASP.NET Core controllers and Minimal APIs, Azure Functions |
+| PowerShell | Case-insensitive `main`, parameterized or shebang-marked scripts and literal `Export-ModuleMember -Function` exports |
+| Java | Spring MVC, WebFlux and GraphQL, JAX-RS, messaging listeners, HTTP servlets and Android component methods |
+| VB.NET | ASP.NET and Azure Functions attributes, explicit Module/Shared Main methods with a supported signature |
+| Go | Package `main` startup, net/http, Gin, Echo, Chi, Fiber, Gorilla mux, unary gRPC methods and Cobra commands |
+| Rust | File-level `main`, async main attributes, actix-web, Rocket, axum, warp and FFI exports |
+| Solidity | Contract constructors, public and external functions, fallback and receive |
+| Aiken | Validator `mint`, `spend`, `withdraw`, `publish`, `vote`, `propose` and explicit `else` handlers, including purpose functions in legacy anonymous validators |
+| Cairo | StarkNet embedded ABI methods and `#[external]`, `#[view]`, `#[l1_handler]`, `#[constructor]` |
+| Circom | Synthetic `main` for `component main`, tagged `user_input`, `untrusted_external`, `high` |
+| Haskell | Top-level `main`, typed Servant servers and Yesod verb handlers such as `getUsersR` |
+| Lean 4 | Public root `main` definitions and explicit `@[export symbol]` functions |
+| Dafny | Executable `Main` methods and methods marked `{:main}`. Ghost methods and `{:main false}` are excluded |
+| F* | Executable `main` implementations. Signatures, assumptions and proof declarations are excluded |
+| Rocq/Coq | Specification declarations have no automatic runtime entrypoints |
+| WhyML | Executable `main` program bindings. Ghost bindings and signatures are excluded |
+| TLA+ | Specification operators have no automatic runtime entrypoints |
+| Tamarin | Model rules and symbols have no automatic runtime entrypoints |
+| ProVerif | Model processes and symbols have no automatic runtime entrypoints |
+| Julia | Julia scripts, HTTP.jl server functions and listener `do` blocks |
+| Erlang | Exact name/arity exports, with separate classifications for OTP gen_server messages and Cowboy requests |
 | Miden Assembly | `begin` program blocks and `pub proc <name>` procedures |
-| Move | `public` and `entry` functions |
-| Tact | contract `init`, `receive`, `external`, and `bounced` handlers |
-| Func | `recv_internal`, `recv_external`, `run_ticktock`, and functions declared with `method_id` |
-| Sway | `pub fn` functions and ABI methods |
-| Proto | service RPCs |
-| Thrift | service functions |
-| GraphQL | root operation fields |
-| Rego | `allow`, `deny`, and `violation` rules |
+| Swift | Explicit type `main` methods in `@main` types, UIKit and AppKit delegates, SwiftUI URL callbacks and Vapor routes |
+| Objective-C | UIKit, scene and AppKit delegate selectors, including URL, file and remote notification callbacks |
+| Kotlin | Spring and JAX-RS annotations, Ktor route lambdas, messaging listeners and Android component methods |
+| Dart | Top-level `main`, enabled `@pragma('vm:entry-point')` callbacks and Dart Frog `onRequest(RequestContext …)` under `routes/` |
+| Move | Unrestricted `public` or `entry` functions. Package and friend access alone do not qualify |
+| Tact | Contract `init`, `receive`, `external`, `bounced` and explicit getters |
+| Func | `recv_internal`, `recv_external`, `run_ticktock` and functions declared with `method_id` |
+| Sway | Public functions, public impl methods and ABI methods |
+| Zig | Public free `main` and explicit `export fn` declarations |
+| Rego | Decisions named `allow`, `deny`, `violation` or `warn` without function parameters, plus Regal `report contains` rules in `regal.rules.*` packages |
+| Proto | Service RPCs |
+| Thrift | Service functions |
+| GraphQL | Root operation fields |
+| SQL | Stored functions and procedures, tagged `database`, `semi_trusted_external`, `medium` |
 
-SQL has no entrypoint detection.
+A field called `main` in a schema cannot become a CLI through the fallback.
+Contract visibility and explicit handler roles also take precedence over that
+name. SQL tags identify routine declarations. Trailmark does not evaluate
+database grants, deployment settings or the identity of callers.
 
-Python functions and methods decorated with `pyramid.view.view_config` are
-tagged `api`, `untrusted_external`, and `high` when the decorator resolves to
-that import, including through aliases.
+### Registrations and bindings
 
-Decorator and attribute detectors use the source syntax tree to associate
-markers with their declarations. Attributes on neighbouring functions,
-enclosing types, or nested declarations do not tag the function being checked.
-Swift `@main` applies to the owning type's explicit `static` or `class` `main`
-method. Entry methods supplied by an extension or inherited from SwiftUI,
-and Vapor route registration, are not detected.
-Use the override file for handlers that are not covered by these patterns.
+Trailmark records a registration separately from the handler declaration.
+For example, two routes can share a handler.
 
-[entrypoint-patterns.md](entrypoint-patterns.md) is a reference for detector
-authors: markers, suggested classifications, and grep-ready patterns, including
-frameworks that are not detected yet (Express, Koa, Fastify, Django, Laravel,
-Cobra, axum, warp, clap, and others).
+```javascript
+import express from "express";
+const app = express();
+function status(req, res) { res.send("ok"); }
+app.get("/health", status);
+app.get("/ready", status);
+```
+
+Here `status` has one entrypoint tag and two `express.route` observations.
+Registration does not create a call edge to the handler. A recognized
+registration can have an unresolved or ambiguous target. Check
+`entrypoints --candidates` for those observations. Unsupported receiver
+expressions can prevent detection entirely. These rules do not establish
+whether a route is mounted or a server starts.
+
+- **[JavaScript and TypeScript](#javascript-and-typescript).** Trailmark
+  traces receivers to package imports, literal CommonJS `require` calls,
+  supported parameter types or runtime globals. It can bind a handler in
+  another file through an explicit relative ES import.
+- **Python.** Trailmark resolves named handlers for Django `path` and
+  `re_path`, Starlette `Route` and `WebSocketRoute`, Flask `add_url_rule`,
+  FastAPI `add_api_route` and aiohttp route helpers. An app or router can
+  be a field assigned once in `__init__`. For routes, view bases and startup
+  guards, an explicit import can include the package prefix of the selected
+  root. For example, with a root ending in `site/api`, `site.api.views` can
+  name `views.py` directly under that root. Competing matches stay unresolved.
+  Trailmark recognizes Django REST Framework actions, including imported
+  `@action` and standard methods on `ModelViewSet[Model]`. A parameterized
+  [view base](entrypoint-patterns.md#django-rest-framework) must resolve to
+  a supported import. Functions and methods decorated with `pyramid.view.view_config`
+  must resolve to that import.
+  gRPC methods on generated servicer bases need an uppercase initial and
+  two arguments after `self`, with `context`, `_context`, `unused_context`
+  or `ctx` last.
+- **PHP.** Laravel facade calls can register a controller callback or closure.
+  Trailmark resolves [literal controller actions](entrypoint-patterns.md#laravel)
+  through nested `Route::group` namespaces. Bare `Route` also works in
+  `routes/web.php` and `routes/api.php`. WordPress
+  requires a literal hook name beginning with `wp_ajax_` or `admin_post_`.
+  Callback arrays can use `__CLASS__` for the enclosing class.
+- **Ruby.** Sinatra requires a bare verb block with a literal slash path
+  after `require 'sinatra'` or in a direct subclass of `Sinatra::Base` or
+  `Sinatra::Application`. After `register Sinatra::Namespace`, a subclass
+  can wrap routes in one literal `namespace` block. Rails, Rack and job
+  callbacks must be public instance methods.
+- **Go.** Trailmark checks router imports, constructors, typed parameters,
+  fields and embedded routers. An exported function in another inspected
+  package can bind when the import matches its path under the same
+  [Go module](entrypoint-patterns.md#gin-chi-echo-fiber-and-gorilla-mux).
+  Direct inline callbacks bind by source position. HTTP registrations use
+  `go.route` evidence. Cobra uses `cobra.command` for the `Run` and `RunE`
+  fields of a `cobra.Command` literal, including callbacks returned by
+  [simple factories](entrypoint-patterns.md#cobra-commands). Unary gRPC
+  methods require an embedded server stub in the same file and a matching
+  [method signature](entrypoint-patterns.md#grpc-server).
+- **Rust.** Trailmark follows imported or qualified axum verbs in
+  `.route(path, get(f).post(g))` and recognizes `.fallback(f)` on an axum
+  router. It also matches actix-web builders such as `web::get().to(f)`
+  and warp path, verb or filesystem filters ending in `map`, `then` or
+  `and_then`.
+  The evidence rules are `axum.route`, `actix-web.route` and `warp.route`.
+  Named handlers can resolve locally or through `crate`, `self` or `super`
+  paths into inspected modules. Inline modules and path overrides block
+  conventional file lookup. Direct closures bind by source position.
+- **C and C++.** The `libuv.stream` rule checks the third argument of
+  `uv_read_start` and `uv_listen` against same-file callback signatures.
+  In C++, `qt.connect` matches selected Qt input signals with `this` as
+  the context. A lambda binds by position. A member pointer must identify
+  a unique method of the enclosing class in the same directory.
+- **C# and VB.NET.** ASP.NET attributes support groups, qualified names,
+  the `Attribute` suffix and `NonAction`. C# can recognize a conventional
+  [MVC action](entrypoint-patterns.md#aspnet-core-controllers) without
+  inferring a route. Minimal API detection follows local builders, route
+  groups, `WebApplication` fields and typed endpoint parameters
+  for positional `MapGet`, `MapPost`, `MapPut`, `MapDelete`, `MapPatch` and
+  `MapMethods` calls. Same-file method groups, local functions and lambdas
+  can bind. Ambiguous overloads remain candidates under `aspnet.route`.
+- **Java and Kotlin.** Explicit imports and Kotlin aliases disambiguate
+  annotations, including Retrofit clients. Bare annotations can still
+  match by convention. Spring GraphQL recognizes `@QueryMapping`,
+  `@MutationMapping` and `@SubscriptionMapping`. Kafka, RabbitMQ, JMS and
+  SQS listeners receive `third_party`, `semi_trusted_external`, `medium`.
+  A `@RabbitHandler` method needs `@RabbitListener` on its declaring class.
+  Android lifecycle callbacks require a recognized component base or an
+  activity class name.
+  Trailmark does not check the manifest. Ktor requires a routing import
+  and a trailing verb lambda inside `routing` or a `Route` or `Routing`
+  extension. Nested `route` and imported Ktor `authenticate` blocks qualify.
+  Trailmark also checks the signatures of [imported route builders](entrypoint-patterns.md#ktor-server-routes).
+  The `ktor.route` evidence records the verb and its call site. Explicit
+  client receivers and unknown builders fall outside this rule.
+- **R.** Plumber verb comments must immediately precede a file-level
+  function in a contiguous comment block. Shiny accepts inline servers
+  or functions bound earlier in the same body for `shinyApp`, `shinyServer`
+  and `runGadget`. Use `shiny::`, `library`, `require` or an attached
+  roxygen import. A gadget can also wrap a `shinyApp` call.
+- **Perl.** Dancer, Dancer2 and Mojolicious::Lite routes accept anonymous
+  subs or qualified references to unique imported package functions.
+  Dancer2 also supports `require_login` from `Dancer2::Plugin::Auth::Extensible`.
+  A Mojolicious application can register an inline callback on
+  `$self->routes` or a local router assigned directly from it. A literal
+  [controller action](entrypoint-patterns.md#mojolicious-routers) such as
+  `->to('home#index')` needs a unique controller in the same package tree.
+- **Swift.** With `import SwiftUI`, `swiftui.open_url` binds an
+  `.onOpenURL` closure or a unique same-type method taking a URL in the
+  body of a view, scene, app or view modifier. With `import Vapor`,
+  `vapor.route` checks typed router parameters and direct immutable
+  `.grouped` bindings. It accepts a trailing closure or a `handler:`
+  reference to a unique method taking a request in the same type.
+- **Julia.** Script and module functions named `main` qualify for startup.
+  A local function inside another function does not. For HTTP.jl,
+  import HTTP before the registration. A module-level
+  `HTTP.serve` or `HTTP.serve!` can name a unique preceding local function.
+  These calls and `HTTP.listen` or `HTTP.listen!` also accept `do` blocks,
+  including in a function body.
+- **Erlang.** The declaring module's behaviour and export arity distinguish
+  OTP `handle_call/3`, `handle_cast/2` and `handle_info/2` from ordinary
+  exports. Cowboy recognizes `init/2` and WebSocket `websocket_handle/2`.
+- **Haskell.** Servant requires an import and a result type headed by
+  `Server` or `ServerT`. Yesod accepts a matching verb name with a Yesod
+  import. A `Handler.*` module using the project prelude `Import` must
+  also declare a `Handler` result.
+
+### Startup and callback limits
+
+A matching interpreter shebang marks the outer script body in Bash, Julia,
+Lua, Perl, PHP, PowerShell and R. Direct interpreter paths, `env` and `env -S`
+are recognized. A PowerShell `.ps1` with script parameters also qualifies.
+Other executable bodies remain candidates unless another rule applies.
+
+Python recognizes direct calls to uniquely resolved functions in a module-level
+`if __name__ == "__main__"` guard, including calls wrapped by `sys.exit`,
+`SystemExit` or `asyncio.run`. Existing `main` and framework tags take precedence.
+
+C# checks static `Main` with no arguments or one string array and a return
+type of `void`, `int`, `Task` or `Task<int>`. See [VB.NET](languages.md#vbnet)
+for the corresponding VB rules. Swift `@main` requires an explicit
+`static` or `class` method in the owning type. SwiftUI-supplied startup
+methods require overrides. Delegate detection checks
+Swift argument labels and the first parameter type or an Objective-C selector.
+It does not prove protocol conformance.
+
+See [entrypoint patterns](entrypoint-patterns.md) for example syntax and
+proposed extensions. Use the override file for project-specific conventions.
+
+### JavaScript and TypeScript
+
+Route registrations can bind inline callbacks, local named functions and
+`const` aliases. Trailmark can also identify a callback returned directly
+by a local synchronous factory. The return must be an inline function or
+arrow with no alternate return path. The callback receives the tag.
+
+For a relative ES import such as `import { status } from "./checks.js"`,
+the exact inspected file takes precedence. If the `.js` file is absent from
+the selection, a TypeScript importer can match a single inspected `.ts` or `.tsx`
+file with the same stem. The file must directly export the handler as a
+function or callable `const`. Type-only imports, re-exported handlers,
+wrapped imports, dynamic member dispatch and imported router instances
+remain unresolved.
+
+- **Routers.** Express supports verb calls, `.route(path).get(handler)`
+  chains and `.use` middleware. Express factories and routers may use `let`
+  if initialized before use and never reassigned. Koa supports
+  `.use`, `@koa/router` and `koa-router`. Hono and `OpenAPIHono` support verbs
+  and middleware. See [TypeScript](languages.md#typescript) for parameter
+  types and [Elysia](#elysia) for builder chains.
+- **[Fastify](entrypoint-patterns.md#fastify).** Trailmark recognizes
+  shorthand methods, `.route({method, url, handler})` and the first parameter
+  of an inline `.register` callback. A named import of a `const` options
+  object with an inline handler can pass through one named re-export.
+  The same TypeScript path rule applies to these imports.
+- **[Custom routers](entrypoint-patterns.md#custom-routers).** Trailmark
+  recognizes the `new Router(RouteType.Api)` convention on a default-exported
+  router. A setup function that receives both the router and a collection
+  of controllers through injected arguments can produce candidate evidence
+  when a wrapper obscures the handler.
+- **Servers.** Node.js `http.createServer` and `https.createServer` take
+  a listener alone or after options. Both bare and `node:` imports work.
+  A `let` or `var` module binding must precede use and remain unmodified.
+  `Deno.serve` and `Bun.serve({fetch})` require unshadowed globals. Legacy
+  Deno standard library `serve` imports take the handler first.
+- **Exports.** Lambda uses direct exports named `handler` or `lambdaHandler`.
+  Cloudflare Workers require a default-exported object and either a
+  recognizable handler signature or an `ExportedHandler` type. See the
+  [Worker rules](entrypoint-patterns.md#cloudflare-workers) for details.
+  HTTP method exports in `route.*`, `+server.js` and `+server.ts` identify
+  file routes. In `route.*`, a known local factory return takes precedence
+  over the arguments. For an unknown wrapper, `export const GET = wrap(localHandler)`
+  requires a function declaration or a callable `const` as the sole named
+  argument. A single options object can supply an explicit inline `handler`
+  field instead. Both forms retain `export_value` uncertainty because the
+  wrapper may return a different function.
+- **NestJS.** HTTP decorators, `@Sse` and `@SubscribeMessage` mark API
+  methods. `@MessagePattern` and `@EventPattern` mark `third_party` handlers.
 
 ### Elysia
 
 JavaScript/TypeScript HTTP handlers registered with `get`, `post`, `put`,
 `patch`, `delete`, `head`, `options`, `all`, or `route(method, path, handler)`
 are tagged `api`, `untrusted_external`, `high`. The receiver must trace to an
-Elysia ES import: default, named `Elysia` (including aliases), or namespace
-`Elysia`/`default`. Local `const` aliases, inline arrows/function expressions,
-local named handlers, and chains through known Elysia builder methods are
-supported. Type-only imports and shadowed names do not establish provenance.
+ES import from `elysia`. Trailmark accepts default imports, named `Elysia`
+imports with optional aliases and namespace members `Elysia` or `default`.
+It follows local `const` aliases and chains through known Elysia builder
+methods. Type-only imports and shadowed names cannot identify a constructor.
 
 ```typescript
 import { Elysia } from 'elysia';
@@ -175,26 +385,28 @@ new Elysia().get('/status', status).post('/echo', ({ body }) => body);
 
 Each registration produces `elysia.route` evidence with its source location,
 HTTP method and local path expression. Repeated registrations of one handler
-retain separate evidence. Literal paths are recorded without prefix expansion;
-dynamic paths/methods retain uncertainty. Static response values have no handler
-node. Registration does not create a call edge to the handler.
+retain separate evidence. Trailmark records literal paths without expanding
+prefixes and marks dynamic paths and methods as uncertain. Static responses
+have no handler node. Registration does not create a call edge to the handler.
 
-Detection is heuristic: mounting, listening, middleware, authentication, and
-runtime activation are not established. Imported handlers, member dispatch,
-handler factories, mutable bindings, CommonJS constructors, computed method
-names, group/guard callback receivers, and WebSocket/lifecycle callbacks are
-not resolved by this detector. A recognized registration with an unresolved
-handler remains a candidate; an unrecognized receiver is skipped. Writes to
-an identifier anywhere in the file conservatively block resolving that name.
-Arbitrary property mutation, monkeypatching, and cross-file value flow are not
-modeled. Alias/builder traversal is bounded to 64 recursive resolution steps.
+The [relative import and local factory rules](#javascript-and-typescript)
+apply to Elysia handlers. Trailmark does not follow router values between
+files or resolve member dispatch, mutable bindings, CommonJS constructors,
+computed method names, group/guard callback receivers or WebSocket and
+lifecycle callbacks. A recognized registration with an unresolved handler
+remains a candidate. Trailmark skips unrecognized receivers.
+
+Detection does not establish mounting, listening, middleware, authentication
+or runtime activation. A write anywhere in the file blocks resolution of
+that name. Trailmark does not model arbitrary property mutation or
+monkeypatching. Alias and builder traversal stops at 64 resolution steps.
 Use `.trailmark/entrypoints.toml` for handlers outside these bounds.
 
 ### Solidity
 
 Solidity detection uses parser metadata instead of matching signatures:
 
-- Interfaces are excluded.
+- Interfaces are excluded. A contract constructor is a deployment entrypoint.
 - `public` and `external` functions are entrypoints, including `view` and
   `pure` functions and bodyless functions declared in abstract contracts.
   `attack_surface()` returns their `solidity_visibility` and
@@ -259,9 +471,9 @@ kind = "api"
 | `asset_value` | Asset value | `medium` |
 | `description` | Free text shown in reports | none |
 
-Rules (`file_glob`, `param_type`, `name_regex`) match only functions and
-methods. File globs match slash-bounded suffixes of paths relative to the
-configuration root, so `handlers/*.py` and `*.py` both match
+Rules (`file_glob`, `param_type`, `name_regex`) match only functions, methods,
+and SQL procedures. File globs match slash-bounded suffixes of paths relative
+to the configuration root, so `handlers/*.py` and `*.py` both match
 `src/handlers/api.py`. Directory names above the configuration root never
 affect a match. When two entries tag the same node, the later entry
 wins, so put broad rules first and specific corrections after them.
@@ -278,10 +490,6 @@ malformed TOML, the whole file) to be skipped silently. A field with the wrong
 TOML type also skips the whole entry, so an invalid condition cannot broaden a
 rule. Explicit `node` references that match nothing are skipped with a warning.
 Run `trailmark entrypoints` after editing the file to confirm the result.
-
-VB.NET: explicit Module/Shared Main methods with the supported CLI signature
-are detected case-insensitively; instance Main and generated framework startup
-methods require overrides. See [VB.NET](languages.md#vbnet).
 
 An explicit override `node` key that matches no declaration emits a warning.
 Rebuild overrides after parser identity changes; see [skills compatibility](skills-compatibility.md).

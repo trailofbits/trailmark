@@ -2,7 +2,7 @@
 
 Reference for implementing framework-aware entrypoint detectors in Trailmark. Each entry specifies the syntactic marker, scope (function/class/module), Trailmark enum defaults, a grep-ready pattern, and known gotchas.
 
-This file includes frameworks that Trailmark does not detect yet. For what is detected today, see the [framework coverage table](entrypoints.md#framework-coverage); detectors live in `src/trailmark/analysis/entrypoints.py`.
+This file includes frameworks that Trailmark does not detect yet. For what is detected today, see the [framework coverage table](entrypoints.md#framework-coverage); the detection pass starts in `src/trailmark/analysis/entrypoints.py`.
 
 **Enum legend** (from `src/trailmark/models/annotations.py`):
 
@@ -10,7 +10,10 @@ This file includes frameworks that Trailmark does not detect yet. For what is de
 - `TrustLevel`: `untrusted_external`, `semi_trusted_external`, `trusted_internal`
 - `AssetValue`: `high`, `medium`, `low`
 
-**Detection strategy.** Most markers live in the lines immediately preceding a function definition (decorators, attributes, annotations) or on the signature line itself (visibility modifiers). Detectors should open the file at `CodeUnit.location.file_path`, inspect the span ending at `start_line`, and backtrack through contiguous decorator/attribute lines.
+**Detection strategy.** Use parser metadata and the syntax tree for the
+inspected file. Match attributes to the declaration at the callable’s source
+position. For registrations, resolve the receiver and the handler argument
+separately. The grep patterns below are search aids for detector authors.
 
 ---
 
@@ -56,12 +59,17 @@ async def auth(body: AuthRequest):
 
 ### Django views
 
-Functions in `views.py` + class-based views subclassing `View`/`TemplateView`/`ListView`/`APIView`. URL wiring happens in `urls.py` via `path("...", view_fn)` / `re_path(...)`.
+Look for a registered function, a view decorator or an HTTP method on a resolved
+view base. A `views.py` filename alone is insufficient.
 
 ```python
-# views.py
+from django.urls import path
+from rest_framework.views import APIView
+
 def profile(request):
     ...
+
+urlpatterns = [path("profile/", profile)]
 
 class LoginView(APIView):
     def post(self, request):
@@ -70,9 +78,34 @@ class LoginView(APIView):
 
 - **Scope:** function or class method (`get`/`post`/`put`/`delete`/`patch` inside a view class)
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** file path ends in `views.py` and (a) the function takes `request` as its first parameter, or (b) the class inherits from a Django view base class.
-- **Gotcha:** functions outside `views.py` can also be views if referenced from `urls.py`; a complete detector walks `urls.py` `path()` calls and resolves the callable.
+- Follow the view argument to `path` or `re_path` through imports and aliases.
 - **Source:** <https://docs.djangoproject.com/en/5.0/topics/http/views/>
+
+### Django REST Framework
+
+Trailmark recognizes the imported `@action` decorator and standard viewset
+actions such as `list`, `create` and `retrieve`. It also follows a single
+type argument on imported `GenericAPIView`, `GenericViewSet`, `ModelViewSet`
+and `ReadOnlyModelViewSet` bases. The type argument must be a name or a
+dotted name. Helpers such as `get_queryset` do not qualify on that basis.
+
+A later wildcard import can hide an earlier base or decorator import.
+Include the provider in the scan so Trailmark can check its literal
+`__all__` list or tuple. If a package initializer only re-exports names
+through wildcard imports, include each of those modules too. Missing or
+dynamic export lists leave the earlier binding uncertain.
+
+```python
+from rest_framework.viewsets import ModelViewSet
+from .models import Item
+
+class Items(ModelViewSet[Item]):
+    def list(self, request):
+        return super().list(request)
+
+    def get_queryset(self):
+        return Item.objects.all()
+```
 
 ### aiohttp
 
@@ -89,13 +122,15 @@ async def status(request):
 
 - **Scope:** function
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** `^\s*@\s*([A-Za-z_][\w.]*)\.(get|post|put|patch|delete|head|options|view)\b` in a file importing `aiohttp`.
-- **Gotcha:** shadowed by Flask/FastAPI patterns; disambiguate by imports.
+- Look for verb decorators or route helpers such as `web.get` and
+  `app.router.add_route`. Imports distinguish the helpers from similar calls
+  on unrelated objects.
 - **Source:** <https://docs.aiohttp.org/en/stable/web_quickstart.html>
 
 ### Starlette
 
-`routes = [Route("/path", endpoint)]` list passed to `Starlette(routes=routes)`. Endpoints are functions, not decorated.
+`Starlette(routes=routes)` accepts a list of route objects. Resolve the endpoint
+argument of `Route` or `WebSocketRoute` even when the handler has no decorator.
 
 ```python
 from starlette.routing import Route
@@ -137,8 +172,8 @@ def lambda_handler(event, context):
 
 - **Scope:** function
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** function named `lambda_handler`, `handler`, or match a handler string from `serverless.yml` / `template.yaml` / `sam.yaml` (`handler: app.module.function_name`).
-- **Gotcha:** handler name is configurable; heuristic matches common conventions.
+- Trailmark recognizes the module-level `lambda_handler(event, context)`
+  convention. Use an override for a handler configured under another name.
 - **Source:** <https://docs.aws.amazon.com/lambda/latest/dg/python-handler.html>
 
 ### Click / Typer
@@ -163,6 +198,8 @@ def greet(name):
 Class inheriting from `<Service>Servicer` (generated from `.proto`). Methods correspond to RPC methods.
 
 ```python
+import greeter_pb2_grpc
+
 class GreeterServicer(greeter_pb2_grpc.GreeterServicer):
     def SayHello(self, request, context):
         ...
@@ -170,21 +207,31 @@ class GreeterServicer(greeter_pb2_grpc.GreeterServicer):
 
 - **Scope:** class method
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** class with a base name ending in `Servicer`; each method named in PascalCase is an RPC handler.
+- Match a generated `*_pb2_grpc` servicer base and a method whose name starts
+  with an uppercase letter. Check for two arguments after `self` and a final
+  context parameter.
 - **Source:** <https://grpc.io/docs/languages/python/basics/>
 
 ### `if __name__ == "__main__"` block
 
-Any function called from an `if __name__ == "__main__":` block is a script entrypoint.
+Follow immediate calls inside a module-level guard. Resolve an imported or
+local target only when its binding is unique.
 
-- **Scope:** function (resolved via the call graph)
 - **Kind:** `user_input` · **Trust:** `trusted_internal` · **Asset:** `low`
-- **Pattern:** locate the `if __name__ == "__main__":` node; mark every function it transitively calls at depth 1.
-- **Gotcha:** module-level side effects also run; detector should attribute them to the module node.
+- Trailmark also recognizes a wrapped call such as `sys.exit(run())`.
+  Nested definitions and the guard’s `else` branch do not qualify.
 
 ---
 
 ## JavaScript / TypeScript
+
+For registrations, first identify the receiver, then resolve each handler.
+See [JavaScript and TypeScript](entrypoints.md#javascript-and-typescript)
+for shared binding rules, including explicit relative ES imports.
+In TypeScript, `import { status } from "./checks.js"` can bind a handler
+in `checks.ts` when `checks.js` is outside the selection. If both `checks.ts`
+and `checks.tsx` are selected, the fallback is ambiguous and the handler
+remains unresolved.
 
 ### Elysia
 
@@ -207,61 +254,136 @@ app.get('/health', () => ({ ok: true }));
 - **Coverage:** see [Elysia detection limits](entrypoints.md#elysia).
 - **Source:** <https://elysiajs.com/essential/route>
 
-
 ### Express
 
-`app.get/post/put/delete/patch/all/use("/path", handler)` — handler is typically the callback. `app` is any variable of `Express` type.
+Trace the receiver to `express()` or `Router()` from `express`.
 
 ```js
-const app = express();
-app.post("/login", (req, res) => { ... });
+const express = require("express");
+const router = express.Router();
+router.route("/health").get((req, res) => res.send("ok"));
 ```
 
 - **Scope:** function (the handler callback or named function referenced)
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** `\b([A-Za-z_$][\w$]*)\.(get|post|put|patch|delete|all|use|options|head)\s*\(\s*["'`]` — but this shadows many libraries; narrow by import or a recent `express()` call on the receiver.
-- **Gotcha:** `app` can be any name (`router`, `r`, `srv`, etc.); fully robust detection requires type flow or at least tracking which identifiers were assigned from `express()`/`Router()`.
+- Trailmark recognizes verb calls, `.route(path)` chains and `.use` middleware
+  with or without a path. The one-argument `app.get(setting)` is a getter.
 - **Source:** <https://expressjs.com/en/guide/routing.html>
 
 ### Koa
 
-`router.get/post/...(path, handler)` on `@koa/router`. Middleware via `app.use(middleware)`.
+Use `app.use(middleware)` on a `koa` instance or register routes on
+`@koa/router` or `koa-router`.
 
 ```js
+import Router from "@koa/router";
 const router = new Router();
-router.get("/users", async ctx => { ... });
+router.get("/health", ctx => { ctx.body = "ok"; });
 ```
 
 - **Scope:** function
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** same as Express shape; disambiguate by `koa` / `@koa/router` import.
+- Router calls can include a route name before a literal path.
 - **Source:** <https://koajs.com/>
+
+### Custom routers
+
+A project can define its own router on top of a framework. Trailmark
+recognizes this convention without assigning a framework name.
+
+```ts
+import Router from "./router";
+import { RouteType } from "./types";
+const api = new Router(RouteType.Api);
+api.get("/info", async () => ({ ready: true }));
+export default api;
+```
+
+Both imports must be relative runtime imports. The local `const` router
+must be the default export. Trailmark requires `RouteType.Api` or
+`RouteType.API`, a literal path and an inline callback. The callback
+receives `api`, `untrusted_external`, `high`. The `router.route` evidence
+leaves registration semantics and activation unverified.
+
+An injected CommonJS router can produce a candidate instead.
+
+```js
+const tools = require("./wrappers");
+module.exports = function (app, controllers) {
+  app.get("/info", tools.wrap(controllers.info));
+};
+```
+
+The first parameter must be `app` or `router`. A helper from a relative
+module wraps a member of another parameter. Trailmark records
+`receiver_binding`, `handler_binding` and `wrapper_result` as unresolved.
+The candidate does not establish which function receives requests.
 
 ### Fastify
 
-`fastify.get/post/...(path, handler)` or `fastify.route({ method, url, handler })`.
+Register a handler through a verb call or a literal route options object.
 
 ```js
-fastify.get("/ping", async (request, reply) => "pong");
+import fastify from "fastify";
+const route = { method: "GET", url: "/ping", handler: async () => "pong" };
+fastify().register(async server => {
+  server.route(route);
+});
 ```
 
 - **Scope:** function
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** same shape as Express; disambiguate by import.
+- An imported `FastifyInstance` parameter type can identify the receiver.
+  So can the first parameter of an inline plugin passed to a known
+  Fastify instance's `register` method.
+- An options object can be a literal, a local `const` or a named `const`
+  export. For imported options, the handler must be inline in the object.
+  Trailmark follows at most one explicit named re-export. It skips objects
+  with spreads, computed keys or duplicate fields.
 - **Source:** <https://fastify.dev/docs/latest/Reference/Routes/>
+
+### Hono
+
+Trailmark recognizes `Hono` from `hono` and `OpenAPIHono` from
+`@hono/zod-openapi`. Imported parameter types can identify either receiver.
+
+```ts
+import type { Hono } from "hono";
+function install(app: Hono) {
+  app.get("/health", c => c.text("ok"));
+}
+```
+
+Verb and middleware callbacks receive `api`, `untrusted_external`, `high`.
+Mounting a router with `app.route(path, child)` does not register the child
+object as a handler.
+
+### Node.js HTTP and HTTPS
+
+Trailmark recognizes `createServer` from `http`, `https`, `node:http` and
+`node:https` through ES imports or CommonJS `require` bindings.
+
+```js
+import { createServer as serve } from "node:http";
+serve((req, res) => res.end("ok"));
+```
+
+The listener can appear alone or after an options argument. It receives
+`api`, `untrusted_external`, `high`. Each registration produces separate
+`node.route` evidence even when several servers share a listener.
 
 ### Next.js (Pages API)
 
-Any default export in `pages/api/**`. The export itself is the handler.
+Trailmark checks for a callable exported as `default` or `handler` under
+`pages/api/`.
 
 ```ts
 // pages/api/auth.ts
-export default function handler(req, res) { ... }
+export default function handler(req, res) { res.json({ ok: true }); }
 ```
 
-- **Scope:** function / module (the default export)
+- **Scope:** the exported callable
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** file path matches `pages/api/**/*.{js,jsx,ts,tsx}`; identify the default-exported callable.
 - **Source:** <https://nextjs.org/docs/pages/building-your-application/routing/api-routes>
 
 ### Next.js (App Router)
@@ -269,59 +391,88 @@ export default function handler(req, res) { ... }
 Named exports `GET`/`POST`/`PUT`/`DELETE`/`PATCH`/`HEAD`/`OPTIONS` in `app/**/route.{ts,js}`.
 
 ```ts
-// app/api/users/route.ts
-export async function GET(request: Request) { ... }
-export async function POST(request: Request) { ... }
+// app/api/health/route.ts
+export async function GET() { return new Response("ok"); }
 ```
 
 - **Scope:** function
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** file path matches `app/**/route.{ts,tsx,js,jsx}`; named-export functions matching HTTP verb names.
+- Trailmark uses the `route.` filename prefix and the exported name.
+  Both `export const GET = wrap(localHandler)` and
+  `export const GET = wrap({ handler: async req => respond(req) })`
+  retain indirect export evidence. The wrapper's behavior remains unknown.
+  The named argument must refer to a function declaration or a callable
+  `const`. A nested callback in another options field does not qualify.
+  If a local synchronous factory directly returns an inline function,
+  Trailmark uses that function in preference to its arguments.
 - **Source:** <https://nextjs.org/docs/app/building-your-application/routing/route-handlers>
+
+### SvelteKit
+
+The same HTTP verb names identify exported handlers in `+server.js` and
+`+server.ts`. A local alias such as `export { show as GET }` qualifies.
+
+```ts
+// src/routes/health/+server.ts
+export const GET = async () => new Response("ok");
+```
+
+These handlers receive `api`, `untrusted_external`, `high`. The file rule
+excludes `+page.server.*` modules and unexported helpers.
 
 ### NestJS
 
-Controllers decorated `@Controller()`; methods decorated `@Get()`, `@Post()`, `@Put()`, `@Delete()`, `@Patch()`, `@Options()`, `@Head()`, `@All()`.
+Trailmark reads decorators on the method declaration. It does not check
+the enclosing class for `@Controller()` or resolve decorator imports.
 
 ```ts
 @Controller("users")
 export class UsersController {
   @Get(":id")
-  findOne(@Param("id") id: string) { ... }
+  findOne(@Param("id") id: string) { return { id }; }
 }
 ```
 
 - **Scope:** class method
-- **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** method decorators `^\s*@\s*(Get|Post|Put|Delete|Patch|Options|Head|All)\s*\(`.
+- `@Get`, `@Post`, `@Put`, `@Delete`, `@Patch`, `@Options`, `@Head`, `@All`,
+  `@Sse` and `@SubscribeMessage` receive `api`, `untrusted_external`, `high`.
+- `@MessagePattern` and `@EventPattern` receive `third_party`,
+  `semi_trusted_external`, `medium`.
 - **Source:** <https://docs.nestjs.com/controllers>
 
 ### AWS Lambda (Node.js)
 
-`exports.handler = async (event, context) => { ... }` or `export const handler = ...`.
+CommonJS assignments and named ES exports can identify Lambda handlers.
 
 ```js
-exports.handler = async (event) => { ... };
+exports.handler = async () => ({ statusCode: 200, body: "ok" });
 ```
 
 - **Scope:** function (exported under a handler name)
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** assignment to `exports.handler`, `exports.lambdaHandler`, or a named export matching the manifest.
+- Trailmark checks the exported names `handler` and `lambdaHandler`, including
+  aliases such as `export { run as handler }`. It does not read a deployment
+  manifest or infer which function a wrapper returns.
 - **Source:** <https://docs.aws.amazon.com/lambda/latest/dg/nodejs-handler.html>
 
 ### Cloudflare Workers
 
-`export default { async fetch(request, env, ctx) { ... } }` (module-format workers) or `addEventListener("fetch", ...)` (service-worker format).
+Trailmark recognizes a default-exported object literal or a local `const`
+object exported as the default. It skips service-worker `addEventListener`
+registrations.
 
 ```ts
 export default {
-  async fetch(request: Request): Promise<Response> { ... }
+  async fetch(request: Request) { return new Response(request.method); }
 };
 ```
 
-- **Scope:** method (`fetch`/`scheduled`/`queue`/`email`) on the default-exported object
+- Handler fields include `fetch`, `scheduled`, `queue`, `email`, `tail` and `trace`.
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** default export with methods named `fetch`, `scheduled`, `queue`, `email`, `tail`, `trace`.
+- Trailmark requires an `ExportedHandler` annotation, assertion or `satisfies`
+  clause, or at least one recognizable handler signature. Examples include
+  `fetch(request)` and `scheduled(event, env, ctx)`. Getters, spreads,
+  duplicate keys and computed keys prevent a match.
 - **Source:** <https://developers.cloudflare.com/workers/runtime-apis/handlers/fetch/>
 
 ### Deno.serve / Bun.serve
@@ -330,7 +481,15 @@ export default {
 
 - **Scope:** function (the callback)
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** `\bDeno\.serve\s*\(` or `\bBun\.serve\s*\(\s*\{`.
+- The globals must be unshadowed. `Deno.serve` takes a handler alone or
+  after options. `Bun.serve` requires a literal object with a `fetch` field.
+- A named `serve` import from `https://deno.land/std/http/server.ts` or
+  `https://deno.land/std/http/mod.ts` takes the handler first. The import
+  may include a version such as `std@0.224.0`.
+- For `Bun.serve({ fetch: makeHandler() })`, a local synchronous factory
+  can directly return a function expression or arrow. A block body must
+  end in a single return following only variable declarations or expression
+  statements. Multiple return paths and async factories stay unresolved.
 - **Source:** <https://docs.deno.com/runtime/manual/runtime/http_server_apis/>, <https://bun.sh/docs/api/http>
 
 ---
@@ -339,15 +498,22 @@ export default {
 
 ### Laravel
 
-Routes wired in `routes/web.php` / `routes/api.php` via `Route::get('/path', [Controller::class, 'method'])`. Controllers inherit from `App\Http\Controllers\Controller`.
+The Laravel `Route` facade registers a callable. A controller needs a resolved
+callback, even if it inherits from an application controller.
 
 ```php
 Route::get('/users/{id}', [UserController::class, 'show']);
 ```
 
-- **Scope:** class method
+- Match the controller method, invokable controller or closure at the registration.
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** `Route::(get|post|put|patch|delete|any|match)\s*\(` to extract method; controllers in `app/Http/Controllers/**`.
+- Search for `Route::(get|post|put|patch|delete|options|any|match)\s*\(`.
+  A bare facade alias is recognized in `routes/web.php` and `routes/api.php`.
+- A literal `'Home@index'` can appear directly or in a `'uses'` entry.
+  Trailmark combines literal `namespace` options on enclosing `Route::group`
+  calls to find a unique public method. Dynamic namespaces and duplicate
+  option keys prevent that match. A bare action name cannot identify a
+  global function.
 - **Source:** <https://laravel.com/docs/routing>
 
 ### Symfony
@@ -366,22 +532,24 @@ public function list(): Response { ... }
 
 ### WordPress hooks
 
-`add_action('hook', callback)` and `add_filter('hook', callback)` register callbacks. Callbacks invoked from user input (form submission, AJAX) are entrypoints.
+`add_action` and `add_filter` register callbacks. Trailmark checks for literal
+hook names starting with `wp_ajax_` or `admin_post_`.
 
 ```php
 add_action('wp_ajax_my_handler', 'my_callback');
 add_action('wp_ajax_nopriv_my_handler', 'my_callback');  // unauth
 ```
 
-- **Scope:** function (the callback)
+- Match the callback argument, including closures and method arrays such as
+  `[new Foo(), 'save']` and `[__CLASS__, 'save']`.
 - **Kind:** `api` · **Trust:** `untrusted_external` (especially `nopriv_`) · **Asset:** `medium`
 - **Pattern:** `add_(action|filter)\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]?([A-Za-z_]\w*)`; extract callback name.
-- **Gotcha:** callbacks can be closures or methods; detector should handle `[new Foo(), 'method']` array syntax.
 - **Source:** <https://developer.wordpress.org/plugins/hooks/>
 
 ### Direct superglobal access
 
-Any function that reads `$_GET`, `$_POST`, `$_REQUEST`, `$_COOKIE`, `$_SERVER`, `$_FILES` is effectively an entrypoint for the data in those arrays.
+Superglobal reads can occur in helpers. Trailmark does not promote a function
+solely because it reads a superglobal. The following pattern is a proposal.
 
 - **Scope:** function
 - **Kind:** `user_input` · **Trust:** `untrusted_external` · **Asset:** `high`
@@ -395,7 +563,9 @@ Any function that reads `$_GET`, `$_POST`, `$_REQUEST`, `$_COOKIE`, `$_SERVER`, 
 
 ### Rails controllers
 
-Classes inheriting from `ApplicationController` (or `ActionController::Base`). Public instance methods are actions. Routing in `config/routes.rb` via `get '/path' => 'controller#action'` or resource macros.
+Look for public instance methods other than `initialize` on classes inheriting
+from `ApplicationController`, `ActionController::Base` or `ActionController::API`.
+This convention does not establish that a route exists in `config/routes.rb`.
 
 ```ruby
 class UsersController < ApplicationController
@@ -412,23 +582,44 @@ end
 
 ### Sinatra
 
-Block-form route DSL: `get '/path' do ... end`, `post '/path' do ... end`.
+Sinatra registers a block for a bare verb and a literal slash path.
 
 ```ruby
+require 'sinatra'
+
 get '/hello' do
   "Hello, #{params[:name]}"
 end
 ```
 
-- **Scope:** block (tree-sitter may represent this as an anonymous function)
+- Each route block has its own anonymous callable.
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
 - **Pattern:** `^\s*(get|post|put|patch|delete|options|head)\s+['"][^'"]+['"]\s+do\b`.
-- **Gotcha:** collides with RSpec `get` test helpers; restrict to files that require Sinatra.
+- Check for a preceding `require 'sinatra'` or direct inheritance from
+  `Sinatra::Base` or `Sinatra::Application`. In a subclass, an explicit
+  `register Sinatra::Namespace` enables one literal namespace prefix.
 - **Source:** <http://sinatrarb.com/intro.html>
+
+Trailmark combines the literal namespace and route into `/v1/status` here.
+Interpolated paths and verbs inside unrelated blocks stay unresolved.
+
+```ruby
+require 'sinatra/base'
+require 'sinatra/namespace'
+
+class Service < Sinatra::Base
+  register Sinatra::Namespace
+  namespace '/v1' do
+    get('/status') { 'ready' }
+  end
+end
+```
 
 ### Sidekiq worker
 
-Classes including `Sidekiq::Worker` / `Sidekiq::Job`. The `perform` method is the entrypoint.
+Classes including `Sidekiq::Worker` or `Sidekiq::Job` expose the public instance
+method `perform`. Rails Active Job uses the same method on subclasses of
+`ApplicationJob` or `ActiveJob::Base`.
 
 ```ruby
 class SendEmailJob
@@ -455,20 +646,73 @@ Classes with `call(env)` method. Any Rack app's top-level `call` is the request 
 
 ---
 
+## R
+
+Plumber binds a contiguous verb comment such as `#* @get /status` to the
+next file-level function. A blank line breaks the association.
+
+### Shiny gadgets
+
+A gadget can define its own server and pass it to `shinyApp` or directly
+to `runGadget`. The server receives `api`, `untrusted_external`, `high`.
+The enclosing function and UI receive no tag from this registration.
+
+```r
+launch <- function(ui) {
+  server <- function(input, output, session) {}
+  shiny::runGadget(shiny::shinyApp(ui, server))
+}
+```
+
+---
+
+## Perl
+
+Dancer, Dancer2 and Mojolicious::Lite require a framework import in the
+declaring package. For a qualified callback such as `\&Pages::show`, a
+preceding `use Pages` must resolve to a unique package and subroutine.
+
+### Mojolicious routers
+
+In an application method, look for a direct `$self->routes` call or a
+local router assigned from it. The anonymous subroutine receives `api`,
+`untrusted_external`, `high`. Replacing the router with an unknown value
+invalidates the binding.
+
+```perl
+package Site;
+use Mojo::Base 'Mojolicious';
+sub startup {
+    my $self = shift;
+    my $routes = $self->routes;
+    $routes->get('/status' => sub { shift->render(text => 'ready') });
+}
+```
+
+In this application, `$routes->get('/')->to('home_page#index')` can select
+`index` in `Site::Controller::HomePage`. Include the matching
+`Site/Controller/HomePage.pm` with `use Mojo::Base 'Mojolicious::Controller'`.
+Routing helpers below the application package need a `Mojolicious::Plugin`
+import. Custom controller namespaces and dynamic actions stay unresolved.
+
+---
+
 ## C / C++
 
 ### `main`
 
-`int main(void)`, `int main(int argc, char **argv)`, `int main(int argc, char **argv, char **envp)`.
+Trailmark recognizes free functions named `main` or `wmain` and four-argument
+`WinMain` or `wWinMain` functions. The startup tag defaults to `user_input`,
+`trusted_internal`, `low`.
 
 - **Scope:** function
-- **Kind:** `user_input` · **Trust:** `untrusted_external` (argv is attacker-controlled in SUID / world-callable binaries) · **Asset:** `high`
 - **Pattern:** `^\s*int\s+main\s*\(` at file scope.
 - **Source:** C11 §5.1.2.2.1
 
 ### `extern "C"` / exported library functions
 
-C linkage functions declared `extern "C"` (C++) or not declared `static` (C) are external API surface of a shared library.
+Trailmark checks for explicit export markers on function definitions and
+for enclosing `extern "C"` blocks in C++.
 
 ```c
 __attribute__((visibility("default")))
@@ -477,9 +721,37 @@ int my_api_call(const char *input, size_t len);
 
 - **Scope:** function
 - **Kind:** `api` · **Trust:** `untrusted_external` (callers can be any linked binary) · **Asset:** `high`
-- **Pattern:** function definitions not marked `static`, at file scope. Stronger signal: `__attribute__((visibility("default")))` or Windows `__declspec(dllexport)`.
-- **Gotcha:** in C, the *absence* of `static` is the marker — this is an inversion of the usual "look for a keyword" pattern. Match every public-linkage function.
+- Look for `extern "C"`, `__attribute__((visibility("default")))` or Windows
+  `__declspec(dllexport)`. The absence of `static` alone does not establish an export.
 - **Source:** C11 §6.2.2
+
+### libuv stream callbacks
+
+`uv_read_start(stream, allocate, on_read)` registers `on_read` for incoming
+data. The second argument supplies buffers.
+`uv_listen(stream, backlog, on_connection)` registers a connection callback.
+Both accept a direct function name or its address.
+
+The `libuv.stream` rule checks for a unique same-file `void` function.
+The parameter type names must be `uv_stream_t`, `ssize_t` and `uv_buf_t`
+for reads, or `uv_stream_t` and `int` for connections. Matching handlers
+receive `api`, `untrusted_external`, `high`. Indirect callback values and
+cross-file definitions stay unresolved.
+
+### Qt user actions
+
+```cpp
+connect(button, &QPushButton::clicked, this, &Window::save);
+QObject::connect(action, &QAction::triggered, this, [this] { refresh(); });
+```
+
+The `qt.connect` rule recognizes button clicks, triggered actions, activated
+shortcuts, line edits (`returnPressed` and `textEdited`) and dialog button
+acceptance or rejection. It requires a pointer to a recognized signal and
+`this` as the context. The fourth argument can be a lambda or a pointer to
+a unique member of the enclosing class in the same directory. The handler
+receives `user_input`, `untrusted_external`, `medium`. Ambiguous overloads
+remain candidates. String-based connections and custom signals do not match.
 
 ### IOCTL handlers (kernel)
 
@@ -503,6 +775,13 @@ Functions of shape `long my_ioctl(struct file *, unsigned int cmd, unsigned long
 
 ### ASP.NET Core controllers
 
+A public instance method returning `IActionResult` can match by convention.
+The file must import `Microsoft.AspNetCore.Mvc`. The enclosing public
+top-level class must end in `Controller` and its first base must be
+`ControllerBase` or have a controller class name. Abstract and generic
+declarations, `NonController` classes and `NonAction` methods do not
+qualify for this rule. Trailmark does not infer a route from the name.
+
 `[ApiController]` + `[Route(...)]` on classes; `[HttpGet]`, `[HttpPost]`, `[HttpPut]`, `[HttpDelete]`, `[HttpPatch]`, `[Route]` on methods.
 
 ```csharp
@@ -520,6 +799,10 @@ public class UsersController : ControllerBase {
 - **Source:** <https://learn.microsoft.com/en-us/aspnet/core/mvc/controllers/actions>
 
 ### ASP.NET Core Minimal APIs
+
+A field typed `WebApplication` needs a file-level
+`Microsoft.AspNetCore.Builder` import or a fully qualified type.
+A local variable with the same name shadows the field.
 
 `app.MapGet`, `app.MapPost`, etc. called on a `WebApplication`.
 
@@ -551,7 +834,11 @@ public class HttpTrigger {
 
 ---
 
-## Java
+## Java and Kotlin
+
+Both languages support Spring and JAX-RS annotations, including explicit
+imports and Kotlin aliases. Trailmark checks the annotated method. A
+class-level mapping alone does not select individual methods.
 
 ### Spring MVC / WebFlux
 
@@ -571,6 +858,20 @@ public class UserController {
 - **Pattern:** method annotation `^\s*@\s*(Request|Get|Post|Put|Delete|Patch)Mapping\b`.
 - **Source:** <https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller.html>
 
+### Spring GraphQL
+
+Methods marked `@QueryMapping`, `@MutationMapping` or `@SubscriptionMapping`
+receive `api`, `untrusted_external`, `high`. The rule checks the annotation
+independently of any GraphQL schema file.
+
+```java
+import org.springframework.graphql.data.method.annotation.QueryMapping;
+
+class Catalog {
+    @QueryMapping String version() { return "1"; }
+}
+```
+
 ### JAX-RS
 
 Classes annotated `@Path(...)`; methods annotated `@GET`, `@POST`, `@PUT`, `@DELETE`, `@PATCH`, `@HEAD`, `@OPTIONS`.
@@ -587,25 +888,73 @@ public class UserResource {
 - **Scope:** class method
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
 - **Pattern:** method annotation `^\s*@\s*(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\b`.
+- Explicit Retrofit imports and `retrofit2.http.*` distinguish client
+  methods from JAX-RS handlers.
 - **Source:** <https://eclipse-ee4j.github.io/jakartaee-tutorial/jaxrs.html>
 
 ### Servlets
 
-Classes extending `javax.servlet.http.HttpServlet` (or `jakarta.servlet.http.HttpServlet`). Methods `doGet`, `doPost`, `doPut`, `doDelete`, `doHead`, `doOptions`, `doTrace`.
+Java checks the declaring class and its resolved bases for `HttpServlet`.
+The callback must be a non-private instance method returning `void` with
+`HttpServletRequest` and `HttpServletResponse` parameters in that order.
 
 - **Scope:** class method
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** class inherits `HttpServlet`; method names match `do(Get|Post|Put|Delete|Head|Options|Trace)`.
+- Look for `service` or `do(Get|Post|Put|Delete|Head|Options|Trace)`.
 - **Source:** <https://jakarta.ee/specifications/servlet/>
 
-### Kafka consumer
+### Spring messaging listeners
 
-`@KafkaListener` on a method (Spring Kafka) or a class implementing `ConsumerRebalanceListener`.
+Method annotations `@KafkaListener`, `@RabbitListener`, `@JmsListener` and
+`@SqsListener` identify message consumers. The two supported explicit SQS imports are
+`io.awspring.cloud.sqs.annotation.SqsListener` and
+`io.awspring.cloud.messaging.listener.annotation.SqsListener`.
+
+With a class-level `@RabbitListener`, only methods marked `@RabbitHandler`
+qualify through that class annotation. A nested class needs its own listener.
+
+```java
+import org.springframework.amqp.rabbit.annotation.RabbitHandler;
+import org.springframework.amqp.rabbit.annotation.RabbitListener;
+
+@RabbitListener(queues = "jobs")
+class Worker {
+    @RabbitHandler public void consume(String item) { process(item); }
+    private void process(String item) {}
+}
+```
 
 - **Scope:** method
 - **Kind:** `third_party` · **Trust:** `semi_trusted_external` · **Asset:** `medium`
-- **Pattern:** `^\s*@\s*KafkaListener\b`.
 - **Source:** <https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/listener-annotation.html>
+
+### Ktor server routes
+
+```kotlin
+import io.ktor.server.routing.*
+
+fun Route.pages() {
+    route("/pages") {
+        get { listPages() }
+    }
+}
+```
+
+Trailmark tags the trailing verb lambda as `api`, `untrusted_external`, `high`.
+The verb must resolve through `io.ktor.server.routing` or `io.ktor.routing`
+inside a `routing` block or a `Route` or `Routing` extension. The rule accepts
+nested `route` blocks and `authenticate` from Ktor's auth package.
+An explicitly imported verb can also appear in `with(server)` when
+`server` is a named function parameter with a declared type whose name
+does not contain `Client`. This heuristic does not resolve Kotlin dispatch.
+
+If a project defines its own builder, include its declaration in the
+selection. For example, `fun Route.guard(block: Route.() -> Unit)` can
+supply the scope for `guard { get("/") { home() } }`. The call must import
+the builder explicitly and supply just the trailing lambda. Trailmark checks
+for a unique top-level extension with a Ktor receiver and a single receiver
+block. Overloads, unknown builders and explicit receivers such as
+`client.get` do not qualify.
 
 ---
 
@@ -613,29 +962,45 @@ Classes extending `javax.servlet.http.HttpServlet` (or `jakarta.servlet.http.Htt
 
 ### `main`
 
-`func main()` in `package main`.
+In Go, startup requires `func main()` in `package main` with no parameters
+or return value. The default tag is `user_input`, `trusted_internal`, `low`.
 
 - **Scope:** function
-- **Kind:** `user_input` · **Trust:** `untrusted_external` (os.Args) · **Asset:** `high`
 - **Pattern:** `^func main\s*\(\s*\)` in a file with `package main`.
 - **Source:** <https://go.dev/ref/spec#Program_execution>
 
 ### `net/http` handlers
 
-`http.HandleFunc("/path", handler)` or `http.Handle("/path", httpHandler)`.
+The `go.route` rule recognizes `HandleFunc` and `Handle` on `net/http`
+and its `ServeMux`. It can bind a function, a method value, a direct
+function literal, or a local type's `ServeHTTP` method for `Handle`.
 
 ```go
 http.HandleFunc("/auth", authHandler)
 ```
 
-- **Scope:** function (the handler name)
+- **Scope:** handler function or method
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
 - **Pattern:** `\bhttp\.(HandleFunc|Handle)\s*\(\s*"[^"]+"\s*,\s*(\w+)\b`.
 - **Source:** <https://pkg.go.dev/net/http#HandleFunc>
 
-### gin / chi / echo
+### Gin, Chi, Echo, Fiber and Gorilla mux
 
-`r.GET("/path", handler)`, `r.POST(...)`, etc. Same shape across all three routers (receiver is the router instance).
+Gin and Echo use uppercase verbs such as `GET`. Chi and Fiber use names
+such as `Get`. Gorilla mux supports `Handle` and `HandleFunc`. Trailmark
+checks the router import and follows local constructors, typed parameters,
+simple typed fields and embedded routers. A variable or parameter with
+an explicit router type in the same file keeps that type across a plain
+assignment such as `r = gin.Default()`.
+A direct inline callback binds by its source position. A bare function
+name resolves in the same package and directory.
+
+For an exported function such as `pages.Show`, Trailmark checks the import
+path against the inspected package's directory and module name. It honors
+import aliases. Both packages must share the same nearest `go.mod` within
+the selected source root. Trailmark reads a regular file of at most 1 MiB
+with one unquoted `module` directive. A symlink or unreadable manifest
+stops the search. External modules and `replace` directives stay unresolved.
 
 ```go
 r := gin.Default()
@@ -644,22 +1009,37 @@ r.GET("/ping", pingHandler)
 
 - **Scope:** function
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** `\b(\w+)\.(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|Any)\s*\(\s*"[^"]+"\s*,\s*(\w+)` — third capture is the handler.
-- **Gotcha:** shape collides with test helpers and generic methods; narrow by import set (`github.com/gin-gonic/gin`, `github.com/go-chi/chi`, `github.com/labstack/echo`).
+- `\.(GET|Get|POST|Post|Handle|HandleFunc)\s*\(` finds common registrations.
+- Trailmark takes the last argument for Gin and Fiber and the second
+  argument for Echo, Chi and Gorilla mux.
+- For `Handle`, Trailmark recognizes `http.HandlerFunc(f)`, including
+  inside one method call on a typed middleware receiver. It can also
+  follow a local method that takes and returns an `http.HandlerFunc`
+  when the returned closure forwards the callback, writer and request
+  in a single call.
 - **Source:** <https://gin-gonic.com/docs/>, <https://github.com/go-chi/chi>, <https://echo.labstack.com/>
 
 ### gRPC server
 
-Struct embedding `pb.Unimplemented<Service>Server` and implementing RPC methods.
+Trailmark checks exported unary methods on a struct that embeds an imported
+`pb.Unimplemented<Service>Server` in the same file. A matching method
+takes `context.Context` and a request pointer, then returns a response
+pointer and `error`. Both message types must come from imported packages.
+At least one must come from the stub package. Streaming methods and
+ordinary lifecycle methods fall outside this rule.
 
 - **Scope:** struct method
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** struct embeds a type matching `Unimplemented\w+Server`; its methods are RPC handlers.
+- `\bUnimplemented\w+Server\b` locates candidate stubs.
 - **Source:** <https://grpc.io/docs/languages/go/basics/>
 
 ### Cobra commands
 
-`&cobra.Command{Run: handler}` or `RunE: handler`.
+The `cobra.command` rule matches the `Run` and `RunE` fields of an imported
+`cobra.Command` literal. A named handler or a direct function literal can
+bind. A same-file factory can also bind when its only statement returns
+a function literal. The returned callback receives the tag. A factory
+that chooses between callbacks stays unresolved.
 
 - **Scope:** function
 - **Kind:** `user_input` · **Trust:** `untrusted_external` · **Asset:** `medium`
@@ -672,20 +1052,27 @@ Struct embedding `pb.Unimplemented<Service>Server` and implementing RPC methods.
 
 ### `main`
 
-`fn main()`, often decorated with `#[tokio::main]`, `#[async_std::main]`, `#[actix_web::main]`.
+The file-level `fn main()` receives `user_input`, `trusted_internal`, `low`
+by default. An async main attribute such as
+`#[tokio::main(flavor = "current_thread")]` changes the trust and asset
+values to `untrusted_external` and `high`.
 
 - **Scope:** function
-- **Kind:** `user_input` · **Trust:** `untrusted_external` · **Asset:** `high`
 - **Pattern:** `^(?:\s*#\[[^\]]+\]\s*)*\s*(?:async\s+)?fn\s+main\s*\(`.
 - **Source:** Rust Book ch. 1.
 
 ### axum
 
-`Router::new().route("/path", get(handler))` and siblings (`post`, `put`, `delete`, etc.).
+The `axum.route` rule follows imported or qualified `axum::routing` verbs
+and chained verbs. A fallback also qualifies when the receiver traces
+to `axum::Router::new()`. For an immutable binding initialized by an
+`if` expression, both branches must lead to a router.
 
 ```rust
+use axum::{routing::get, Router};
 let app = Router::new()
-    .route("/users/:id", get(get_user).post(create_user));
+    .route("/users", get(list_users).post(create_user))
+    .fallback(not_found);
 ```
 
 - **Scope:** function
@@ -695,7 +1082,12 @@ let app = Router::new()
 
 ### actix-web
 
-Procedural macro `#[get("/path")]`, `#[post("/path")]`, etc. on handler functions.
+Trailmark recognizes handler attributes such as `#[actix_web::get("/path")]`
+and `#[get("/path")]`. The `actix-web.route` rule also handles builders such
+as `web::post().to(create_user)` when `web` resolves to `actix_web::web`.
+For `.to(Adapter(f))`, Trailmark can follow a single-field tuple struct
+when its inspected `actix_web::Handler` implementation forwards `call`
+directly to `self.0.call(...)`.
 
 ```rust
 #[get("/users/{id}")]
@@ -718,32 +1110,47 @@ fn get_user(id: u32) -> String { ... }
 
 - **Scope:** function
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** `^\s*#\[\s*(get|post|put|delete|patch|head|options)\s*\(` in a file importing `rocket`.
-- **Gotcha:** syntactically identical to actix-web; disambiguate by import.
+- Search for `^\s*#\[\s*(rocket::)?(get|post|put|delete|patch|head|options|route)\s*\(`.
+- Bare verb attributes also match actix-web. Trailmark reports a generic
+  HTTP handler for these attributes.
 - **Source:** <https://rocket.rs/v0.5/guide/>
 
 ### warp
 
-`warp::path!("users" / u32).and(warp::get()).map(handler)`. Less structured than axum/actix/rocket — handlers are attached via `.map`/`.and_then`.
+The `warp.route` rule follows direct filter chains such as
+`warp::path!("users" / u32).and(warp::get()).map(handler)`. The chain
+must start with a warp path or verb filter, `warp::fs::dir` or
+`warp::fs::file`. Trailmark follows immutable local bindings and filter
+composition through `and`, `or`, `boxed` and `unify`. An ordinary
+iterator's `.map(handler)` is insufficient.
 
 - **Scope:** function
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** `\.(map|and_then)\s*\(\s*([\w:]+)\s*\)` where the enclosing chain begins with `warp::path!` or similar; needs call-graph reasoning.
-- **Gotcha:** no single-line decorator; detection requires following filter chains.
+- Search for `\.(map|then|and_then)\s*\(\s*([\w:]+)\s*\)`.
+- For warp, axum and actix-web, named handlers can resolve locally or
+  through `crate`, `self` or `super` module paths in inspected files.
+  Trailmark treats single-file Cargo targets under `src/bin`, `examples`,
+  `tests` and `benches` as independent crate roots. For example,
+  `crate::handlers::show` in `src/bin/server.rs` looks for the handler
+  under `src/bin`. A multi-file target such as `src/bin/server/main.rs`
+  uses its own directory. Custom target paths in Cargo manifests are
+  outside this rule.
+  Direct closures inside functions bind by source position.
 - **Source:** <https://docs.rs/warp/latest/warp/>
 
 ### clap derive
 
-`#[derive(Parser)]` on a struct; `#[derive(Subcommand)]` on an enum. The binary's `main` calls `Args::parse()` which feeds user input.
+The binary's file-level `main` is the startup entrypoint, even when a
+helper calls `Args::parse()`. Deriving `Parser` or `Subcommand` on a type
+creates no additional callable entrypoint.
 
-- **Scope:** struct (entrypoint data), not a function
-- **Kind:** `user_input` · **Trust:** `untrusted_external` · **Asset:** `medium`
-- **Pattern:** `^\s*#\[derive\([^)]*\bParser\b[^)]*\)\]` preceding a struct.
 - **Source:** <https://docs.rs/clap/latest/clap/>
 
 ### FFI exports
 
-`#[no_mangle] pub extern "C" fn name(...)`.
+Trailmark recognizes public `extern "C"` functions and explicit
+`no_mangle` or `export_name` attributes, including Rust 2024 forms
+such as `#[unsafe(export_name = "symbol")]`.
 
 - **Scope:** function
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
@@ -848,12 +1255,16 @@ API types in a DSL (`type API = "users" :> Capture "id" Int :> Get '[JSON] User`
 
 - **Scope:** function (the handler)
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** type-level DSL; detector needs to associate the API type with the server binding — non-trivial without type inference.
+- A Servant import and a `Server` or `ServerT` result identify the server binding.
+  Qualified `Servant.Server` also matches. Resolving individual endpoints
+  inside the composed server would require more type information.
 - **Source:** <https://docs.servant.dev/>
 
 ### Yesod
 
-Resources declared via `parseRoutes` QuasiQuote; handlers follow a naming convention `get<Resource>R`, `post<Resource>R`, etc.
+Handlers follow the naming convention `get<Resource>R`, `post<Resource>R`, etc.
+Trailmark checks for a Yesod import. In modules under `Handler.*` that
+import the project prelude `Import`, it also checks for a `Handler` result.
 
 - **Scope:** function
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
@@ -889,11 +1300,12 @@ Modules implementing `gen_server` behaviour have callbacks `init/1`, `handle_cal
 
 ### Cowboy handlers
 
-Modules implementing Cowboy's `init/2` + `handle/2` callbacks.
+Modules declaring `cowboy_handler` or `cowboy_websocket` can export `init/2`.
+A `cowboy_websocket` module can also export `websocket_handle/2`.
 
 - **Scope:** function
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** module is registered as a Cowboy route target and exports `init/2`.
+- The module must export the exact callback name and arity. Route activation stays uncertain.
 - **Source:** <https://ninenines.eu/docs/en/cowboy/2.10/guide/>
 
 ---
@@ -936,14 +1348,17 @@ end
 
 ## Implementation notes for detectors
 
-**File IO.** Detectors will re-read source files. Cache file contents across a detection run (dict keyed by path).
+Reuse `DeclarationCache` for source trees and declaration markers. Keep the
+owning declaration’s line and column together so that two methods on one
+line cannot inherit each other’s attributes. When the parser already records
+visibility, use that metadata.
 
-**Decorator/attribute scanning.** For each function-like `CodeUnit`, walk backwards from `location.start_line - 1` through contiguous lines matching the language's decorator/attribute syntax. Stop at the first blank line, comment-only line that isn't a decorator, or non-decorator statement.
+Match known registrar bindings before looking up callbacks. Record the
+registration span and the handler binding in `EntrypointEvidence`. Preserve
+ambiguous or unresolved references without choosing a target. A route may be
+registered more than once. Each occurrence can supply evidence, while the
+handler keeps one effective tag. Registration alone creates no call edge.
 
-**Visibility modifiers (Solidity, C).** Inspect the signature line itself (and continuation lines until `{` for Solidity, until `)` for C).
-
-**Framework disambiguation.** Where patterns are syntactically identical (Flask vs. FastAPI vs. aiohttp), check imports at file scope to pick the right framework's trust/asset defaults. When ambiguous, prefer the more conservative (higher-risk) classification.
-
-**Confidence levels.** Detectors should emit an `EntrypointKind` even when the framework is uncertain. Use the override file for correction.
-
-**Call-graph-resolved entrypoints.** Some frameworks (Express, Starlette, Cobra) register handlers at call sites rather than decorators. A second pass after the decorator scan can resolve these by finding functions referenced as arguments to known route-registration calls.
+Add positive and negative parser-to-query tests. Include unrelated receivers,
+shadowed names and neighboring declarations. Document the supported subset
+and its limits in the [coverage table](entrypoints.md#framework-coverage).

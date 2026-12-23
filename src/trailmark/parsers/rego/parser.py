@@ -260,6 +260,11 @@ def _extract_rule(
             origin=NodeOrigin.SYNTHETIC,
             location=make_location(node, file_path),
             parameters=_rule_parameters(head),
+            attributes=(("regal_report", True),)
+            if name == "report"
+            and module_id.startswith("regal.rules.")
+            and any(c.type == "contains" for c in named_children(head))
+            else (),
             cyclomatic_complexity=1,
         )
         add_contains_edge(graph, module_id, rule_id)

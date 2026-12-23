@@ -210,7 +210,14 @@ def _extract_class_methods(
     body = node.child_by_field_name("body")
     if body is None:
         return
-    for child in body.children:
+    # A class can define methods conditionally, for example when an optional
+    # framework is installed. Branches share the class's lexical owner.
+    pending = list(reversed(body.named_children))
+    while pending:
+        child = pending.pop()
+        if child.type in {"if_statement", "elif_clause", "else_clause", "block"}:
+            pending.extend(reversed(child.named_children))
+            continue
         actual = child
         if child.type == "decorated_definition":
             actual = next(

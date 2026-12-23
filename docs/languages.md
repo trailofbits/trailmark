@@ -14,7 +14,7 @@ header handling, and cross-file linking are in [Graph model](graph-model.md).
 | TypeScript | `.ts`, `.tsx` | `typescript` | functions, classes, interfaces, enums |
 | PHP | `.php`, `.phtml` | `php` | functions, classes, interfaces, traits, script/template bodies, pipe calls and partial callable references |
 | Perl | `.pl`, `.pm` | `perl` | packages, subroutines, signatures/prototypes, anonymous subs, script calls, imports |
-| Ruby | `.rb` | `ruby` | methods, classes, modules |
+| Ruby | `.rb` | `ruby` | methods, classes, modules, Sinatra route blocks |
 | Lua | `.lua` | `lua` | local/global functions, table methods, anonymous functions, chunks, imports, direct calls |
 | C | `.c`, `.h` | `c` | functions, structs, enums |
 | Bash | `.sh`, `.bash` | `bash` | functions, script execution, branches, commands, literal source dependencies |
@@ -23,7 +23,7 @@ header handling, and cross-file linking are in [Graph model](graph-model.md).
 | PowerShell | `.ps1`, `.psm1` | `powershell` | functions, filters, classes, methods, script blocks, parameters, command calls, imports |
 | Java | `.java` | `java` | methods, classes, interfaces, enums |
 | VB.NET | `.vb` | `vb` | namespaces, modules, types, methods, constructors/accessors, lambdas, overloads, direct calls |
-| Go | `.go` | `go` | functions, methods, structs, interfaces |
+| Go | `.go` | `go` | functions, methods, inline callbacks, structs, interfaces |
 | Rust | `.rs` | `rust` | functions, structs, traits, enums, impl blocks, `verus!` blocks |
 | Solidity | `.sol` | `solidity` | contracts, interfaces, libraries, functions, modifiers, structs, enums, state variables |
 | Aiken | `.ak` | `aiken` | validators, handlers, helper functions, custom types, imports, direct and pipeline calls |
@@ -176,8 +176,9 @@ coercions, or resolve generalized field notation. Declarations wrapped in
 without evaluating compiler options. The grammar is approximate; syntax errors
 remain visible in `parse_diagnostics()`
 and are rejected by `--strict`. Lean exception events are unsupported, including
-monadic errors, IO failures, and panic behavior. A function named `main` follows
-the generic CLI entrypoint rule.
+monadic errors, IO failures, and panic behavior. Public root definitions named `main`
+can start a program. The parser records `@[export symbol]` as `lean_export`
+for [entrypoint detection](entrypoints.md#framework-coverage).
 
 ## Bash
 
@@ -197,8 +198,8 @@ Literal source dependencies are omitted when a same-file function or alias
 shadows the source command. Function redirects and non-brace function bodies
 retain their calls and branches under the function.
 `command helper` records a call to the command builtin, not to a shell function.
-No shell code is executed. `main` follows the generic entrypoint rule; script
-execution needs an entrypoint override. Extensionless scripts need explicit
+No shell code is executed. The CLI rule recognizes `main`. A matching shell
+shebang also marks the outer script as an entrypoint. Extensionless scripts need explicit
 single-file parsing. Bash syntax errors warn that the graph may be incomplete.
 
 ## Rust and Verus
@@ -232,6 +233,10 @@ single-file parsing. Bash syntax errors warn that the graph may be incomplete.
 
 These rules apply to ordinary Rust as well as Verus blocks. For the patterns
 that typically stay unresolved, see [Rust limits](call-resolution.md#rust-limits).
+
+The [entrypoint pass](entrypoints.md#registrations-and-bindings) separately
+checks Rust HTTP registrations. An axum, actix-web or warp builder can
+identify a handler in another inspected module without creating a call edge.
 
 ### Macro template source
 
@@ -285,7 +290,7 @@ same-name local macro definition prevent alias resolution.
 The `.zig` frontend extracts functions (including extern declarations), named
 structs, enums and unions, nested container methods, signatures, branches,
 and literal `@import` dependencies. IDs include the container, for example
-`file:Server.handle`. `main` uses the generic CLI entrypoint rule; `export fn`
+`file:Server.handle`. A public free `main` is a CLI entrypoint. An `export fn`
 is an untrusted API entrypoint. `pub fn` alone is not an external entrypoint.
 
 Bare calls and explicit calls through named local containers resolve within the
@@ -369,7 +374,8 @@ an EVM storage-slot or mapping-key analysis.
 The `.ak` frontend represents validators as contracts and their handlers as
 methods, for example `file:payments.spend`. All six purposes (`mint`, `spend`,
 `withdraw`, `publish`, `vote`, `propose`) and explicit `else` fallbacks are
-untrusted API entrypoints. Helper functions and tests are extracted without
+untrusted API entrypoints. Legacy anonymous validators also support purpose
+functions such as `fn spend`. Helper functions and tests are extracted without
 being promoted to entrypoints. Custom records, enums, type aliases (represented
 as structs with `aiken_type_kind=alias`), and import dependencies are retained.
 
@@ -395,6 +401,13 @@ TypeScript resolves direct calls and straightforward receivers assigned with
 names, dependency-injection containers, and other dynamic mechanisms is
 best-effort and often stays unresolved.
 
+For [HTTP registrations](entrypoints.md#javascript-and-typescript), a
+parameter typed as `FastifyInstance`, `Hono` or `OpenAPIHono` can identify
+the router. Trailmark checks imports from `fastify`, `hono` and
+`@hono/zod-openapi` respectively. Imported aliases and type-only imports
+work for these annotations. A constructor call still requires a runtime
+import. Local types that shadow the imported name block this inference.
+
 ## Perl
 
 The Perl 5 frontend (`.pl`, `.pm`) extracts packages, named subroutine bodies,
@@ -415,9 +428,11 @@ a stable literal `our @EXPORT_OK`. Competing imports, dynamic exports,
 typeglob writes and custom import functions block this inference. Coderefs,
 receiver methods and AUTOLOAD remain uncertain. Typeglob assignment,
 subroutine undefinition and `eval` disable local inference throughout the file.
-No Perl or generated assembly is executed or analyzed as generated output;
-heredoc contents are data. Script execution needs an entrypoint override;
-`main` uses the generic rule. Syntax errors warn that the graph may be incomplete.
+Trailmark treats heredoc contents as data and never executes Perl or generated
+assembly. It recognizes a Perl shebang in `.pl` scripts and named `main`
+functions. [Mojolicious and Dancer registrations](entrypoints.md#registrations-and-bindings)
+can identify a handler without creating a call edge. Syntax errors warn that
+the graph may be incomplete.
 Regex escapes and character classes are supported, including the pattern from
 OpenSSL's `arm-xlate.pl` that older grammar releases rejected.
 
@@ -445,7 +460,8 @@ can keep this binding. A shadowed `require` does not create an import.
 Custom loaders, competing files, reassignment, escapes
 and dynamic member writes prevent inference. General metatable dispatch and
 callback targets remain uncertain. Named `main` functions follow the generic
-entrypoint rule. Chunk execution and host callbacks require overrides. Lua
+entrypoint rule. A Lua shebang marks the outer chunk. Trailmark recognizes
+selected LÖVE callbacks in `main.lua`. Other host callbacks need overrides. Lua
 syntax errors produce a warning and can leave an incomplete graph.
 
 ## R
@@ -466,13 +482,15 @@ calls and other packages. Namespace and object dispatch, aliases, S3/S4
 methods, callbacks and nonstandard evaluation stay uncertain. Superassignment, dynamic assignment,
 source loading and environment evaluation disable inference throughout the file.
 A dynamic `character.only=TRUE` package argument is not a literal dependency.
-Promises and runtime environments are not evaluated. Script execution needs an
-entrypoint override; `main` follows the generic rule. Syntax errors produce an
-incomplete-graph warning.
+Trailmark never evaluates promises or runtime environments. It recognizes
+Rscript shebangs, named `main` functions, file-level Plumber routes and
+[Shiny server arguments](entrypoints.md#registrations-and-bindings), including
+servers inside gadget functions. Syntax errors produce an incomplete-graph warning.
 
 ## SQL
 
-SQL support is PostgreSQL-oriented. It extracts schemas, tables, views,
+SQL support is PostgreSQL-oriented. Stored functions and procedures are
+database entrypoints. Trailmark does not infer grants. It extracts schemas, tables, views,
 functions, and procedures, plus `corresponds_to` edges from routines and views
 to the objects they reference. It is not a SQL dialect validator and does not
 analyze query semantics. The SQL grammar ships as the `tree-sitter-sql` wheel
@@ -495,9 +513,9 @@ script declaration order. Scoped names, receiver/static method dispatch, aliases
 call operators and callbacks remain uncertain proxies. Alias/function-provider
 mutation, imports, dot-sourcing and expression evaluation disable local inference
 throughout the file. Dynamic scoping, module exports and session state are not
-evaluated, and manifests (`.psd1`) are not auto-detected. Script execution and host
-callbacks need entrypoint overrides; exact lowercase `main` uses the generic
-rule. Syntax errors warn that the graph may be incomplete.
+evaluated, and manifests (`.psd1`) are not auto-detected. Trailmark recognizes `main` case-insensitively, literal
+`Export-ModuleMember -Function` exports, and scripts with parameters or a
+PowerShell shebang. Syntax errors warn that the graph may be incomplete.
 
 ## C call extraction
 
@@ -540,6 +558,10 @@ IDs use `.`. See [Node IDs](graph-model.md#node-ids) for examples and migration.
 The [C-family preprocessing limitations](parser-coverage.md#c-family-preprocessing-limitations)
 guide covers omitted signatures, trailing annotation macros, and conditional
 branches that split braces, with workarounds for agents.
+
+Trailmark checks libuv registrations in `.c`, `.cc`, `.cpp` and `.cxx` files.
+Qt slots can resolve across C++ files in one directory.
+See [registration limits](entrypoints.md#registrations-and-bindings).
 
 The Objective-C parser retains recognized method definitions inside conditional
 implementation blocks, including nested `#if`, `#elif`, and `#else` arms. It
@@ -613,8 +635,9 @@ FunC dot/tilde method variants retain specialized declarations and bare fallback
 semantics. Function-valued parameters and locals block unrelated same-name
 binding. Getters use `method_id` metadata and `run_ticktock` is a reserved
 entrypoint; a `get_` prefix alone no longer makes a private function callable.
-Sway ABI entrypoints use declaration metadata, including implemented methods;
-generic impl methods retain their own type containers. Implemented ABI signatures
+Sway ABI entrypoints use declaration metadata, including implemented methods.
+The parser records `sway_public` on public declarations, including public impl methods. Generic impl methods
+retain their own type containers. Implemented ABI signatures
 are retained with a `#declaration` suffix alongside concrete method bodies.
 
 See [Parser coverage and declaration identity](parser-coverage.md) for callable

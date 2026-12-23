@@ -216,6 +216,9 @@ def _visit_top_level(
     """Dispatch a single top-level node."""
     if child.type == "namespace_declaration":
         _extract_namespace(child, file_path, module_id, graph)
+    elif child.type == "global_statement":
+        # Keep top-level callbacks and local functions under their source module.
+        _extract_nested_functions(child, file_path, module_id, None, graph)
     elif child.type in _CLASS_NODE_KINDS:
         _extract_class(child, file_path, module_id, graph)
     elif child.type in _FUNCTION_TYPES:
@@ -393,6 +396,40 @@ def _base_type_name(node: Node) -> str:
     return ""
 
 
+def _valid_main_signature(node: Node) -> bool:
+    """Check the CLI return and argument types on a static Main method."""
+    returns = node.child_by_field_name("returns")
+    parameters = node.child_by_field_name("parameters")
+    if returns is None or parameters is None or node.child_by_field_name("type_parameters"):
+        return False
+    result = "".join(node_text(returns).split()).removeprefix("global::")
+    result = result.removeprefix("System.Threading.Tasks.")
+    if result not in {"void", "int", "System.Int32", "Task", "Task<int>", "Task<System.Int32>"}:
+        return False
+    if not result.startswith("Task") and any(
+        c.type == "modifier" and c.text == b"async" for c in node.children
+    ):
+        return False
+    args = [c for c in parameters.named_children if c.type == "parameter"]
+    # The grammar puts a params array directly on the parameter list.
+    array = parameters.child_by_field_name("type")
+    if args:
+        if (
+            len(args) != 1
+            or array is not None
+            or any(c.type == "modifier" for c in args[0].children)
+        ):
+            return False
+        array = args[0].child_by_field_name("type")
+    if array is None:
+        return not args and not parameters.has_error
+    return "".join(node_text(array).split()).removeprefix("global::") in {
+        "string[]",
+        "String[]",
+        "System.String[]",
+    }
+
+
 @bounded_nesting
 def _extract_function(
     node: Node,
@@ -466,6 +503,12 @@ def _extract_function(
             *signature_attributes(node),
         ),
     )
+    if (
+        func_name == "Main"
+        and dict(unit.attributes).get("csharp_static")
+        and _valid_main_signature(node)
+    ):
+        unit = replace(unit, attributes=(*unit.attributes, ("csharp_main", True)))
     func_id = add_callable(graph, unit)
     add_contains_edge(graph, container_id, func_id)
 
@@ -768,7 +811,7 @@ def _extract_import(node: Node, graph: CodeGraph) -> None:
 
 
 def _extract_nested_functions(
-    body: Node | None, file_path: str, module_id: str, func_id: str, graph: CodeGraph
+    body: Node | None, file_path: str, module_id: str, func_id: str | None, graph: CodeGraph
 ) -> None:
     """Extract each nested callable once, including expression-bodied lambdas."""
     if body is not None:

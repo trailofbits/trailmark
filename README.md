@@ -80,8 +80,8 @@ print(engine.entrypoint_paths_to("verify_signature"))
   Query callers, callees, reachability, inheritance, type use,
   and Solidity storage access. Generate Mermaid diagrams.
 - [**Review attack surface**](https://github.com/trailofbits/trailmark/blob/main/docs/entrypoints.md).
-  Find framework entrypoints and inspect their trust
-  levels, source evidence, and unresolved candidates.
+  Find registered handlers, script entrypoints, and public APIs. Inspect
+  their trust levels, source evidence, and unresolved candidates.
 - [**Save and compare analysis**](https://github.com/trailofbits/trailmark/blob/main/docs/cli.md#trailmark-diff).
   Reload complete snapshots or diff snapshots,
   directories, and git revisions, including calls, signatures, findings, and entrypoints.

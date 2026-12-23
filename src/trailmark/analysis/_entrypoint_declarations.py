@@ -11,12 +11,24 @@ from tree_sitter import Node, Parser
 from tree_sitter_language_pack import get_language
 
 from trailmark._paths import lower_suffix
+from trailmark.analysis._ecmascript_routes import wrapped_route_exports
 from trailmark.models._parsing import CDeclarationIndex, CExportFacts
 from trailmark.models.nodes import CodeUnit, SourceLocation
 from trailmark.parsers._c_exports import CALLABLE_NODES, c_export_facts, c_export_markers
+from trailmark.parsers._jvm import explicit_imports
 
 _LANGUAGES = {
     ".py": "python",
+    ".go": "go",
+    ".r": "r",
+    ".jl": "julia",
+    ".hs": "haskell",
+    ".erl": "erlang",
+    ".pl": "perl",
+    ".pm": "perl",
+    ".ps1": "powershell",
+    ".psm1": "powershell",
+    ".vb": "vb",
     ".rs": "rust",
     ".js": "javascript",
     ".jsx": "javascript",
@@ -48,6 +60,7 @@ _ATTRIBUTES = frozenset(
 )
 _COMMENTS = frozenset({"comment", "line_comment", "block_comment"})
 _ECMASCRIPT = frozenset({"javascript", "typescript", "tsx"})
+HTTP_EXPORT_NAMES = frozenset({"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"})
 _FUNCTION_DECLARATIONS = frozenset({"function_declaration", "generator_function_declaration"})
 _VARIABLE_DECLARATIONS = frozenset({"lexical_declaration", "variable_declaration"})
 # Syntax that yields its operand's runtime value unchanged.
@@ -64,8 +77,8 @@ class ExportFact:
         name: The exported name; ``default`` for default exports and for a
             CommonJS ``module.exports`` value.
         location: The export site, not the callable declaration.
-        indirect: The callable reaches the export only as a call argument,
-            so the exported value may or may not be the callable itself.
+        indirect: The export passes through a wrapper or factory call, so
+            the exported value may or may not be the callable itself.
     """
 
     name: str
@@ -129,8 +142,10 @@ class DeclarationCache:
         prepared: Mapping[str, CDeclarationIndex] | None = None,
     ) -> None:
         self._files: dict[str, dict[tuple[int, int], Node]] = {}
+        self._imports: dict[str, dict[str, str | None]] = {}
+        self._wildcards: dict[str, set[str]] = {}
         self._exports: dict[str, _ModuleExports] = {}
-        self._ecmascript_roots: dict[str, Node] = {}
+        self._roots: dict[str, Node] = {}
         self._language = language
         self._prepared = prepared or {}
         self._facts: dict[str, dict[tuple[int, int], CExportFacts] | None] = {}
@@ -161,12 +176,19 @@ class DeclarationCache:
         declarations: dict[tuple[int, int], Node] = {}
         language = self._grammar(path)
         pending = [] if language is None else _parse_roots(path, language)
-        if language in _ECMASCRIPT:
-            self._exports[path] = _index_exports(pending[0], path)
-            self._ecmascript_roots[path] = pending[0]
+        if pending:
+            self._roots[path] = pending[-1]
+            if language in {"java", "kotlin"}:
+                wildcards: set[str] = set()
+                self._imports[path] = explicit_imports(pending[-1], wildcards=wildcards)
+                self._wildcards[path] = wildcards
+            if language in _ECMASCRIPT:
+                self._exports[path] = _index_exports(pending[-1], path)
         while pending:
             node = pending.pop()
-            if node.type in _CALLABLE_NODES:
+            if node.type in _CALLABLE_NODES or (
+                language == "kotlin" and node.type == "lambda_literal"
+            ):
                 # Dart's method_signature wraps a function_signature
                 # at the same position. Keep the outer declaration.
                 point = (node.start_point.row + 1, node.start_point.column)
@@ -174,20 +196,21 @@ class DeclarationCache:
             pending.extend(reversed(node.named_children))
         self._files[path] = declarations
 
-    def ecmascript_root(self, path: str) -> Node | None:
-        """Reuse the parsed ECMAScript tree for framework registration analysis."""
+    def syntax_root(self, path: str) -> Node | None:
+        """Reuse the file's primary syntax tree for framework registrations."""
         if path not in self._files:
             self._load(path)
-        return self._ecmascript_roots.get(path)
+        return self._roots.get(path)
 
-    def _declaration(self, unit: CodeUnit) -> Node | None:
+    def declaration(self, unit: CodeUnit) -> Node | None:
+        """Return the callable at this unit's exact source position."""
         path = unit.location.file_path
         if path not in self._files:
             self._load(path)
         return _at(self._files[path], unit.location)
 
     def decorators(self, unit: CodeUnit) -> list[str]:
-        node = self._declaration(unit)
+        node = self.declaration(unit)
         if node is None:
             return []
         result = _owned_attributes(node)
@@ -212,9 +235,32 @@ class DeclarationCache:
             previous = previous.prev_named_sibling
         return result
 
+    def wildcard_imports(self, path: str) -> set[str]:
+        """Return the JVM packages imported by wildcard in this file."""
+        if path not in self._files:
+            self._load(path)
+        return self._wildcards.get(path, set())
+
+    def jvm_imports(self, path: str) -> Mapping[str, str | None]:
+        """Return explicit JVM imports and aliases by their local names."""
+        if path not in self._files:
+            self._load(path)
+        return self._imports.get(path, {})
+
+    def jvm_annotations(self, unit: CodeUnit) -> list[str]:
+        """Resolve explicit JVM imports and keep bare names for convention matching."""
+        markers = self.decorators(unit)
+        imports = self.jvm_imports(unit.location.file_path)
+        names = []
+        for marker in markers:
+            local = marker.removeprefix("@").partition("(")[0].strip()
+            if name := imports.get(local, local):
+                names.append(name)
+        return names
+
     def signature(self, unit: CodeUnit) -> str:
         """Return only this declaration's prefix, excluding its body."""
-        node = self._declaration(unit)
+        node = self.declaration(unit)
         if node is None:
             return ""
         body = node.child_by_field_name("body")
@@ -236,7 +282,7 @@ class DeclarationCache:
         Returns:
             One fact per export site; empty when no syntax exports the unit.
         """
-        node = self._declaration(unit)
+        node = self.declaration(unit)
         exports = self._exports.get(unit.location.file_path)
         if node is None or exports is None:
             return []
@@ -258,15 +304,40 @@ class DeclarationCache:
         if prepared is not None:
             facts = _at(prepared, unit.location)
         else:
-            node = self._declaration(unit)
+            node = self.declaration(unit)
             facts = c_export_facts(node) if node is not None else None
         return [] if facts is None else c_export_markers(facts, unit.kind)
+
+    def swift_labels(self, unit: CodeUnit) -> tuple[str, ...]:
+        """Read Swift argument labels, which can differ from local parameter names."""
+        node = self.declaration(unit)
+        if node is None:
+            return ()
+        labels = []
+        for child in node.named_children:
+            if child.type == "parameter":
+                label = child.child_by_field_name("external_name") or child.child_by_field_name(
+                    "name"
+                )
+                if label is not None:
+                    labels.append(_text(label))
+        return tuple(labels)
+
+    def swift_app_delegate(self, unit: CodeUnit) -> bool:
+        node = self.declaration(unit)
+        if node is None or node.parent is None or node.parent.parent is None:
+            return False
+        return any(
+            child.type == "inheritance_specifier"
+            and _text(child).rsplit(".", 1)[-1] == "NSApplicationDelegate"
+            for child in node.parent.parent.named_children
+        )
 
     def is_swift_main(self, unit: CodeUnit) -> bool:
         """Match a type main method declared directly inside an @main type."""
         if unit.name != "main":
             return False
-        node = self._declaration(unit)
+        node = self.declaration(unit)
         if node is None:
             return False
         modifiers = [child for child in node.named_children if child.type == "modifiers"]
@@ -305,6 +376,12 @@ def _parse_roots(path: str, language: str) -> list[Node]:
         source = Path(path).read_bytes()
     except OSError:
         source = b""
+    if language == "vb":
+        from tree_sitter import Language
+
+        from trailmark.tree_sitter_custom._native import bundled_language
+
+        return [Parser(Language(bundled_language("vb"))).parse(source).root_node]
     if language == "rust":
         from trailmark.parsers.rust.parser import parse_syntax_roots
 
@@ -313,6 +390,19 @@ def _parse_roots(path: str, language: str) -> list[Node]:
         from trailmark.parsers.php._syntax import parse_php
 
         return [parse_php(Parser(get_language("php")), source).root_node]
+    if language == "swift":
+        from trailmark.parsers.swift._recovery import recover_declarations
+
+        parser = Parser(get_language(language))
+        return [recover_declarations(parser, source, parser.parse(source).root_node)]
+    if language == "cairo":
+        from tree_sitter import Language
+
+        from trailmark.parsers.cairo.parser import declaration_root
+        from trailmark.tree_sitter_custom._native import bundled_language
+
+        parser = Parser(Language(bundled_language("cairo")))
+        return [declaration_root(parser, source, parser.parse(source).root_node)]
     return [Parser(get_language(language)).parse(source).root_node]
 
 
@@ -324,16 +414,23 @@ def _named(node: Node) -> list[Node]:
 def _index_exports(program: Node, path: str) -> _ModuleExports:
     """Index only module-scope statements; nested code cannot declare exports."""
     exports = _ModuleExports(path)
+    wrappers = (
+        wrapped_route_exports(program, HTTP_EXPORT_NAMES)
+        if Path(path).name.startswith("route.")
+        else {}
+    )
     for statement in _named(program):
         if statement.type == "export_statement":
-            _index_export_statement(exports, statement)
+            _index_export_statement(exports, statement, wrappers.get(statement, {}))
         elif statement.type == "expression_statement":
             for expression in _named(statement)[:1]:
                 _index_commonjs(exports, expression)
     return exports
 
 
-def _index_export_statement(exports: _ModuleExports, statement: Node) -> None:
+def _index_export_statement(
+    exports: _ModuleExports, statement: Node, wrappers: dict[str, Node | None]
+) -> None:
     tokens = {child.type for child in statement.children if not child.is_named}
     # Re-exports bind nothing local; type-only exports have no runtime value.
     if statement.child_by_field_name("source") is not None or "type" in tokens:
@@ -341,6 +438,11 @@ def _index_export_statement(exports: _ModuleExports, statement: Node) -> None:
     declaration = statement.child_by_field_name("declaration")
     if declaration is not None:
         for local in _declared_names(declaration):
+            if local in wrappers:
+                # Generic module bindings can conflate several call arguments.
+                if handler := wrappers[local]:
+                    exports.callable(handler, local, statement, indirect=True)
+                continue
             exports.bind(local, "default" if "default" in tokens else local, statement)
     else:
         _index_default_value(exports, statement, tokens)
@@ -482,12 +584,12 @@ def _at_module_scope(declaration: Node) -> bool:
 
 
 def _attribute_texts(node: Node) -> list[str]:
-    if node.type == "attribute_list":
+    if node.type in {"attribute_list", "attribute_block"}:
         result: list[str] = []
         for child in node.named_children:
             if child.type == "attribute_group":  # PHP
                 result.extend(f"#[{_text(attr)}]" for attr in child.named_children)
-            elif child.type == "attribute":  # C#
+            elif child.type == "attribute":  # C# and VB.NET
                 result.append(f"[{_text(child)}]")
         return result
     return [_text(node)]
@@ -496,7 +598,7 @@ def _attribute_texts(node: Node) -> list[str]:
 def _owned_attributes(node: Node) -> list[str]:
     result: list[str] = []
     for child in node.named_children:
-        if child.type in _ATTRIBUTES or child.type == "attribute_list":
+        if child.type in _ATTRIBUTES or child.type in {"attribute_list", "attribute_block"}:
             result.extend(_attribute_texts(child))
         elif child.type == "modifiers":
             result.extend(_owned_attributes(child))

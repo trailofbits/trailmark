@@ -53,6 +53,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 
 from tree_sitter import Node, Parser
@@ -106,6 +107,15 @@ def discover_callable_references(graph: CodeGraph) -> None:
 
 
 @dataclass(frozen=True)
+class _PythonImport:
+    """Keep a registration's import origin through aliases and module member lookups."""
+
+    name: str
+    root: str | None = None
+    relative: bool = False
+
+
+@dataclass(frozen=True)
 class _Target:
     """A graph node, a Python module path, or a callable without a node.
 
@@ -115,7 +125,7 @@ class _Target:
     """
 
     node_id: str | None = None
-    module: str | None = None
+    module: _PythonImport | None = None
     callable: bool = False
     dispatch: bool = False
 
@@ -199,7 +209,6 @@ class _GraphIndex:
 
     def __init__(self, graph: CodeGraph) -> None:
         self.graph = graph
-        self.edges = set(graph.edges)
         self.modules = {
             unit.id: unit.location.file_path
             for unit in graph.nodes.values()
@@ -220,6 +229,11 @@ class _GraphIndex:
                 self.container[edge.target_id] = edge.source_id
             elif edge.kind == EdgeKind.INHERITS and edge.target_id in graph.nodes:
                 self.bases.setdefault(edge.source_id, []).append(edge.target_id)
+
+    @cached_property
+    def edges(self) -> set[CodeEdge]:
+        """Only reference discovery needs to check for duplicate edges."""
+        return set(self.graph.edges)
 
     def unit_at(self, path: str, syntax: Node) -> str | None:
         return self.located.get((path, syntax.start_point.row + 1, syntax.start_point.column))
@@ -532,17 +546,25 @@ def _python_import_name(module_id: str, path: str) -> str:
 class _PythonProject:
     """Python modules in the graph, parsed on demand for cross-module bindings."""
 
-    def __init__(self, index: _GraphIndex) -> None:
+    def __init__(
+        self,
+        index: _GraphIndex,
+        root_lookup: Callable[[str], Node | None] | None = None,
+        *,
+        strict_imports: bool = False,
+    ) -> None:
         self.index = index
+        self.root_lookup = root_lookup or (lambda path: _parse(path, "python"))
+        self.strict_imports = strict_imports
         self.paths = {m: p for m, p in index.modules.items() if lower_suffix(p) == ".py"}
         self.names = {m: _python_import_name(m, p) for m, p in self.paths.items()}
         self._modules: dict[str, _PythonModule | None] = {}
-        self._matches: dict[str, list[str]] = {}
+        self._matches: dict[_PythonImport, list[str]] = {}
 
     def module(self, module_id: str) -> _PythonModule | None:
         if module_id not in self._modules:
             path = self.paths.get(module_id)
-            root = _parse(path, "python") if path is not None else None
+            root = self.root_lookup(path) if path is not None else None
             self._modules[module_id] = (
                 _PythonModule(self, module_id, path, root)
                 if path is not None and root is not None
@@ -550,19 +572,52 @@ class _PythonProject:
             )
         return self._modules[module_id]
 
-    def match(self, dotted: str) -> list[str]:
-        """Return graph modules for an import path; a root-relative suffix also matches."""
-        if dotted not in self._matches:
-            exact = [
+    def match(self, module: _PythonImport) -> list[str]:
+        """Only candidate discovery may infer an import from an arbitrary suffix."""
+        dotted = module.name
+        if not dotted:
+            return []
+        if module in self._matches:
+            return self._matches[module]
+        if self.strict_imports:
+            # A relative import stays in its package. For absolute imports, also
+            # accept the conventional src/ layout within the importing source root.
+            matches = []
+            for module_id, name in self.names.items():
+                root, _, local = name.rpartition("::")
+                same_root = root == module.root
+                exact = local == dotted and (not module.relative or same_root)
+                src = not module.relative and same_root and local == "src." + dotted
+                qualified = (
+                    not module.relative
+                    and same_root
+                    and dotted.endswith("." + local)
+                    and self._inside_package(module_id, dotted, local)
+                )
+                if exact or src or qualified:
+                    matches.append(module_id)
+        else:
+            exact_matches = [
                 m
                 for m, name in self.names.items()
                 if name == dotted or _without_root(name) == dotted
             ]
             suffix = "." + dotted
-            self._matches[dotted] = exact or sorted(
+            matches = exact_matches or sorted(
                 m for m, name in self.names.items() if _without_root(name).endswith(suffix)
             )
-        return self._matches[dotted] if dotted else []
+        self._matches[module] = matches
+        return matches
+
+    def _inside_package(self, module_id: str, dotted: str, local: str) -> bool:
+        """A scan rooted at pkg/sub can still import pkg.sub.views explicitly."""
+        root = Path(self.index.graph.root_path)
+        prefix = dotted.removesuffix("." + local).split(".")
+        if not all(p.isidentifier() for p in prefix) or root.parts[-len(prefix) :] != tuple(prefix):
+            return False
+        path = Path(self.paths[module_id])
+        source = path.parent if path.name == "__init__.py" else path.with_suffix("")
+        return source == root.joinpath(*local.split("."))
 
     def member(self, target: _Target, name: str, depth: int) -> set[_Target]:
         if target.module is not None:
@@ -572,8 +627,8 @@ class _PythonProject:
             return {_Target(node_id=m) for m in methods} or {_OPAQUE}
         return {_OPAQUE}
 
-    def module_member(self, dotted: str, name: str, depth: int) -> set[_Target]:
-        modules = self.match(dotted)
+    def module_member(self, reference: _PythonImport, name: str, depth: int) -> set[_Target]:
+        modules = self.match(reference)
         result: set[_Target] = {_OPAQUE} if len(modules) > 1 else set()
         for module_id in modules:
             module = self.module(module_id)
@@ -581,8 +636,9 @@ class _PythonProject:
                 result |= module.select(module.root_scope, name, None, depth + 1)
         if result - {_OPAQUE}:
             return result
-        if self.match(_join(dotted, name)):
-            return {_Target(module=_join(dotted, name))}
+        child = _PythonImport(_join(reference.name, name), reference.root, reference.relative)
+        if self.match(child):
+            return {_Target(module=child)}
         return {_OPAQUE}
 
 
@@ -754,22 +810,31 @@ class _PythonModule:
             return {_OPAQUE}
         return self.targets(value, depth + 1)
 
+    def _import_reference(self, name: str, *, relative: bool = False) -> _PythonImport:
+        if not self.project.strict_imports:
+            return _PythonImport(name)
+        return _PythonImport(name, self.module_id.rpartition("::")[0], relative)
+
     def _module_import(self, site: Node, name: str) -> set[_Target]:
         for imported in site.children_by_field_name("name"):
             alias = imported.child_by_field_name("alias")
             if alias is not None and _text(alias) == name:
-                return {_Target(module=_text(imported.child_by_field_name("name")))}
+                original = _text(imported.child_by_field_name("name"))
+                return {_Target(module=self._import_reference(original))}
             if alias is None and _text(imported).split(".", 1)[0] == name:
-                return {_Target(module=name)}
+                return {_Target(module=self._import_reference(name))}
         return {_OPAQUE}
 
     def _from_import(self, site: Node, name: str, depth: int) -> set[_Target]:
-        base = self._import_base(site.child_by_field_name("module_name"))
+        module = site.child_by_field_name("module_name")
+        base = self._import_base(module)
         for imported in site.children_by_field_name("name"):
             alias = imported.child_by_field_name("alias")
             original = imported.child_by_field_name("name") if alias is not None else imported
             if _text(alias if alias is not None else imported) == name and base is not None:
-                return self.project.module_member(base, _text(original), depth)
+                relative = module is not None and module.type == "relative_import"
+                reference = self._import_reference(base, relative=relative)
+                return self.project.module_member(reference, _text(original), depth)
         return {_OPAQUE}
 
     def _import_base(self, module: Node | None) -> str | None:
@@ -778,7 +843,10 @@ class _PythonModule:
         prefix = next((c for c in module.named_children if c.type == "import_prefix"), None)
         rest = next((c for c in module.named_children if c.type == "dotted_name"), None)
         level = _text(prefix).count(".")
-        parts = self.project.names[self.module_id].split(".")
+        current = self.project.names[self.module_id]
+        if self.project.strict_imports:
+            current = _without_root(current)
+        parts = current.split(".")
         drop = level - 1 if Path(self.path).name == "__init__.py" else level
         if drop > len(parts):
             return None
@@ -802,6 +870,15 @@ class _PythonModule:
     def _receiver(self, parts: list[Node]) -> set[_Target] | None:
         """Bind ``self.name`` in a method to the enclosing class's own method."""
         head, attribute = parts
+        owner = self.receiver_method(head)
+        if owner is None:
+            return None
+        _, class_id = owner
+        methods = self.index.members(class_id, _text(attribute))
+        return {_Target(node_id=m, dispatch=True) for m in methods} or {_OPAQUE}
+
+    def receiver_method(self, head: Node) -> tuple[Node, str] | None:
+        """Identify a method's first parameter when it has no other bindings."""
         function, class_id = self._method_of(head)
         if function is None or class_id is None:
             return None
@@ -809,8 +886,7 @@ class _PythonModule:
         local = self.scopes[function.id].bindings.get(_text(head), [])
         if not names or names[0] != _text(head) or len(local) != 1:
             return None
-        methods = self.index.members(class_id, _text(attribute))
-        return {_Target(node_id=m, dispatch=True) for m in methods} or {_OPAQUE}
+        return function, class_id
 
     def _method_of(self, node: Node) -> tuple[Node | None, str | None]:
         current = node.parent
@@ -951,22 +1027,40 @@ class _PhpFile:
 
     def _string(self, node: Node) -> None:
         """Quoted names are fully qualified at runtime; only declared targets count."""
-        value = _php_literal(node)
-        if value is None or not _PHP_NAME.fullmatch(value):
+        targets = self.targets(node)
+        if not targets:
             return
         context = _context(node, _php_step, _php_consumer)
-        if not context[2]:
-            return
+        if context[2]:
+            self._record(node, "string", targets, context)
+
+    def invokable(self, node: Node) -> set[_Target]:
+        """Resolve a class constant used as the name of an invokable controller."""
+        if node.type == "class_constant_access_expression":
+            parts = node.named_children
+            if len(parts) == 2 and _text(parts[1]).lower() == "class":
+                found = self._scope_classes(parts[0], node)
+                if found is not None:
+                    return self._methods(found[0], "__invoke", dispatch=found[1])
+        return set()
+
+    def targets(self, node: Node) -> set[_Target]:
+        """Resolve a PHP callback expression without recording a reference or call."""
+        if node.type in {"anonymous_function", "arrow_function"}:
+            return {_Target(node_id=self.index.unit_at(self.path, node))}
+        if node.type == "array_creation_expression":
+            return self._array(node) or set()
+        if acquisition_form(node) is not None:
+            return self._acquired(node)
+        value = _php_literal(node)
+        if value is None or not _PHP_NAME.fullmatch(value):
+            return set()
         name, _, method = value.lstrip("\\").partition("::")
         if method:
-            targets = self._methods(
+            return self._methods(
                 self.symbols.classes.get(php_key(name), []), method, dispatch=False
             )
-        else:
-            ids = self.symbols.functions.get(php_key(name), [])
-            targets = self._targets(ids)
-        if targets:
-            self._record(node, "string", targets, context)
+        return self._targets(self.symbols.functions.get(php_key(name), []))
 
     def _function_ids(self, name: str, node: Node) -> list[str]:
         symbol, fallback = self.names.function_name(name, node)
@@ -1042,8 +1136,11 @@ class _PhpFile:
 
     def _array(self, node: Node) -> set[_Target] | None:
         """Recognize ``[receiver, 'method']``; data arrays fall through to strings."""
-        elements = node.named_children
-        values = [element.named_children for element in elements]
+        elements = [child for child in node.named_children if not child.is_extra]
+        values = [
+            [child for child in element.named_children if not child.is_extra]
+            for element in elements
+        ]
         if len(elements) != 2 or any(
             element.type != "array_element_initializer" or len(value) != 1
             for element, value in zip(elements, values, strict=True)
@@ -1057,9 +1154,17 @@ class _PhpFile:
         if literal is not None:
             classes = self.symbols.classes.get(php_key(literal), [])
             return self._methods(classes, method, dispatch=False) or None
+        if receiver.type == "name" and _text(receiver).upper() == "__CLASS__":
+            owner = self._enclosing_class(node)
+            if owner is not None:
+                return self._methods([owner], method, dispatch=False) or {_UNKNOWN_CALLABLE}
         if receiver.type == "class_constant_access_expression":
             parts = receiver.named_children
             found = self._scope_classes(parts[0], node) if _text(parts[-1]) == "class" else None
+            if found is not None:
+                return self._methods(found[0], method, dispatch=found[1]) or {_UNKNOWN_CALLABLE}
+        if receiver.type == "object_creation_expression" and receiver.named_children:
+            found = self._scope_classes(receiver.named_children[0], node)
             if found is not None:
                 return self._methods(found[0], method, dispatch=found[1]) or {_UNKNOWN_CALLABLE}
         if receiver.type == "variable_name" and php_key(method) in self.symbols.method_names:

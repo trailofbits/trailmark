@@ -14,14 +14,12 @@ from trailmark.parsers._binding_index import scope_index, syntax_nodes
 from trailmark.parsers._common import first_child_by_type, make_location, node_text
 
 
-def _imports(root: Node) -> dict[str, str | None]:
+def explicit_imports(root: Node, *, wildcards: set[str] | None = None) -> dict[str, str | None]:
     """Keep a conflicting explicit import from falling back to the current package."""
     imports: dict[str, str | None] = {}
     headers = first_child_by_type(root, "import_list") or root
     for header in headers.named_children:
         if header.type not in {"import_declaration", "import_header"}:
-            continue
-        if any(c.type in {"asterisk", "wildcard_import"} for c in header.children):
             continue
         path = next(
             (c for c in header.named_children if c.type in {"identifier", "scoped_identifier"}),
@@ -30,6 +28,10 @@ def _imports(root: Node) -> dict[str, str | None]:
         if path is None:
             continue
         target = node_text(path)
+        if any(c.type in {"asterisk", "wildcard_import"} for c in header.children):
+            if wildcards is not None:
+                wildcards.add(target)
+            continue
         alias = first_child_by_type(header, "import_alias")
         name = node_text(alias.named_children[-1]) if alias else target.rsplit(".", 1)[-1]
         if imports.setdefault(name, target) != target or any(
@@ -218,7 +220,7 @@ class QualifiedCalls:
         self.packages[graph.root_path] = package
         if root.has_error:
             return
-        imports = _imports(root)
+        imports = explicit_imports(root)
         extra = _extra_bindings(root, graph.root_path, self.members)
         # Kotlin delegation clauses and some Java generic or interface bases
         # have no resolved graph edge. Keep their names for shadow checks only.

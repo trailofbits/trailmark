@@ -13,6 +13,20 @@ Swift and C# retries, C macro recovery, and conditional compilation in C++ and
 Objective-C. The recovered call can still have a target. Check the file
 diagnostics for the original error locations.
 
+Lean can recover a trailing unindented IO definition when a grammar error
+separates the header from an intact final `do` block. Recovery requires a
+definition token, a clean reparse and matching body byte ranges. In a file
+with named namespaces, a separate retry accepts a final public IO definition
+after the last matching `end`. The scope names must balance and the two
+commands must reparse cleanly. Ambiguous scopes and quotations can prevent
+recovery. Both retries retain the original diagnostics.
+
+Swift can retry a simple `if await object.member == value` or `!=`
+comparison when a syntax error hides later declarations. The retry masks
+only the keyword and must parse the entire file cleanly. Swift also gives
+closures in computed properties their own positions, so URL callbacks
+can own calls in a view body.
+
 ## Callable ownership and binding
 
 When the analysis root contains `__init__.py`, Python treats that root as a
@@ -29,7 +43,9 @@ metadata. This applies across frontends, including callbacks and methods of loca
 or anonymous classes. These edges retain possible execution paths; they do not
 prove that creating or registering a callable invokes it. Python lambda calls stay
 with the enclosing function; initialization traversal defers their bodies.
-Local classes retain separate method owners. Variadic
+Local classes retain separate method owners. Python methods under class-level
+`if`, `elif` and `else` keep their class owner. Trailmark records each branch
+without deciding which one runs. Variadic
 parameters retain names and annotations; `self` and `cls` are omitted only as
 actual method receivers, and retained in free functions and static methods.
 Callable-reference discovery respects parameter shadowing, including annotated
@@ -91,14 +107,25 @@ impl dispatch remains unresolved. Declaration-owned `unsafe(no_mangle)` and
 Literal macro declaration templates retain source dependencies as uncertain
 references, separate from runtime calls; their names do not enter runtime type lookup.
 
+Rust closures inside functions and methods have their own
+`$lambda@line_column` nodes. Each closure owns its parameters, calls and
+branches, including when its body is a single expression.
+
 Go retains grouped, variadic, function-typed and unnamed parameters. Unnamed
 slots use `$argN`; variadic types retain `...`. Explicit single-type generic
 calls are distinguished from locally declared generic type conversions.
-Unqualified directory call inference stays within the source directory. Calls
-inside Go function literals stay with their enclosing named function.
+Unqualified directory call inference stays within the source directory.
 A call on the declared value or pointer receiver can reach a unique method
 of its type in the same package and directory. Receiver shadowing, promoted
 methods and chained fields prevent this inference.
+
+Go gives direct callback arguments to selector calls such as
+`mux.HandleFunc("/", func(...) { ... })` their own `$lambda@line_column` nodes.
+The same rule covers a function literal returned as the sole result of a
+`return` statement or used as a keyed value in a composite literal such as
+`cobra.Command{Run: func(...) { ... }}`. These nodes own their calls and branches.
+A nested callback retains the uncertain `deferred` edge from its enclosing
+callable. Calls inside other function literals stay with the enclosing function.
 
 PHP namespace owners appear in declaration IDs, including semicolon namespaces;
 namespace separators become dots. Closures and arrows own their calls and body
@@ -190,6 +217,17 @@ type aliases remain uncertain; arbitrary receiver types are not inferred. The
 pinned Cairo grammar rejects common `assert!(...)` macro statements. They produce
 syntax diagnostics and cause strict parsing to fail even for compiler-valid input.
 
+When component syntax hides later Cairo declarations, Trailmark can mask
+simple single-line `component!` declarations and impl aliases together
+with their attached attributes. The retry accepts syntax errors only
+inside delimited function bodies. It retains byte positions and the
+original diagnostics. It does not expand components or import methods
+from aliases.
+
+Aiken can retry a validator file after masking comment tokens. The retry
+must parse the entire file cleanly. The original warnings and offsets remain.
+Legacy anonymous validators use `<validator>@` followed by their byte offset.
+
 Aiken parameter labels do not replace local binding names. Unapplied captures
 such as `helper(_, 1)` do not imply immediate execution; pipeline application
 retains its helper call. The pinned grammar does not fully support property
@@ -259,8 +297,10 @@ and separate bodies; callable-object dispatch remains uncertain. Macro expansion
 and grammar recovery can still leave graphs incomplete. Skipped Julia macros emit
 `unsupported_syntax` diagnostics and fail strict parsing.
 Standard unqualified Julia `@inbounds` wrappers retain explicit calls in their
-source bodies. Inspected macro redefinitions, uncertain imports, dynamic loading,
-bare modules and syntax recovery keep the wrapper opaque. Callback values remain
+source bodies. An unshadowed `@static if` retains declarations from both
+branches without choosing a branch. Inspected macro redefinitions, uncertain
+imports, dynamic loading, bare modules and syntax recovery keep these
+wrappers opaque. Callback values remain
 uncertain; no array dispatch or macro expansion is inferred.
 
 C tag and callable namespaces retain both declarations when names coincide.
@@ -526,6 +566,8 @@ binders. Bare calls remain eligible for local/inherited method and cross-file
 global linking; known local callable values stay uncertain. Rails actions and
 Sidekiq `perform` entrypoints require
 public instance-method metadata; private and singleton helpers are excluded.
+Sinatra route blocks have their own callable nodes and retain their HTTP verb
+and path as `ruby_sinatra_verb` and `ruby_sinatra_path`.
 Inline visibility modifiers (`private def`, `protected def`, and `public def`)
 retain their method declarations, bodies, and visibility without changing the
 default visibility of following methods.
@@ -734,6 +776,9 @@ and diagnostics; `cpp_declaration_markers` records each excluded token and role.
 Macro-generated namespace prefixes and unproven annotations remain unexpanded.
 
 ## C-family preprocessing limitations
+
+C# top-level statements can contain callable nodes for local functions and
+lambdas. Minimal API registrations refer to those nodes by source position.
 
 When a C# parse fails, a simple `#if NAME` guard can interrupt an enum
 member, an `else` branch or a switch label. Trailmark retries those fragments

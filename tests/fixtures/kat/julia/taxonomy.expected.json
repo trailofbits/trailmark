@@ -466,6 +466,9 @@
       }
     },
     "taxonomy:Taxonomy.main": {
+      "attributes": {
+        "julia_main": true
+      },
       "branches": [
         {
           "complexity_contribution": 1,

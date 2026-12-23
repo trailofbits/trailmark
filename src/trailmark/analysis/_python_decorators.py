@@ -145,24 +145,34 @@ class ImportEvidence:
     overrides: dict[str, str | None] = field(default_factory=dict)
 
 
-def python_decorators(path: str) -> list[DecoratorFact]:
+def python_decorators(
+    path: str,
+    *,
+    root: Node | None = None,
+    star_exports: dict[int, set[str]] | None = None,
+) -> list[DecoratorFact]:
     """Collect decorator binding evidence for every function in a Python file.
 
     Args:
         path: Python source file. Unreadable files yield no facts.
+        root: Parsed Python tree when the entrypoint pass already has one.
+        star_exports: Known wildcard exports keyed by import position.
 
     Returns:
         Facts in source order, one per decorator on a function definition.
     """
-    try:
-        source = Path(path).read_bytes()
-    except OSError:
-        return []
-    root = Parser(get_language("python")).parse(source).root_node
+    if root is None:
+        try:
+            source = Path(path).read_bytes()
+        except OSError:
+            return []
+        root = Parser(get_language("python")).parse(source).root_node
     decorated = QueryCursor(_decorator_query()).captures(root).get("decorated", [])
     if not decorated:
         return []
-    return _Analyzer(path, root).facts(sorted(decorated, key=lambda node: node.start_byte))
+    return _Analyzer(path, root, star_exports).facts(
+        sorted(decorated, key=lambda node: node.start_byte)
+    )
 
 
 def imported_callees(
@@ -214,7 +224,13 @@ def imported_callees(
     return result
 
 
-def expression_bindings(root: Node, path: str, expressions: list[Node]) -> dict[Node, _Value]:
+def expression_bindings(
+    root: Node,
+    path: str,
+    expressions: list[Node],
+    *,
+    star_exports: dict[int, set[str]] | None = None,
+) -> dict[Node, _Value]:
     """Resolve eager expressions through the same lexical bindings as decorators.
 
     The scope is selected by body ranges: bases and defaults belong to the
@@ -222,7 +238,7 @@ def expression_bindings(root: Node, path: str, expressions: list[Node]) -> dict[
     """
     if not expressions:
         return {}
-    analyzer = _Analyzer(path, root)
+    analyzer = _Analyzer(path, root, star_exports)
     return {
         expression: analyzer._evaluate(expression, scope, expression.start_byte, 0)
         for expression, scope in analyzer._call_scopes(expressions)
@@ -240,11 +256,24 @@ def _decorator_query() -> Query:
 
 
 class _Analyzer:
-    def __init__(self, path: str, root: Node) -> None:
+    def __init__(
+        self, path: str, root: Node, star_exports: dict[int, set[str]] | None = None
+    ) -> None:
         self._path = path
         self._root = root
         self._scopes = _build_scopes(root)
         self._module = self._scopes[root.id]
+        # A literal __all__ limits which names a star import can hide. Keep
+        # the imported values opaque rather than guessing their provenance.
+        if star_exports:
+            self._module.star_imports = [
+                start for start in self._module.star_imports if start not in star_exports
+            ]
+            for start, names in star_exports.items():
+                for name in names:
+                    bindings = self._module.bindings.setdefault(name, [])
+                    bindings.append(_Binding("opaque", start, False))
+                    bindings.sort(key=lambda item: item.start)
 
     @cached_property
     def _writes(self) -> tuple[frozenset[str], bool]:

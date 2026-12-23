@@ -176,6 +176,7 @@ class RustParser:
                 self._declarations[container or module] = node
         elif container is not None and node.type in {
             "function_item",
+            "closure_expression",
             "struct_item",
             "enum_item",
             "trait_item",
@@ -512,11 +513,12 @@ def _is_function(node_id: str | None, graph: CodeGraph) -> bool:
 
 def _local_declarations(body: Node | None) -> list[Node]:
     declarations: list[Node] = []
-    stack = list(reversed(body.named_children)) if body is not None else []
+    stack = [body] if body is not None else []
     while stack:
         child = stack.pop()
         if child.type in {
             "function_item",
+            "closure_expression",
             "use_declaration",
             "mod_item",
             "impl_item",
@@ -544,7 +546,7 @@ def _visit_declaration(
     source: bytes,
 ) -> tuple[str, str | None, list[Node]]:
     body = node.child_by_field_name("body")
-    if node.type == "function_item":
+    if node.type in {"function_item", "closure_expression"}:
         function_id = _extract_function(
             node, file_path, module_id, container_id, graph, source=source
         )
@@ -636,9 +638,12 @@ def _extract_function(
 ) -> str | None:
     """Extract a function or method definition."""
     name_node = node.child_by_field_name("name")
-    if name_node is None:
+    if node.type == "closure_expression":
+        func_name = f"$lambda@{node.start_point.row + 1}_{node.start_point.column}"
+    elif name_node is not None:
+        func_name = node_text(name_node)
+    else:
         return None
-    func_name = node_text(name_node)
 
     func_id = _scoped_id(node, func_name, module_id, container_id, graph)
     owner = container_id or module_id
@@ -671,7 +676,7 @@ def _extract_function(
     )
     graph.nodes[func_id] = unit
     add_contains_edge(graph, owner, func_id)
-    if name_node.type == "identifier":
+    if name_node is not None and name_node.type == "identifier":
         for clause in _verus_contracts(node, source):
             add_contract(graph, func_id, clause, file_path)
 
@@ -762,6 +767,7 @@ def _collect_func_body(
                     "macro_invocation",
                     "macro_definition",
                     "function_item",
+                    "closure_expression",
                     "impl_item",
                     "trait_item",
                     "mod_item",
@@ -801,6 +807,8 @@ def _extract_parameters(node: Node) -> list[Parameter]:
     for child in params_node.children:
         if child.type == "parameter":
             _extract_single_param(child, params)
+        elif params_node.type == "closure_parameters" and child.is_named and not child.is_extra:
+            params.append(Parameter(name=node_text(child)))
     return params
 
 
