@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -50,6 +51,79 @@ _THROW_TYPES: frozenset[str] = frozenset()
 _EXTENSIONS = (".cairo",)
 
 
+_COMPONENT_DECLARATION = re.compile(
+    rb"(?m)^[ \t]*(component!\([ \t\w:,]+\)|impl[ \t]+\w+[ \t]*=[ \t]*\w[\w:<> ,]*);"
+)
+
+
+def _attribute_start(root: Node, source: bytes, start: int) -> int | None:
+    """Include attached attributes so the next declaration cannot inherit them."""
+    while start:
+        while start and source[start - 1] in b" \t\r\n":
+            start -= 1
+        if not start:
+            break
+        token = root.descendant_for_byte_range(start - 1, start)
+        if token is None or token.end_byte != start:
+            return None
+        if token.type == "comment":
+            start = token.start_byte
+        elif token.type in {";", "{", "}"}:
+            break
+        elif token.type == "]" and source.endswith(b"#[abi(embed_v0)]", 0, start):
+            # A rejected alias may also have hidden the attribute node.
+            start -= len(b"#[abi(embed_v0)]")
+        elif token.type == "]" and token.parent and token.parent.type == "attribute_item":
+            start = token.parent.start_byte
+        else:
+            return None
+    return start
+
+
+def declaration_root(parser: Parser, source: bytes, root: Node) -> Node:
+    """Recover sibling functions obscured by component macros and impl aliases."""
+    if not root.has_error or b"component!" not in source:
+        return root
+    masked = bytearray(source)
+    for match in _COMPONENT_DECLARATION.finditer(source):
+        start = match.start(1)
+        token = root.descendant_for_byte_range(start, start + 1)
+        if (
+            token is not None
+            and token.start_byte == start
+            and token.text in {b"component", b"impl"}
+        ):
+            begin = _attribute_start(root, source, start)
+            if begin is None:
+                return root
+            masked[begin : match.end()] = re.sub(rb"[^\r\n]", b" ", source[begin : match.end()])
+    if masked == source:
+        return root
+    retry = parser.parse(bytes(masked)).root_node
+    return retry if _declarations_intact(retry) else root
+
+
+def _declarations_intact(root: Node) -> bool:
+    """Allow unsupported expressions only inside delimited function bodies."""
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        if not node.has_error:
+            continue
+        if node.is_error or node.is_missing:
+            return False
+        if node.type == "block" and node.parent and node.parent.type == "function_definition":
+            if (
+                node.child_count < 2
+                or node.child(0).text != b"{"
+                or node.child(node.child_count - 1).text != b"}"
+            ):
+                return False
+            continue
+        pending.extend(child for child in node.children if child.has_error)
+    return True
+
+
 class CairoParser:
     """Parses Cairo source files into CodeGraph using tree-sitter."""
 
@@ -69,11 +143,13 @@ class CairoParser:
         tree = self._parser.parse(source)
         graph = CodeGraph(language="cairo", root_path=file_path)
         module_id = module_id_from_path(file_path)
-        _visit_module(tree.root_node, file_path, module_id, graph, crate)
-        resolve_qualified_calls(tree.root_node, graph, module_id, crate)
+        add_module_node(tree.root_node, file_path, module_id, graph)
+        root = declaration_root(self._parser, source, tree.root_node)
+        _visit_module(root, file_path, module_id, graph, crate)
+        resolve_qualified_calls(root, graph, module_id, crate)
         _resolve_lexical_calls(graph)
         bind_self_calls(graph)
-        collect_source_evidence(tree.root_node, file_path, graph, source=source)
+        collect_source_evidence(root, file_path, graph, source=source)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
@@ -96,7 +172,6 @@ def _visit_module(
     crate: CrateCalls | None = None,
 ) -> None:
     """Walk the top-level of a Cairo file, extracting nodes and edges."""
-    add_module_node(root, file_path, module_id, graph)
     # Cairo root is program > cairo_1_file; navigate one level deeper.
     file_node = _find_cairo_file_node(root)
     if file_node is None:

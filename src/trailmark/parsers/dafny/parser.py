@@ -274,6 +274,13 @@ class DafnyParser(FormalParser):
             for n in node.named_children
         )
         attrs: tuple[Attribute, ...] = (("executable", not ghost), ("assumed", assumed))
+        if role == "method" and not ghost:
+            for attribute in node.named_children:
+                if attribute.type != "attribute":
+                    continue
+                parts = [node_text(child) for child in attribute.named_children]
+                if parts and parts[0] == "main":
+                    attrs += (("dafny_main", parts[1:] in ([], ["true"])),)
         attrs += _ghost_metadata(node)
         parent = env.source.graph.nodes[env.parent or env.source.module]
         owner = env.source.declare(

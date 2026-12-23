@@ -1,16 +1,131 @@
 """Lean robustness and name-resolution regressions."""
 
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
 
 from tests.parse_work import parse_work
+from trailmark.analysis.entrypoints import detect_entrypoints
 from trailmark.analysis.proxies import ensure_proxy_nodes
 from trailmark.models.edges import EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import NodeKind
 from trailmark.parse import parse_directory, parse_file
 from trailmark.query.api import QueryEngine
+
+# The conditionals and equation clauses trigger a file-wide grammar
+# error that separates the last definition's keyword from its do block.
+_SPLIT_DEFINITION = """\
+def setup : IO UInt32 := do
+  let x ← read
+  if x == 1 then
+    return 1
+  if x == 2 then
+    IO.println x
+  return 0
+
+def run : C → IO UInt32
+  | .a => do
+    return 1
+  | .b => setup
+
+def main (args : List String) : IO UInt32 := do
+  match parse args with
+  | .none => return 1
+  | .some a => run a
+"""
+
+
+@pytest.mark.mutation_fast
+def test_trailing_io_definition_preserves_error_and_source(tmp_path: Path) -> None:
+    path = tmp_path / "Sample.lean"
+    path.write_text(_SPLIT_DEFINITION)
+    graph = parse_file(str(path))
+    assert graph.parse_diagnostics
+    assert graph.source_digests[str(path)] == sha256(_SPLIT_DEFINITION.encode()).hexdigest()
+    assert "Sample:main" in detect_entrypoints(graph, str(tmp_path))
+    unit = graph.nodes["Sample:main"]
+    assert (unit.location.start_line, unit.location.start_col) == (14, 0)
+    assert [p.name for p in unit.parameters] == ["args"]
+    assert unit.return_type and unit.return_type.name == "IO UInt32"
+    assert unit.branches[0].location.start_line == 16
+    with pytest.raises(ValueError, match="diagnostic"):
+        parse_file(str(path), strict=True)
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "namespace Internal\n",
+        "private\n",
+        "theorem sample : True := by\n",
+        "where\n",
+        "  ",
+        "/-\n",
+        'def text := "\n',
+        "def syntaxTree := `(command|\n",
+        "-- ",
+    ],
+)
+def test_trailing_definition_rejects_uncertain_ownership(tmp_path: Path, prefix: str) -> None:
+    src = _SPLIT_DEFINITION.replace("def main", prefix + "def main")
+    path = tmp_path / "Sample.lean"
+    path.write_text(src)
+    graph = parse_file(str(path))
+    assert "Sample:main" not in graph.nodes
+    assert not detect_entrypoints(graph, str(tmp_path))
+
+
+_BROKEN_NAMESPACE = "module\nnamespace App.Tools\n" + _SPLIT_DEFINITION.partition("def main")[0]
+_PUBLIC_MAIN = "public def main (args : List String) : IO UInt32 := App.run args\n"
+
+
+@pytest.mark.mutation_fast
+def test_public_io_definition_after_nested_namespace(tmp_path: Path) -> None:
+    prefix = _BROKEN_NAMESPACE + "end Tools\nend App\n"
+    path = tmp_path / "Sample.lean"
+    path.write_text(prefix + _PUBLIC_MAIN)
+    graph = parse_file(str(path))
+    assert graph.parse_diagnostics
+    assert "Sample:main" in detect_entrypoints(graph, str(tmp_path))
+    unit = graph.nodes["Sample:main"]
+    assert (unit.location.start_line, unit.location.start_col) == (
+        prefix.count("\n") + 1,
+        len("public "),
+    )
+    assert [p.name for p in unit.parameters] == ["args"]
+    with pytest.raises(ValueError, match="diagnostic"):
+        parse_file(str(path), strict=True)
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    "boundary",
+    [
+        "end Tools\n",
+        "end Tools\nend Other\n",
+        "/- /- nested -/\nend App.Tools\n",
+        "def quoted := `(command|\nend App.Tools\n",
+        'def message := "\nend App.Tools\n',
+        'def message := r#"\nend App.Tools\n',
+        "end App.Tools\n  ",
+    ],
+)
+def test_damaged_namespace_rejects_ambiguous_suffix(tmp_path: Path, boundary: str) -> None:
+    path = tmp_path / "Sample.lean"
+    path.write_text(_BROKEN_NAMESPACE + boundary + _PUBLIC_MAIN)
+    graph = parse_file(str(path))
+    assert "Sample:main" not in detect_entrypoints(graph, str(tmp_path))
+
+
+@pytest.mark.parametrize("prefix", ["\ufeff", "/- heading -/ "])
+def test_recovery_cannot_ignore_outer_namespace(tmp_path: Path, prefix: str) -> None:
+    path = tmp_path / "Sample.lean"
+    body = _BROKEN_NAMESPACE.removeprefix("module\n")
+    path.write_text(prefix + "namespace Outer\n" + body + "end App.Tools\n" + _PUBLIC_MAIN)
+    assert "Sample:main" not in parse_file(str(path)).nodes
 
 
 def _parse(tmp_path: Path, source: str, *, filename: str = "Sample.lean") -> CodeGraph:
@@ -402,3 +517,17 @@ def use := let rec recurse := fun n => recurse n; recurse 0
         for e in graph.edges
         if e.source_id.startswith("Sample:use") and e.kind in {EdgeKind.CALLS, EdgeKind.REFERENCES}
     ]
+
+
+@pytest.mark.mutation_fast
+def test_open_in_preserves_the_root_entrypoint_and_its_local_binding(tmp_path: Path) -> None:
+    graph = _parse(
+        tmp_path,
+        "namespace Local\ndef start : IO Unit := pure ()\nend Local\n"
+        "open Local in\ndef main : IO Unit := start\n",
+    )
+    assert "Sample:main" in detect_entrypoints(graph, str(tmp_path))
+    assert any(
+        edge.source_id == "Sample:main" and edge.target_id == "Sample:Local.start"
+        for edge in graph.edges
+    )

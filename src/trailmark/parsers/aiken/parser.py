@@ -97,16 +97,18 @@ class AikenParser:
         return self._parse_file(file_path, imports=None)
 
     def _parse_file(self, file_path: str, *, imports: _ImportedCalls | None) -> CodeGraph:
-        root = self._parser.parse(Path(file_path).read_bytes()).root_node
+        source = Path(file_path).read_bytes()
+        root = self._parser.parse(source).root_node
         if root.has_error:
             _LOG.warning("Aiken syntax errors in %s; graph may be incomplete", file_path)
         module = module_id_from_path(file_path)
         graph = CodeGraph(language="aiken", root_path=file_path)
         add_module_node(root, file_path, module, graph)
         extractor = _Extractor(graph, module, file_path, imports)
+        root = _validator_root(self._parser, root, source)
         extractor.declarations(root, module)
         extractor.calls()
-        collect_source_evidence(root, file_path, graph)
+        collect_source_evidence(root, file_path, graph, source=source)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
@@ -118,6 +120,20 @@ class AikenParser:
             (".ak",),
             link_calls=imports.link,
         )
+
+
+def _validator_root(parser: Parser, root: Node, source: bytes) -> Node:
+    """Retry comments at validator boundaries without changing source positions."""
+    if not root.has_error or not any(n.type == "validator" for n in root.named_children):
+        return root
+    masked = bytearray(source)
+    for node in descendants(root):
+        if node.type == "comment":
+            masked[node.start_byte : node.end_byte] = b" " * (node.end_byte - node.start_byte)
+    if masked == source:
+        return root
+    retry = parser.parse(bytes(masked)).root_node
+    return root if retry.has_error else retry
 
 
 def _parameters(node: Node) -> tuple[Parameter, ...]:
@@ -168,19 +184,20 @@ class _Extractor:
                 self.function(node, owner)
             elif node.type == "validator":
                 name = first_child_type(node, {"identifier"})
-                if name is None:
+                if name is None and not any(c.type == "function" for c in node.named_children):
                     continue
-                ident = self.child_id(owner, node_text(name))
+                label = node_text(name) if name else f"<validator>@{node.start_byte}"
+                ident = self.child_id(owner, label)
                 params = _parameters(node)
                 self.graph.nodes[ident] = CodeUnit(
                     id=ident,
-                    name=node_text(name),
+                    name=label,
                     kind=NodeKind.CONTRACT,
                     location=make_location(node, self.path),
                     parameters=params,
                     attributes=(("aiken_validator", True),),
                 )
-                self.bindings[owner][node_text(name)] = ident
+                self.bindings[owner][label] = ident
                 self.bindings[ident] = dict.fromkeys(p.name for p in params)
                 self.parents[ident] = owner
                 add_contains_edge(self.graph, owner, ident)
@@ -252,7 +269,14 @@ class _Extractor:
             for n in owned
             if n.type in {"if", "when_case", "and", "or"}
         ]
-        is_handler = node.type in {"validator_hook", "validator_fallback"} and name in _HANDLERS
+        is_handler = name in _HANDLERS and (
+            node.type in {"validator_hook", "validator_fallback"}
+            or (
+                node.type == "function"
+                and self.graph.nodes[owner].kind == NodeKind.CONTRACT
+                and self.graph.nodes[owner].name.startswith("<validator>@")
+            )
+        )
         result = first_child_type(node, {"type_definition", "function_type", "tuple_type"})
         attributes = (
             (("aiken_handler", name),)

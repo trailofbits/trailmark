@@ -239,6 +239,13 @@ def _extract_class_like(
             _extract_function(member, file_path, module_id, class_id, graph)
         elif member.type == "class_declaration":
             _extract_class_like(member, file_path, module_id, graph, class_id)
+        elif member.type == "property_declaration":
+            # SwiftUI view builders can contain callbacks without an enclosing
+            # function. Give these closures the same identity as method closures.
+            name = member.child_by_field_name("name")
+            value = member.child_by_field_name("computed_value")
+            if name is not None and node_text(name) == "body" and value is not None:
+                _nested_functions(value, file_path, module_id, class_id, graph)
 
 
 def _class_kind(node: Node) -> NodeKind | None:

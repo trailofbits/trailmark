@@ -17,12 +17,12 @@ from trailmark.models.nodes import (
     Parameter,
     TypeRef,
 )
-from trailmark.parsers._binding_index import binding_scope, scope_index
+from trailmark.parsers._binding_index import binding_scope, scope_index, syntax_nodes
 from trailmark.parsers._bindings import guard_call
 from trailmark.parsers._common import (
+    _collect_body_node,
     add_contains_edge,
     add_module_node,
-    collect_body_info,
     compute_complexity,
     extract_type_parameters,
     link_cross_file_calls,
@@ -192,6 +192,40 @@ def _visit_module(
     add_module_node(root, file_path, module_id, graph)
     for child in root.children:
         _visit_top_level_node(child, file_path, module_id, graph)
+    # A callback may be a package-level field initializer, or nested in a
+    # registration inside another callback. Process owners before children.
+    owners = {
+        (u.location.start_line, u.location.start_col): u.id
+        for u in graph.nodes.values()
+        if u.kind in {NodeKind.FUNCTION, NodeKind.METHOD}
+    }
+    for node in syntax_nodes(root, frozenset({"func_literal"})):
+        if not _callback(node):
+            continue
+        owner = None
+        parent = node.parent
+        while parent is not None:
+            if owner := owners.get((parent.start_point.row + 1, parent.start_point.column)):
+                break
+            parent = parent.parent
+        target = _extract_function(node, file_path, module_id, graph, owner=owner or module_id)
+        if target:
+            owners[node.start_point.row + 1, node.start_point.column] = target
+
+
+def _callback(node: Node) -> bool:
+    """Recognize direct returns, selector call arguments and keyed composite fields."""
+    parent = node.parent
+    if parent is None or parent.parent is None:
+        return False
+    if parent.type == "expression_list" and parent.parent.type == "return_statement":
+        return parent.named_child_count == 1
+    if parent.type == "literal_element" and parent.parent.type == "keyed_element":
+        return parent.parent.child_by_field_name("value") == parent
+    if parent.type == "argument_list" and parent.parent.type == "call_expression":
+        function = parent.parent.child_by_field_name("function")
+        return function is not None and function.type == "selector_expression"
+    return False
 
 
 def _visit_top_level_node(
@@ -273,13 +307,19 @@ def _extract_function(
     file_path: str,
     module_id: str,
     graph: CodeGraph,
-) -> None:
-    """Extract a standalone function declaration."""
+    *,
+    owner: str | None = None,
+) -> str | None:
+    """Extract a standalone function declaration or a positioned callback."""
     name_node = node.child_by_field_name("name")
-    if name_node is None:
-        return
-    func_name = node_text(name_node)
-    func_id = f"{module_id}:{func_name}"
+    if owner is not None:
+        func_name = f"$lambda@{node.start_point.row + 1}_{node.start_point.column}"
+    elif name_node is not None:
+        func_name = node_text(name_node)
+    else:
+        return None
+    owner = owner or module_id
+    func_id = f"{owner}:{func_name}" if owner == module_id else f"{owner}.{func_name}"
 
     params = _extract_parameters(node)
     return_type = _extract_return_type(node)
@@ -306,7 +346,7 @@ def _extract_function(
         docstring=docstring,
     )
     graph.nodes[func_id] = unit
-    add_contains_edge(graph, module_id, func_id)
+    add_contains_edge(graph, owner, func_id)
 
     _add_call_edges(
         calls,
@@ -316,6 +356,7 @@ def _extract_function(
         file_path,
         graph,
     )
+    return func_id
 
 
 def _extract_method(
@@ -400,17 +441,22 @@ def _collect_func_body(
     exception_types: list[TypeRef] = []
     calls: list[tuple[str, Node]] = []
     if body is not None:
-        collect_body_info(
-            body,
-            file_path,
-            _BRANCH_NODE_TYPES,
-            "call_expression",
-            _THROW_TYPES,
-            branches,
-            exception_types,
-            calls,
-        )
-        for expression in walk_owned(body):
+        pending = [body]
+        while pending:
+            expression = pending.pop()
+            if expression.type == "func_literal" and _callback(expression):
+                continue
+            pending.extend(reversed(expression.named_children))
+            _collect_body_node(
+                expression,
+                file_path,
+                _BRANCH_NODE_TYPES,
+                "call_expression",
+                _THROW_TYPES,
+                branches,
+                exception_types,
+                calls,
+            )
             if expression.type != "type_conversion_expression":
                 continue
             type_node = expression.child_by_field_name("type")

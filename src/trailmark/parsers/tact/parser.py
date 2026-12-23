@@ -165,6 +165,8 @@ def _extract_function(
     if node.type == "storage_function" and body is None:
         attributes.append(("tact_abstract", True))
     modifiers = node.child_by_field_name("attributes")
+    if modifiers is not None and any(c.type == "get_attribute" for c in modifiers.named_children):
+        attributes.append(("tact_getter", True))
     extension = None
     if modifiers is not None and any(c.type == "extends" for c in modifiers.children):
         if (

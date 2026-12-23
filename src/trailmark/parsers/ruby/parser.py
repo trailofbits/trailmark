@@ -108,7 +108,13 @@ def _visit_module(
 ) -> None:
     """Walk the top-level of a Ruby module, extracting nodes."""
     add_module_node(root, file_path, module_id, graph)
+    sinatra = False
     for child in root.children:
+        if child.type == "call":
+            if _check_require(child, graph) == "sinatra":
+                sinatra = True
+            elif sinatra:
+                _extract_sinatra_route(child, file_path, module_id, None, graph)
         _visit_top_level_node(child, file_path, module_id, graph)
 
 
@@ -132,7 +138,6 @@ def _visit_top_level_node(
     elif child.type == "module":
         _extract_ruby_module(child, file_path, module_id, graph)
     elif child.type == "call":
-        _check_require(child, graph)
         visibility, definitions = _inline_visibility(child)
         for definition in definitions:
             _extract_function(definition, file_path, module_id, None, graph, visibility=visibility)
@@ -247,13 +252,19 @@ def _visit_class_body(
     body = node.child_by_field_name("body")
     if body is None:
         return
-    controller, worker = _class_traits(node, body)
+    controller, worker, sinatra = _class_traits(node, body)
+    namespaces = False
     visibility = "public"
     named_visibility = {}
     for child in body.named_children:
         if child.type == "identifier" and node_text(child) in {"private", "protected", "public"}:
             visibility = node_text(child)
         elif child.type == "call":
+            if sinatra:
+                namespaces |= _registers_sinatra_namespace(child)
+                _extract_sinatra_route(
+                    child, file_path, module_id, class_id, graph, namespaces=namespaces
+                )
             _named_visibility(child, named_visibility)
             inline_visibility, definitions = _inline_visibility(child)
             for definition in definitions:
@@ -289,6 +300,64 @@ def _visit_class_body(
     record_aliases(body, class_id, singleton, file_path, graph)
 
 
+def _registers_sinatra_namespace(call: Node) -> bool:
+    method = call.child_by_field_name("method")
+    args = call.child_by_field_name("arguments")
+    return bool(
+        not call.child_by_field_name("receiver")
+        and method
+        and method.text == b"register"
+        and args
+        and any(
+            arg.text in {b"Sinatra::Namespace", b"::Sinatra::Namespace"}
+            for arg in args.named_children
+        )
+    )
+
+
+def _extract_sinatra_route(
+    call: Node,
+    file_path: str,
+    module_id: str,
+    class_id: str | None,
+    graph: CodeGraph,
+    *,
+    namespaces: bool = False,
+    prefix: str = "",
+) -> None:
+    """Model the route block as a callable, without treating registration as a call."""
+    method = call.child_by_field_name("method")
+    args = call.child_by_field_name("arguments")
+    block = call.child_by_field_name("block")
+    if method is None or args is None or block is None or call.child_by_field_name("receiver"):
+        return
+    verb = node_text(method)
+    namespace = namespaces and verb == "namespace"
+    if not namespace and verb not in {"get", "post", "put", "patch", "delete", "options", "head"}:
+        return
+    path = next((arg for arg in args.named_children if not arg.is_extra), None)
+    if (
+        path is None
+        or path.type != "string"
+        or any(child.type != "string_content" for child in path.named_children)
+    ):
+        return
+    route = _clean_string(node_text(path))
+    if not route.startswith("/"):
+        return
+    if namespace:
+        body = block.child_by_field_name("body")
+        for child in body.named_children if body else []:
+            if child.type == "call":
+                _extract_sinatra_route(
+                    child, file_path, module_id, class_id, graph, prefix=route.rstrip("/")
+                )
+    else:
+        _extract_function(
+            block, file_path, module_id, class_id, graph, route=(verb, prefix + route)
+        )
+
+
 def _extract_function(
     node: Node,
     file_path: str,
@@ -300,14 +369,20 @@ def _extract_function(
     visibility: str = "public",
     controller: bool = False,
     worker: bool = False,
+    route: tuple[str, str] | None = None,
 ) -> None:
-    """Extract a Ruby method definition."""
+    """Extract a Ruby method definition or an anonymous route block."""
     name_node = node.child_by_field_name("name")
-    if name_node is None:
+    if route is not None:
+        func_name = f"$lambda@{node.start_point.row + 1}_{node.start_point.column}"
+        attributes = (("ruby_sinatra_verb", route[0]), ("ruby_sinatra_path", route[1]))
+    elif name_node is not None:
+        func_name = node_text(name_node)
+        singleton = singleton or node.type == "singleton_method"
+        attributes = _ruby_attributes(singleton, visibility, controller, worker)
+    else:
         return
-    func_name = node_text(name_node)
 
-    singleton = singleton or node.type == "singleton_method"
     func_id, kind, container_id = _function_identity(module_id, class_id, func_name, singleton)
     params = _extract_parameters(node)
     body = node.child_by_field_name("body")
@@ -324,7 +399,7 @@ def _extract_function(
         cyclomatic_complexity=compute_complexity(branches),
         branches=tuple(branches),
         docstring=_extract_docstring(node),
-        attributes=_ruby_attributes(singleton, visibility, controller, worker),
+        attributes=attributes,
     )
     graph.nodes[func_id] = unit
     add_contains_edge(graph, container_id, func_id)
@@ -535,25 +610,33 @@ def _extract_docstring(node: Node) -> str | None:
     return None
 
 
-def _check_require(node: Node, graph: CodeGraph) -> None:
-    """Check if a call node is a require/require_relative."""
+def _check_require(node: Node, graph: CodeGraph) -> str | None:
+    """Record dependencies and return the literal target of a bare require."""
     method = node.child_by_field_name("method")
     if method is None:
         if node.children and node.children[0].type == "identifier":
             method = node.children[0]
         else:
-            return
+            return None
     method_name = node_text(method)
     if method_name not in ("require", "require_relative"):
-        return
+        return None
     args = node.child_by_field_name("arguments")
     if args is None:
-        return
-    for child in args.children:
+        return None
+    values = [child for child in args.named_children if not child.is_extra]
+    for child in values:
         if child.type == "string":
             dep = _clean_string(node_text(child))
             if dep and dep not in graph.dependencies:
                 graph.dependencies.append(dep)
+            if (
+                method_name == "require"
+                and node.child_by_field_name("receiver") is None
+                and len(values) == 1
+            ):
+                return dep
+    return None
 
 
 def _clean_string(text: str) -> str:
@@ -768,14 +851,15 @@ def _numbered_parameter(node: Node) -> bool:
     return False
 
 
-def _class_traits(node: Node, body: Node) -> tuple[bool, bool]:
+def _class_traits(node: Node, body: Node) -> tuple[bool, bool, bool]:
     superclass = node.child_by_field_name("superclass")
     base = _extract_superclass_name(superclass) if superclass is not None else ""
     controller = base == "ApplicationController" or base in {
         "ActionController::Base",
         "ActionController::API",
     }
-    return controller, any(_worker_include(child) for child in body.named_children)
+    worker = any(_worker_include(child) for child in body.named_children)
+    return controller, worker, base in {"Sinatra::Base", "Sinatra::Application"}
 
 
 def _worker_include(node: Node) -> bool:

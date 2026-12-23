@@ -15,6 +15,17 @@ from trailmark.query.api import QueryEngine
 
 
 @pytest.mark.mutation_fast
+def test_closure_parameters_exclude_comments_and_delimiters(tmp_path: Path) -> None:
+    path = tmp_path / "routes.rs"
+    path.write_text("fn routes() { register(|item /* payload */, key: Key| handle(item, key)); }")
+    graph = RustParser().parse_file(str(path))
+    (callback,) = [unit for unit in graph.nodes.values() if unit.name.startswith("$lambda@")]
+    assert [p.name for p in callback.parameters] == ["item", "key"]
+    assert callback.parameters[0].type_ref is None
+    assert callback.parameters[1].type_ref and callback.parameters[1].type_ref.name == "Key"
+
+
+@pytest.mark.mutation_fast
 @pytest.mark.parametrize("macro", ["opaque", "crate::opaque"])
 def test_ordinary_macros_keep_nested_verus_opaque(tmp_path: Path, macro: str) -> None:
     path = tmp_path / "ordinary.rs"

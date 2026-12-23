@@ -42,6 +42,7 @@ _DECLARATOR_PATH = frozenset(
         "parenthesized_declarator",
         "attributed_declarator",
         "attribute_specifier",
+        "attribute_declaration",
         "ms_declspec_modifier",
     }
 )
@@ -57,7 +58,19 @@ def c_export_facts(node: Node) -> CExportFacts:
     pending = [node]
     while pending:
         current = pending.pop()
-        if current.type in {"attribute_specifier", "ms_declspec_modifier"}:
+        if current.type == "attribute_specifier":
+            for group in current.named_children:
+                if group.type == "argument_list":
+                    markers.extend(
+                        _text(item)
+                        for item in group.named_children
+                        if item.type == "call_expression"
+                    )
+        elif current.type == "attribute_declaration":
+            markers.extend(
+                _text(item) for item in current.named_children if item.type == "attribute"
+            )
+        elif current.type == "ms_declspec_modifier":
             markers.append(_text(current))
         else:
             pending.extend(
@@ -97,7 +110,7 @@ def c_export_markers(facts: CExportFacts, kind: NodeKind) -> list[str]:
     A qualified definition may be an out-of-class member; without type
     resolution, do not infer C linkage for it from an enclosing block.
     """
-    result = list(facts.markers)
+    result = [] if facts.static and kind != NodeKind.METHOD else list(facts.markers)
     if facts.qualified or kind == NodeKind.METHOD or facts.static:
         return result
     if facts.extern_c:

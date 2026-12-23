@@ -14,7 +14,7 @@ from tree_sitter_language_pack import get_language
 from trailmark.models.diagnostics import ParseDiagnostic
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
-from trailmark.models.nodes import BranchInfo, CodeUnit, NodeKind, Parameter, TypeRef
+from trailmark.models.nodes import Attribute, BranchInfo, CodeUnit, NodeKind, Parameter, TypeRef
 from trailmark.parsers._common import (
     add_contains_edge,
     add_module_node,
@@ -112,6 +112,19 @@ def _parameters(
     return tuple(result), tuple(defaults), tuple(bindings)
 
 
+def _unwrap_signature(signature: Node) -> tuple[Node, TypeRef | None]:
+    """Find the declared name under the same wrappers for methods and macros."""
+    return_type = None
+    while (
+        signature.type in {"typed_expression", "where_expression", "parenthesized_expression"}
+        and signature.named_children
+    ):
+        if signature.type == "typed_expression" and len(signature.named_children) > 1:
+            return_type = TypeRef(node_text(signature.named_children[-1]))
+        signature = signature.named_children[0]
+    return signature, return_type
+
+
 def _definition(node: Node) -> _Function | None:
     name = ""
     signature = None
@@ -159,14 +172,7 @@ def _definition(node: Node) -> _Function | None:
             defaults,
             binding_names=bindings,
         )
-    return_type = None
-    while (
-        signature.type in {"typed_expression", "where_expression", "parenthesized_expression"}
-        and signature.named_children
-    ):
-        if signature.type == "typed_expression" and len(signature.named_children) > 1:
-            return_type = TypeRef(node_text(signature.named_children[-1]))
-        signature = signature.named_children[0]
+    signature, return_type = _unwrap_signature(signature)
     if signature.type != "call_expression" or not signature.named_children:
         return None
     callee = signature.named_children[0]
@@ -204,9 +210,10 @@ def _definition(node: Node) -> _Function | None:
     )
 
 
-def _inbounds_sites(root: Node) -> frozenset[int]:
+def _standard_macro_sites(root: Node) -> frozenset[int]:
     """Admit standard wrappers only without inspected macro-binding barriers."""
-    sites: dict[int, list[int]] = defaultdict(list)
+    sites: dict[int, list[tuple[int, str]]] = defaultdict(list)
+    shadowed: dict[int, set[str]] = defaultdict(set)
     blocked = set()
     pending = [(root, root.id, 0)]
     while pending:
@@ -222,7 +229,9 @@ def _inbounds_sites(root: Node) -> frozenset[int]:
             scope = node.id
             if node.children and node.children[0].type == "baremodule":
                 blocked.add(scope)
-        if node.type == "ERROR" or node.is_missing:
+        # Missing separators can split a quoted import into two apparently
+        # unrelated expressions. These tokens do not appear in named_children.
+        if node.is_error or (node.has_error and any(c.is_missing for c in node.children)):
             blocked.add(scope)
         if node.type == "assignment" and node.named_children:
             names = [node.named_children[0]]
@@ -234,15 +243,22 @@ def _inbounds_sites(root: Node) -> frozenset[int]:
         if node.type == "macro_definition":
             signature = first_child_type(node, {"signature"})
             if signature is not None and signature.named_children:
-                call = signature.named_children[0]
-                if call.named_children and node_text(call.named_children[0]) == "inbounds":
-                    blocked.add(scope)
+                head, _ = _unwrap_signature(signature.named_children[0])
+                if head.type == "call_expression" and head.named_children:
+                    head = head.named_children[0]
+                shadowed[scope].add("@" + node_text(head))
             continue
         if node.type in {"using_statement", "import_statement"}:
             for imported in node.named_children:
-                if imported.type == "selected_import":
-                    if any("@inbounds" in node_text(c) for c in imported.named_children[1:]):
-                        blocked.add(scope)
+                if imported.type == "selected_import" and imported.named_children:
+                    base = node_text(imported.named_children[0]) == "Base"
+                    for child in imported.named_children[1:]:
+                        if child.type == "import_alias" and child.named_children:
+                            child = child.named_children[-1]
+                        elif base:
+                            continue
+                        if child.type == "macro_identifier":
+                            shadowed[scope].add(node_text(child))
                 elif node.type == "using_statement" and node_text(imported) != "Base":
                     blocked.add(scope)
         if (
@@ -261,22 +277,42 @@ def _inbounds_sites(root: Node) -> frozenset[int]:
             blocked.add(scope)
         if node.type == "macrocall_expression":
             macro = first_child_type(node, {"macro_identifier"})
-            if macro is not None and node_text(macro) == "@inbounds":
-                sites[scope].append(node.id)
+            if macro is not None:
+                name = node_text(macro)
+                args = first_child_type(node, {"macro_argument_list"})
+                if name == "@inbounds" or (
+                    name == "@static"
+                    and args
+                    and args.named_child_count == 1
+                    and args.named_children[0].type == "if_statement"
+                ):
+                    # Keep both conditional branches. _definite prevents either
+                    # version from becoming an unconditional local target.
+                    sites[scope].append((node.id, name))
         pending.extend((child, scope, depth) for child in node.named_children)
     return frozenset(
-        site for scope, values in sites.items() if scope not in blocked for site in values
+        site
+        for scope, values in sites.items()
+        if scope not in blocked
+        for site, name in values
+        if name not in shadowed[scope]
     )
 
 
-def _transparent(node: Node, inbounds: frozenset[int]) -> bool:
+def _transparent(node: Node, macro_sites: frozenset[int]) -> bool:
+    if (
+        node.named_children
+        and node.named_children[0].type == "field_expression"
+        and node_text(node.named_children[0]) == "Base.Experimental.@sync"
+    ):
+        return True
     macro = first_child_type(node, {"macro_identifier"})
     return macro is not None and (
-        node_text(macro) in {"@inline", "@noinline"} or node.id in inbounds
+        node_text(macro) in {"@inline", "@noinline"} or node.id in macro_sites
     )
 
 
-def _owned(roots: list[Node], inbounds: frozenset[int]) -> Iterator[Node]:
+def _owned(roots: list[Node], macro_sites: frozenset[int]) -> Iterator[Node]:
     stack = list(reversed(roots))
     while stack:
         node = stack.pop()
@@ -290,7 +326,7 @@ def _owned(roots: list[Node], inbounds: frozenset[int]) -> Iterator[Node]:
                 elif quoted.type == "interpolation_expression":
                     depth -= 1
                     if depth == 0:
-                        yield from _owned(quoted.named_children, inbounds)
+                        yield from _owned(quoted.named_children, macro_sites)
                         continue
                 pending.extend((child, depth) for child in reversed(quoted.named_children))
             continue
@@ -301,21 +337,39 @@ def _owned(roots: list[Node], inbounds: frozenset[int]) -> Iterator[Node]:
             or _definition(node) is not None
         ):
             continue
-        if node.type == "macrocall_expression" and not _transparent(node, inbounds):
+        if node.type == "macrocall_expression" and not _transparent(node, macro_sites):
             continue
         stack.extend(reversed(node.named_children))
 
 
-def _definite(node: Node, roots: list[Node], inbounds: frozenset[int]) -> bool:
+def _definite(node: Node, roots: list[Node], macro_sites: frozenset[int]) -> bool:
     """Only unconditional definitions can establish a unique local binding."""
     parent = node.parent
     while parent is not None and parent not in roots:
         if parent.type not in {"block", "source_file", "macro_argument_list"} and not (
-            parent.type == "macrocall_expression" and _transparent(parent, inbounds)
+            parent.type == "macrocall_expression" and _transparent(parent, macro_sites)
         ):
             return False
         parent = parent.parent
     return True
+
+
+def _module_level(node: Node) -> bool:
+    """Conditional branches and begin blocks preserve a module-level binding."""
+    parent = node.parent
+    while parent is not None and parent.type in {
+        "block",
+        "compound_statement",
+        "if_statement",
+        "elseif_clause",
+        "else_clause",
+        "macro_argument_list",
+        "macrocall_expression",
+        "const_statement",
+        "global_statement",
+    }:
+        parent = parent.parent
+    return parent is not None and parent.type in {"source_file", "module_definition"}
 
 
 def _bound_names(node: Node) -> Iterator[str]:
@@ -343,7 +397,7 @@ class JuliaParser:
 
     def parse_file(self, file_path: str) -> CodeGraph:
         root = self._parser.parse(Path(file_path).read_bytes()).root_node
-        inbounds = _inbounds_sites(root)
+        macro_sites = _standard_macro_sites(root)
         if root.has_error:
             _LOG.warning("Julia syntax errors in %s; graph may be incomplete", file_path)
         module = module_id_from_path(file_path)
@@ -372,7 +426,7 @@ class JuliaParser:
 
         def scope(roots: list[Node], owner: str, caller: str | None) -> None:
             nonlocal mutated
-            nodes = list(_owned(roots, inbounds))
+            nodes = list(_owned(roots, macro_sites))
             definitions = [
                 (node, definition)
                 for node in nodes
@@ -423,14 +477,17 @@ class JuliaParser:
                 ident = child_id(owner, definition.name)
                 if counts[definition.name] > 1 or ident in graph.nodes:
                     ident += f"@{node.start_point.row + 1}_{node.start_point.column}"
+                attributes: tuple[Attribute, ...] = ()
+                if definition.receiver is not None and definition.receiver.type_ref is not None:
+                    attributes = (("julia_receiver_type", definition.receiver.type_ref.name),)
+                elif definition.name == "main" and _module_level(node):
+                    attributes = (("julia_main", True),)
                 graph.nodes[ident] = CodeUnit(
                     id=ident,
                     name=definition.name.rsplit(".", 1)[-1],
                     kind=NodeKind.METHOD if definition.receiver is not None else NodeKind.FUNCTION,
                     location=make_location(node, file_path),
-                    attributes=(("julia_receiver_type", definition.receiver.type_ref.name),)
-                    if definition.receiver is not None and definition.receiver.type_ref is not None
-                    else (),
+                    attributes=attributes,
                     parameters=definition.parameters,
                     return_type=definition.return_type,
                 )
@@ -446,7 +503,7 @@ class JuliaParser:
                     method_arities[ident] = definition.arities
                 if definition.receiver is None and not definition.name.startswith("<lambda>"):
                     bindings[owner, definition.name].append(ident)
-                    if not _definite(node, roots, inbounds):
+                    if not _definite(node, roots, macro_sites):
                         bindings[owner, definition.name].append(None)
                 for bound_name in definition.binding_names:
                     bindings[ident, bound_name].append(None)
@@ -462,7 +519,7 @@ class JuliaParser:
                     or node.type == "macro_definition"
                 ):
                     continue
-                if node.type == "macrocall_expression" and not _transparent(node, inbounds):
+                if node.type == "macrocall_expression" and not _transparent(node, macro_sites):
                     mutated = True
                     graph.parse_diagnostics.append(
                         ParseDiagnostic(

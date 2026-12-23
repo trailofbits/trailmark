@@ -180,7 +180,8 @@
     },
     "taxonomy:helper": {
       "attributes": {
-        "sway_abi": false
+        "sway_abi": false,
+        "sway_public": true
       },
       "branches": [
         {

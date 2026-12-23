@@ -2,10 +2,10 @@
 
 Later detection layers override earlier tags for the same node:
 
-1. Generic executable functions or methods named ``main``.
+1. Language startup conventions with a generic ``main`` fallback.
 2. Language and framework patterns, using declaration and binding facts
    where available.
-3. Explicit CLI targets from ``pyproject.toml`` ``[project.scripts]``.
+3. Explicit console and GUI targets from ``pyproject.toml``.
 4. Authoritative overrides from ``.trailmark/entrypoints.toml``.
 
 Tags feed attack-surface queries and preanalysis. Evidence retains unresolved
@@ -26,9 +26,23 @@ from typing import Any
 
 from trailmark._path_glob import compile_path_glob
 from trailmark._paths import lower_suffix
-from trailmark.analysis._elysia import detect_elysia_entrypoints
-from trailmark.analysis._entrypoint_declarations import DeclarationCache
+from trailmark.analysis._ecmascript_routes import detect_ecmascript_routes
+from trailmark.analysis._entrypoint_declarations import HTTP_EXPORT_NAMES, DeclarationCache
+from trailmark.analysis._framework_attributes import (
+    KtorBindings,
+    api_tag,
+    dotnet_handler,
+    jvm_handler,
+    ktor_route,
+)
+from trailmark.analysis._go_rust_routes import detect_go_rust_entrypoints
+from trailmark.analysis._minimal_api import detect_minimal_api
+from trailmark.analysis._native_callbacks import detect_native_callbacks
 from trailmark.analysis._python_decorators import DecoratorFact, python_decorators
+from trailmark.analysis._python_php_entrypoints import detect_python_php_entrypoints
+from trailmark.analysis._script_handlers import detect_script_handlers
+from trailmark.analysis._startup import is_main, is_script_entry
+from trailmark.analysis._swift_handlers import detect_swift_handlers
 from trailmark.models._parsing import CDeclarationIndex
 from trailmark.models.annotations import (
     AssetValue,
@@ -40,6 +54,7 @@ from trailmark.models.edges import CodeEdge, EdgeKind
 from trailmark.models.entrypoints import EntrypointEvidence
 from trailmark.models.graph import CodeGraph, source_manifests
 from trailmark.models.nodes import CodeUnit, NodeKind, NodeOrigin, SourceLocation
+from trailmark.parsers._common import node_text
 
 OVERRIDE_FILE = ".trailmark/entrypoints.toml"
 
@@ -47,6 +62,14 @@ OVERRIDE_FILE = ".trailmark/entrypoints.toml"
 _PY_HTTP_METHODS = frozenset(
     {"route", "get", "post", "put", "patch", "delete", "head", "options", "websocket", "api_route"}
 )
+_PY_HTTP_VERBS = frozenset({"get", "post", "put", "patch", "delete", "head", "options", "trace"})
+_PY_DJANGO_VIEWS = {
+    "rest_framework.decorators.api_view",
+    "django.views.decorators.http.require_http_methods",
+    "django.views.decorators.http.require_GET",
+    "django.views.decorators.http.require_POST",
+    "django.views.decorators.http.require_safe",
+}
 
 # @click.command / @click.group / @typer_app.command
 _PY_CLI_DECORATOR = re.compile(
@@ -60,11 +83,12 @@ _PY_TASK_DECORATOR = re.compile(
 
 # Rust proc-macro handler attributes: #[get("/")], #[post("/")], etc.
 _RS_HTTP_ATTR = re.compile(
-    r"^\s*#\[\s*(get|post|put|delete|patch|head|options|connect|trace)\s*\(",
+    r"^\s*#\[\s*(?:(?:actix_web|rocket)\s*::\s*)?"
+    r"(?:get|post|put|delete|patch|head|options|connect|trace|route)\s*\(",
 )
 
 # Rust #[tokio::main] / #[async_std::main] / #[actix_web::main]
-_RS_ASYNC_MAIN_ATTR = re.compile(r"^\s*#\[\s*\w+::main\s*\]\s*$")
+_RS_ASYNC_MAIN_ATTR = re.compile(r"^\s*#\[\s*\w+\s*::\s*main\s*(?:\(|\])")
 
 # Rust FFI export: #[no_mangle] or `pub extern "C" fn`
 _RS_NO_MANGLE = re.compile(
@@ -73,34 +97,16 @@ _RS_NO_MANGLE = re.compile(
 )
 _RS_EXTERN_C_FN = re.compile(r"\bpub\s+(?:unsafe\s+)?extern\s+\"C\"\s+fn\b")
 
-# JS/TS — NestJS method decorators: @Get(), @Post(), @Put(), @Delete(), @Patch(),
-# @Options(), @Head(), @All(). Capital first letter distinguishes from free
-# functions named `get`/`post`/etc.
+# NestJS HTTP, server-sent event and WebSocket handlers receive client traffic.
 _JS_NEST_DECORATOR = re.compile(
-    r"^\s*@\s*(Get|Post|Put|Delete|Patch|Options|Head|All)\s*\(",
+    r"^\s*@\s*(Get|Post|Put|Delete|Patch|Options|Head|All|Sse|SubscribeMessage)\s*\(",
 )
-
-# Java annotations — Spring MVC / WebFlux
-_JAVA_SPRING_HANDLER = re.compile(
-    r"^\s*@\s*(Get|Post|Put|Delete|Patch|Request)Mapping\b",
-)
-
-# Java annotations — JAX-RS
-_JAVA_JAXRS_HANDLER = re.compile(
-    r"^\s*@\s*(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\s*(?:\(|$)",
-)
-
-# Java — Kafka listener
-_JAVA_KAFKA_LISTENER = re.compile(r"^\s*@\s*KafkaListener\b")
-
-# C# attributes — ASP.NET Core controllers / Minimal APIs / Azure Functions
-_CS_HTTP_ATTR = re.compile(
-    r"^\s*\[\s*(HttpGet|HttpPost|HttpPut|HttpDelete|HttpPatch|HttpHead|HttpOptions|Route)\b",
-)
-_CS_AZURE_FUNC_ATTR = re.compile(r"^\s*\[\s*Function(Name)?\s*\(")
+_JS_NEST_MESSAGE = re.compile(r"^\s*@\s*(MessagePattern|EventPattern)\s*\(")
 
 # PHP — Symfony Route attribute (PHP 8+)
-_PHP_ROUTE_ATTR = re.compile(r"^\s*#\[\s*Route\s*\(")
+_PHP_ROUTE_ATTR = re.compile(
+    r"^\s*#\[\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\("
+)
 
 # PHP — Old-style annotation comments: @Route("/path")
 _PHP_ROUTE_ANNOTATION = re.compile(r"^\s*\*\s*@Route\s*\(")
@@ -110,14 +116,8 @@ _CAIRO_CONTRACT_ATTR = re.compile(
     r"^\s*#\[\s*(external|view|l1_handler|constructor)\b",
 )
 
-# Miden Assembly — exported procedures and program begin block
-_MASM_EXPORT = re.compile(r"^\s*export\.([A-Za-z_]\w*)")
+_YESOD_HANDLER = re.compile(r"(?:get|post|put|patch|delete|head|options)[A-Z]\w*R")
 
-# Erlang — -export([...]) declaration
-_ERLANG_EXPORT = re.compile(r"^\s*-\s*export\s*\(\s*\[")
-
-# Haskell — `main :: IO ()` / `main = ...` at column 0
-_HASKELL_MAIN = re.compile(r"^main\s*(::|=)")
 
 # Objective-C — AppDelegate lifecycle selectors on UIApplicationDelegate
 _OBJC_APP_DELEGATE_SELECTORS = frozenset(
@@ -126,27 +126,9 @@ _OBJC_APP_DELEGATE_SELECTORS = frozenset(
         "application:openURL:options:",
         "application:continueUserActivity:restorationHandler:",
         "application:performFetchWithCompletionHandler:",
-    }
-)
-
-# Kotlin — Ktor routing DSL: `get("/path") { ... }`, `post`, etc.
-# These appear as call expressions inside a `routing { ... }` block. The
-# file-level heuristic matches the verb calls; without block-level context
-# we can't distinguish Ktor routes from bare HTTP client calls, so Ktor
-# detection is currently disabled in favor of the override file.
-
-# Kotlin — Android Activity lifecycle overrides. Names and signatures
-# are stable across Android SDK versions.
-_KOTLIN_ANDROID_LIFECYCLE_METHODS = frozenset(
-    {
-        "onCreate",
-        "onStart",
-        "onResume",
-        "onNewIntent",
-        "onActivityResult",
-        "onReceive",  # BroadcastReceiver
-        "onBind",  # Service
-        "onHandleIntent",  # IntentService
+        "application:didReceiveRemoteNotification:",
+        "application:didReceiveRemoteNotification:fetchCompletionHandler:",
+        "application:performActionForShortcutItem:completionHandler:",
     }
 )
 
@@ -154,35 +136,7 @@ _KOTLIN_ANDROID_LIFECYCLE_METHODS = frozenset(
 # often FFI or platform-channel callback targets. These are attacker-
 # reachable from the host platform.
 _DART_VM_ENTRY_POINT = re.compile(
-    r"^\s*@\s*pragma\s*\(\s*['\"]vm:entry-point['\"]",
-)
-
-# Go — `http.HandleFunc("/path", handler)` / `http.Handle("/path", h)`.
-# The stdlib net/http registrations accept a string path and a handler
-# reference.
-_GO_HTTP_HANDLE = re.compile(
-    r"\bhttp\.(HandleFunc|Handle)\s*\(\s*\"[^\"]*\"\s*,\s*([A-Za-z_][\w.]*)",
-)
-
-# Go — gin/chi/echo/fiber route registration: `<router>.<VERB>("/path", handler)`.
-# Matches GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS on any receiver. This is
-# looser than the stdlib pattern so it catches most community routers,
-# at the cost of possibly matching non-HTTP methods on unrelated types.
-_GO_ROUTER_VERB = re.compile(
-    r"\b([A-Za-z_]\w*)\.(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|Any|Match)"
-    r"\s*\(\s*\"[^\"]*\"\s*,\s*([A-Za-z_][\w.]*)",
-)
-
-# Ruby — Rails controller: `class FooController < ApplicationController`
-# (or any ActionController base / another controller).
-_RUBY_RAILS_CONTROLLER_CLASS = re.compile(
-    r"^\s*class\s+(\w+)\s*<\s*(ApplicationController|ActionController::\w+|\w+Controller)\b",
-)
-
-# Ruby — Sidekiq worker: either `include Sidekiq::Worker` or
-# `include Sidekiq::Job` inside a class body.
-_RUBY_SIDEKIQ_INCLUDE = re.compile(
-    r"^\s*include\s+Sidekiq::(Worker|Job)\b",
+    r"^\s*@\s*pragma\s*\(\s*['\"]vm:entry-point['\"]\s*(?!,\s*false\b)(?=[,)])",
 )
 
 # C / C++ — explicit library export markers on the signature line.
@@ -191,7 +145,7 @@ _RUBY_SIDEKIQ_INCLUDE = re.compile(
 #   __declspec(dllexport)
 _C_EXPORT_MARKERS = re.compile(
     r'\bextern\s+"C"'
-    r'|__attribute__\s*\(\s*\(\s*visibility\s*\(\s*"default"'
+    r'|(?:(?:gnu|clang)::)?(?:visibility|__visibility__)\s*\(\s*"default"\s*\)'
     r"|__declspec\s*\(\s*dllexport\s*\)",
 )
 
@@ -219,14 +173,15 @@ def detect_entrypoints(graph: CodeGraph, root_path: str) -> dict[str, Entrypoint
         are detected.
     """
     # Priority (least to most specific, later layers override earlier):
-    #   1. Generic `main` functions — fallback heuristic.
-    #   2. Framework-aware decorator/attribute scan.
-    #   3. pyproject.toml [project.scripts] — explicitly-declared CLI targets.
+    #   1. Program startup functions.
+    #   2. Framework registrations and declaration markers.
+    #   3. Console and GUI script targets in pyproject.toml.
     #   4. Override file — hand-curated, authoritative.
+    cache = _SourceCache(graph.language, graph._parse_state.c_declarations)  # noqa: SLF001
     detected: dict[str, EntrypointTag] = {}
     for tags, rule in (
-        (_detect_main_functions(graph), "main_name"),
-        (_detect_framework_entrypoints(graph), "source_pattern"),
+        (_detect_main_functions(graph, cache.declarations), "main_name"),
+        (_detect_framework_entrypoints(graph, cache), "source_pattern"),
     ):
         detected.update(tags)
         for node_id, tag in tags.items():
@@ -296,23 +251,35 @@ def _configuration_scopes(graph: CodeGraph, root_path: str) -> list[tuple[CodeGr
     return [(selected, root) for root, selected in grouped.items()]
 
 
-def _detect_framework_entrypoints(graph: CodeGraph) -> dict[str, EntrypointTag]:
+def _detect_framework_entrypoints(
+    graph: CodeGraph, cache: _SourceCache
+) -> dict[str, EntrypointTag]:
     """Scan source files for framework-specific entrypoint markers.
 
     Covers Python web/task/CLI decorators, Rust handler/FFI attributes,
     and Solidity visibility. Dispatch uses the source extension; shared C and
     Objective-C headers also use the node kind to select a detector.
     """
-    cache = _SourceCache(graph.language, graph._parse_state.c_declarations)  # noqa: SLF001
-    cache.servlet_owners = {
-        e.target_id: e.source_id for e in graph.edges if e.kind == EdgeKind.CONTAINS
-    }
+    cache.owners = {e.target_id: e.source_id for e in graph.edges if e.kind == EdgeKind.CONTAINS}
     for edge in graph.edges:
         if edge.kind == EdgeKind.INHERITS:
-            cache.servlet_bases.setdefault(edge.source_id, []).append(edge.target_id)
-    result: dict[str, EntrypointTag] = {}
+            cache.bases.setdefault(edge.source_id, []).append(edge.target_id)
+    # Use file extensions even for mixed-language and manually merged graphs.
+    paths = {u.location.file_path for u in graph.nodes.values()}
+    extensions = {lower_suffix(path) for path in paths}
+    if extensions & {".kt", ".kts"}:
+        cache.ktor = KtorBindings(
+            cache.declarations, {p for p in paths if lower_suffix(p) in {".kt", ".kts"}}
+        )
+    result = (
+        detect_python_php_entrypoints(
+            graph, cache.declarations, cache.bases, cache._python_decorators
+        )
+        if extensions & {".py", ".php", ".phtml"}
+        else {}
+    )
     for node_id, unit in graph.nodes.items():
-        if unit.kind.value not in {"function", "method"}:
+        if unit.kind not in {NodeKind.FUNCTION, NodeKind.METHOD, NodeKind.PROCEDURE}:
             continue
         path = unit.location.file_path
         if not path:
@@ -323,7 +290,18 @@ def _detect_framework_entrypoints(graph: CodeGraph) -> dict[str, EntrypointTag]:
             result[node_id] = tag
         if lower_suffix(path) in {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}:
             _record_module_exports(graph, unit, cache)
-    result.update(detect_elysia_entrypoints(graph, cache.declarations))
+    if extensions & {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}:
+        result.update(detect_ecmascript_routes(graph, cache.declarations))
+    if extensions & {".go", ".rs"}:
+        result.update(detect_go_rust_entrypoints(graph, cache.declarations))
+    if extensions & {".c", ".cpp", ".cc", ".cxx"}:
+        result.update(detect_native_callbacks(graph, cache.declarations))
+    if ".cs" in extensions:
+        result.update(detect_minimal_api(graph, cache.declarations))
+    if ".swift" in extensions:
+        result.update(detect_swift_handlers(graph, cache.declarations))
+    if extensions & {".jl", ".r", ".pl", ".pm", ".ps1", ".psm1"}:
+        result.update(detect_script_handlers(graph, cache.declarations))
     _annotate_overridden_solidity_entrypoints(graph, result)
     _record_python_decorators(graph, cache)
     return result
@@ -400,6 +378,29 @@ def _detect_for_unit(
     cache: _SourceCache, unit: CodeUnit, path: str, graph: CodeGraph
 ) -> EntrypointTag | None:
     extension = lower_suffix(path)
+    if unit.name in {"<script>", "<chunk>"} and is_script_entry(unit, extension):
+        return EntrypointTag(
+            EntrypointKind.USER_INPUT,
+            TrustLevel.UNTRUSTED_EXTERNAL,
+            "Command-line script body",
+            AssetValue.MEDIUM,
+        )
+    if extension == ".sql" and "sql_signature" in dict(unit.attributes):
+        return EntrypointTag(
+            EntrypointKind.DATABASE,
+            TrustLevel.SEMI_TRUSTED_EXTERNAL,
+            "SQL stored routine",
+            AssetValue.MEDIUM,
+        )
+    if extension in {".cs", ".vb"}:
+        return dotnet_handler(cache.declarations, unit, vb=extension == ".vb")
+    if extension in {".kt", ".kts"}:
+        if unit.name.startswith("$lambda@"):
+            if cache.ktor and (site := ktor_route(cache.declarations, unit, cache.ktor)):
+                graph.add_entrypoint_evidence(site)
+                return api_tag("Ktor route handler")
+            return None
+        return jvm_handler(cache.declarations, unit, kotlin=True)
     if extension == ".java":
         return _detect_java(
             cache, unit, path, servlet_callback=_java_servlet_callback(graph, unit, cache)
@@ -407,18 +408,41 @@ def _detect_for_unit(
     if extension == ".h" and unit.kind == NodeKind.METHOD:
         return _detect_objc(unit)
     if extension == ".zig" and dict(unit.attributes).get("zig_export"):
-        return _export_tag("Zig exported function")
+        return api_tag("Zig exported function")
+    if (
+        extension == ".lean"
+        and dict(unit.attributes).get("lean_export")
+        and _unit_attr(unit, "lean_declaration") in {"def", "opaque", "abbrev"}
+    ):
+        return api_tag("Lean exported function")
+    if (
+        extension == ".lua"
+        and Path(path).name == "main.lua"
+        and unit.kind == NodeKind.METHOD
+        and unit.id.endswith(f":love.{unit.name}")
+        and unit.name
+        in {
+            "load",
+            "run",
+            "update",
+            "draw",
+            "quit",
+            "resize",
+            "focus",
+            "keypressed",
+            "keyreleased",
+            "textinput",
+            "mousepressed",
+            "mousereleased",
+            "touchpressed",
+            "gamepadpressed",
+            "filedropped",
+            "directorydropped",
+        }
+    ):
+        return api_tag("LÖVE application callback")
     if extension == ".ak" and _unit_attr(unit, "aiken_handler"):
-        return _export_tag("Aiken validator handler")
-    return _detect_registered(extension, cache, unit, path)
-
-
-def _detect_registered(
-    extension: str,
-    cache: _SourceCache,
-    unit: CodeUnit,
-    path: str,
-) -> EntrypointTag | None:
+        return api_tag("Aiken validator handler")
     if detector := _SOURCE_DETECTORS.get(extension):
         return detector(cache, unit, path)
     if detector := _UNIT_DETECTORS.get(extension):
@@ -426,59 +450,101 @@ def _detect_registered(
     return None
 
 
-def _export_tag(description: str) -> EntrypointTag:
-    return EntrypointTag(
-        kind=EntrypointKind.API,
-        trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-        description=description,
-        asset_value=AssetValue.HIGH,
-    )
-
-
 def _detect_python(
     cache: _SourceCache,
     unit: CodeUnit,
     path: str,
 ) -> EntrypointTag | None:
+    consumers = set()
     for fact in cache.python_decorators(path):
         if fact.handler_line != unit.location.start_line or (
             unit.location.start_col is not None and fact.handler_col != unit.location.start_col
         ):
             continue
         if fact.consumer_path == "pyramid.view.view_config":
-            return EntrypointTag(
-                kind=EntrypointKind.API,
-                trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-                description="Pyramid view configuration decorator",
-                asset_value=AssetValue.HIGH,
-            )
+            return api_tag("Pyramid view configuration decorator")
+        if fact.consumer_path in _PY_DJANGO_VIEWS:
+            return api_tag("Django view decorator")
+        if (
+            fact.consumer_path == "rest_framework.decorators.action"
+            and unit.kind == NodeKind.METHOD
+        ):
+            return api_tag("Django REST Framework viewset action")
         if (
             fact.member_access
             and fact.method in _PY_HTTP_METHODS
             and fact.disposition != "non_path_decorator"
         ):
-            return EntrypointTag(
-                kind=EntrypointKind.API,
-                trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-                description="Python HTTP route decorator",
-                asset_value=AssetValue.HIGH,
-            )
+            return api_tag("Python HTTP route decorator")
+        if fact.consumer_path is not None:
+            consumers.add(fact.consumer_path)
     decorators = cache.declarations.decorators(unit)
-    for line in decorators:
-        if _PY_CLI_DECORATOR.match(line):
-            return EntrypointTag(
-                kind=EntrypointKind.USER_INPUT,
-                trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-                description="Python CLI command (Click/Typer)",
-                asset_value=AssetValue.MEDIUM,
-            )
-        if _PY_TASK_DECORATOR.match(line):
-            return EntrypointTag(
-                kind=EntrypointKind.THIRD_PARTY,
-                trust_level=TrustLevel.SEMI_TRUSTED_EXTERNAL,
-                description="Python task queue handler (Celery)",
-                asset_value=AssetValue.MEDIUM,
-            )
+    if consumers.intersection(
+        {"click.command", "click.group", "typer.Typer().command", "typer.Typer().callback"}
+    ) or any(_PY_CLI_DECORATOR.match(line) for line in decorators):
+        return EntrypointTag(
+            kind=EntrypointKind.USER_INPUT,
+            trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
+            description="Python CLI command (Click/Typer)",
+            asset_value=AssetValue.MEDIUM,
+        )
+    if consumers.intersection({"celery.shared_task", "celery.Celery().task"}) or any(
+        _PY_TASK_DECORATOR.match(line) for line in decorators
+    ):
+        return EntrypointTag(
+            kind=EntrypointKind.THIRD_PARTY,
+            trust_level=TrustLevel.SEMI_TRUSTED_EXTERNAL,
+            description="Python task queue handler (Celery)",
+            asset_value=AssetValue.MEDIUM,
+        )
+    if unit.kind == NodeKind.METHOD:
+        owner = cache.owners.get(unit.id, "")
+        # Application-specific base classes often sit between the view and the
+        # framework. Follow only the parser's bindings, including across files.
+        pending = list(cache.bases.get(owner, ()))
+        seen = set()
+        while pending:
+            base = pending.pop()
+            if base in seen:
+                continue
+            seen.add(base)
+            if tag := _python_handler_method(unit, base):
+                return tag
+            pending.extend(cache.bases.get(base, ()))
+    if (
+        unit.kind == NodeKind.FUNCTION
+        and unit.name == "lambda_handler"
+        and unit.id.endswith(":lambda_handler")
+        and [p.name for p in unit.parameters] == ["event", "context"]
+    ):
+        return api_tag("AWS Lambda handler")
+    return None
+
+
+def _python_handler_method(unit: CodeUnit, base: str) -> EntrypointTag | None:
+    """Use the parser's resolved base, so aliases work and local lookalikes do not."""
+    if unit.name in _PY_HTTP_VERBS:
+        if base.startswith(("django.views.", "rest_framework.")) and base.endswith("View"):
+            return api_tag("Django class-based view")
+        if base == "flask.views.MethodView":
+            return api_tag("Flask MethodView handler")
+        if base == "starlette.endpoints.HTTPEndpoint":
+            return api_tag("Starlette HTTP endpoint")
+        if base == "aiohttp.web.View":
+            return api_tag("aiohttp class-based view")
+    if (
+        base.startswith("rest_framework.viewsets.")
+        and base.endswith("ViewSet")
+        and unit.name in {"list", "create", "retrieve", "update", "partial_update", "destroy"}
+    ):
+        return api_tag("Django REST Framework viewset action")
+    if (
+        re.search(r"_pb2_grpc[.:]\w+Servicer$", base)
+        and unit.name[:1].isupper()
+        and len(unit.parameters) == 2
+        and unit.parameters[-1].name in {"context", "_context", "unused_context", "ctx"}
+    ):
+        return api_tag("gRPC servicer method")
     return None
 
 
@@ -505,7 +571,7 @@ def _detect_rust(
                 description="Rust FFI export (#[no_mangle])",
                 asset_value=AssetValue.HIGH,
             )
-        if _RS_ASYNC_MAIN_ATTR.match(line) and unit.name == "main":
+        if _RS_ASYNC_MAIN_ATTR.match(line) and is_main(unit, cache.declarations):
             return EntrypointTag(
                 kind=EntrypointKind.USER_INPUT,
                 trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
@@ -531,6 +597,8 @@ def _detect_solidity(
     attributes = dict(unit.attributes)
     if attributes.get("solidity_container_kind") == "interface":
         return None
+    if unit.name == "constructor" and attributes.get("solidity_container_kind") == "contract":
+        return api_tag("Solidity deployment constructor")
     if unit.name in {"fallback", "receive"}:
         return EntrypointTag(
             kind=EntrypointKind.API,
@@ -609,43 +677,52 @@ def _detect_js_ts(
     unit: CodeUnit,
     path: str,
 ) -> EntrypointTag | None:
-    route_tag = _detect_file_route(cache, unit, path)
+    exports = cache.declarations.module_exports(unit)
+    route_tag = _detect_file_route({fact.name for fact in exports}, path)
     if route_tag is not None:
         return route_tag
 
-    # AWS Lambda — `exports.handler = ...` or `export const handler = ...`
-    if unit.name in {"handler", "lambdaHandler"}:
-        signature = cache.line(path, unit.location.start_line) or ""
-        if "exports.handler" in signature or "export " in signature:
-            return EntrypointTag(
-                kind=EntrypointKind.API,
-                trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-                description="AWS Lambda handler",
-                asset_value=AssetValue.HIGH,
-            )
+    # Lambda configuration names the export, even when the local name differs.
+    if any(fact.name in {"handler", "lambdaHandler"} and not fact.indirect for fact in exports):
+        return EntrypointTag(
+            kind=EntrypointKind.API,
+            trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
+            description="AWS Lambda handler",
+            asset_value=AssetValue.HIGH,
+        )
 
     # NestJS decorators on methods.
-    decorators = cache.declarations.decorators(unit)
-    for line in decorators:
-        if _JS_NEST_DECORATOR.match(line):
+    if unit.kind != NodeKind.METHOD:
+        return None
+    for line in cache.declarations.decorators(unit):
+        if match := _JS_NEST_DECORATOR.match(line):
             return EntrypointTag(
                 kind=EntrypointKind.API,
                 trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-                description="NestJS controller method",
+                description=(
+                    "NestJS WebSocket handler"
+                    if match.group(1) == "SubscribeMessage"
+                    else "NestJS controller method"
+                ),
                 asset_value=AssetValue.HIGH,
+            )
+        if _JS_NEST_MESSAGE.match(line):
+            return EntrypointTag(
+                kind=EntrypointKind.THIRD_PARTY,
+                trust_level=TrustLevel.SEMI_TRUSTED_EXTERNAL,
+                description="NestJS microservice message handler",
+                asset_value=AssetValue.MEDIUM,
             )
     return None
 
 
-_HTTP_EXPORT_NAMES = frozenset({"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"})
-
-
-def _detect_file_route(cache: _SourceCache, unit: CodeUnit, path: str) -> EntrypointTag | None:
+def _detect_file_route(exported_names: set[str], path: str) -> EntrypointTag | None:
     """Retain file-route conventions without attributing a framework or activation."""
-    exported_names = {fact.name for fact in cache.declarations.module_exports(unit)}
     normalized = path.replace("\\", "/")
     basename = normalized.rsplit("/", 1)[-1]
-    if basename.startswith("route.") and exported_names & _HTTP_EXPORT_NAMES:
+    if (
+        basename.startswith("route.") or basename in {"+server.ts", "+server.js"}
+    ) and exported_names & HTTP_EXPORT_NAMES:
         return EntrypointTag(
             kind=EntrypointKind.API,
             trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
@@ -678,7 +755,7 @@ def _java_servlet_callback(graph: CodeGraph, unit: CodeUnit, cache: _SourceCache
     ]
     if types != ["HttpServletRequest", "HttpServletResponse"]:
         return False
-    pending = [cache.servlet_owners.get(unit.id, "")]
+    pending = [cache.owners.get(unit.id, "")]
     seen = set()
     while pending:
         owner = pending.pop()
@@ -691,7 +768,7 @@ def _java_servlet_callback(graph: CodeGraph, unit: CodeUnit, cache: _SourceCache
             and dict(declaration.attributes).get("java_servlet_base") is True
         ):
             return True
-        pending.extend(cache.servlet_bases.get(owner, ()))
+        pending.extend(cache.bases.get(owner, ()))
     return False
 
 
@@ -702,29 +779,8 @@ def _detect_java(
     *,
     servlet_callback: bool = False,
 ) -> EntrypointTag | None:
-    decorators = cache.declarations.decorators(unit)
-    for line in decorators:
-        if _JAVA_SPRING_HANDLER.match(line):
-            return EntrypointTag(
-                kind=EntrypointKind.API,
-                trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-                description="Spring MVC/WebFlux handler",
-                asset_value=AssetValue.HIGH,
-            )
-        if _JAVA_JAXRS_HANDLER.match(line):
-            return EntrypointTag(
-                kind=EntrypointKind.API,
-                trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-                description="JAX-RS handler",
-                asset_value=AssetValue.HIGH,
-            )
-        if _JAVA_KAFKA_LISTENER.match(line):
-            return EntrypointTag(
-                kind=EntrypointKind.THIRD_PARTY,
-                trust_level=TrustLevel.SEMI_TRUSTED_EXTERNAL,
-                description="Kafka listener",
-                asset_value=AssetValue.MEDIUM,
-            )
+    if tag := jvm_handler(cache.declarations, unit, kotlin=False):
+        return tag
     # Servlet convention: method names doGet/doPost/... on an HttpServlet.
     if servlet_callback and unit.name in {
         "doGet",
@@ -734,6 +790,7 @@ def _detect_java(
         "doHead",
         "doOptions",
         "doTrace",
+        "service",
     }:
         return EntrypointTag(
             kind=EntrypointKind.API,
@@ -741,30 +798,6 @@ def _detect_java(
             description="HttpServlet method",
             asset_value=AssetValue.HIGH,
         )
-    return None
-
-
-def _detect_csharp(
-    cache: _SourceCache,
-    unit: CodeUnit,
-    path: str,
-) -> EntrypointTag | None:
-    decorators = cache.declarations.decorators(unit)
-    for line in decorators:
-        if _CS_HTTP_ATTR.match(line):
-            return EntrypointTag(
-                kind=EntrypointKind.API,
-                trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-                description="ASP.NET Core HTTP handler",
-                asset_value=AssetValue.HIGH,
-            )
-        if _CS_AZURE_FUNC_ATTR.match(line):
-            return EntrypointTag(
-                kind=EntrypointKind.API,
-                trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-                description="Azure Function",
-                asset_value=AssetValue.HIGH,
-            )
     return None
 
 
@@ -839,8 +872,7 @@ def _detect_masm(
             description="Miden Assembly program begin block",
             asset_value=AssetValue.HIGH,
         )
-    signature = cache.line(path, unit.location.start_line) or ""
-    if role == "public" or _MASM_EXPORT.match(signature):
+    if role == "public":
         return EntrypointTag(
             kind=EntrypointKind.API,
             trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
@@ -855,17 +887,19 @@ def _detect_haskell(
     unit: CodeUnit,
     path: str,
 ) -> EntrypointTag | None:
-    if unit.name != "main":
+    if unit.kind != NodeKind.FUNCTION or not unit.id.endswith(f":{unit.name}"):
         return None
-    # Confirm the file actually declares `main ::` or `main =` at column 0.
-    for line in cache.iter_lines(path):
-        if _HASKELL_MAIN.match(line):
-            return EntrypointTag(
-                kind=EntrypointKind.USER_INPUT,
-                trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-                description="Haskell main",
-                asset_value=AssetValue.HIGH,
-            )
+    if unit.name == "main":
+        return EntrypointTag(
+            kind=EntrypointKind.USER_INPUT,
+            trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
+            description="Haskell main",
+            asset_value=AssetValue.HIGH,
+        )
+    if _YESOD_HANDLER.fullmatch(unit.name) or (
+        unit.return_type and "Server" in unit.return_type.name
+    ):
+        return cache.haskell_handler(unit)
     return None
 
 
@@ -874,42 +908,35 @@ def _detect_erlang(
     unit: CodeUnit,
     path: str,
 ) -> EntrypointTag | None:
-    """Mark any function listed in -export([...]) as an entrypoint."""
-    if dict(unit.attributes).get("erlang_exported") is True:
+    """Specialize exported functions by the file's declared OTP behaviours."""
+    attributes = dict(unit.attributes)
+    if not attributes.get("erlang_exported"):
+        return None
+    callback = unit.name, attributes.get("erlang_arity")
+    if callback in {
+        ("handle_call", 3),
+        ("handle_cast", 2),
+        ("handle_info", 2),
+    } and "gen_server" in cache.behaviours(path):
         return EntrypointTag(
-            kind=EntrypointKind.API,
-            trust_level=TrustLevel.SEMI_TRUSTED_EXTERNAL,
-            description="Erlang -export declaration",
-            asset_value=AssetValue.MEDIUM,
+            EntrypointKind.THIRD_PARTY,
+            TrustLevel.SEMI_TRUSTED_EXTERNAL,
+            "OTP gen_server message callback",
+            AssetValue.MEDIUM,
         )
-    return None
-
-
-def _erlang_exported_names(cache: _SourceCache, path: str) -> set[str]:
-    """Extract the names inside every -export([fn/arity, ...]) in the file."""
-    names: set[str] = set()
-    in_export = False
-    buf: list[str] = []
-    for line in cache.iter_lines(path):
-        if not in_export:
-            match = _ERLANG_EXPORT.match(line)
-            if match:
-                in_export = True
-                buf = [line[match.end() :]]
-        else:
-            buf.append(line)
-        if in_export and "]" in line:
-            joined = " ".join(buf)
-            list_section = joined.split("]", 1)[0]
-            for entry in list_section.split(","):
-                entry = entry.strip()
-                if not entry or "/" not in entry:
-                    continue
-                name, _, _ = entry.partition("/")
-                names.add(name.strip())
-            in_export = False
-            buf = []
-    return names
+    if callback in {
+        ("init", 2),
+        ("websocket_handle", 2),
+    } and "cowboy_websocket" in cache.behaviours(path):
+        return api_tag("Cowboy WebSocket handler")
+    if callback == ("init", 2) and "cowboy_handler" in cache.behaviours(path):
+        return api_tag("Cowboy request handler")
+    return EntrypointTag(
+        kind=EntrypointKind.API,
+        trust_level=TrustLevel.SEMI_TRUSTED_EXTERNAL,
+        description="Erlang -export declaration",
+        asset_value=AssetValue.MEDIUM,
+    )
 
 
 def _detect_swift(
@@ -918,7 +945,56 @@ def _detect_swift(
     path: str,
 ) -> EntrypointTag | None:
     """Detect an explicit type main method declared inside a Swift @main type."""
-    del path
+    if unit.kind == NodeKind.METHOD and unit.parameters:
+        first = unit.parameters[0].type_ref
+        if (
+            first
+            and (
+                (
+                    unit.name in {"applicationDidFinishLaunching", "applicationWillFinishLaunching"}
+                    and first.name == "Notification"
+                    and cache.declarations.swift_labels(unit) == ("_",)
+                )
+                or (
+                    unit.name == "application"
+                    and first.name == "NSApplication"
+                    and cache.declarations.swift_labels(unit)
+                    in {("_", "openFile"), ("_", "openFiles"), ("_", "open")}
+                )
+            )
+            and cache.declarations.swift_app_delegate(unit)
+        ):
+            return api_tag("Swift NSApplicationDelegate lifecycle method")
+        if (
+            first
+            and unit.name == "application"
+            and first.name == "UIApplication"
+            and cache.declarations.swift_labels(unit)
+            in {
+                ("_", "open", "options"),
+                ("_", "didFinishLaunchingWithOptions"),
+                ("_", "didRegisterForRemoteNotificationsWithDeviceToken"),
+                ("_", "didFailToRegisterForRemoteNotificationsWithError"),
+                ("_", "configurationForConnecting", "options"),
+                ("_", "continue", "restorationHandler"),
+                ("_", "didReceiveRemoteNotification"),
+                ("_", "didReceiveRemoteNotification", "fetchCompletionHandler"),
+                ("_", "performActionFor", "completionHandler"),
+            }
+        ):
+            return api_tag("Swift UIApplicationDelegate lifecycle method")
+        if (
+            first
+            and unit.name == "scene"
+            and first.name == "UIScene"
+            and cache.declarations.swift_labels(unit)
+            in {
+                ("_", "openURLContexts"),
+                ("_", "continue"),
+                ("_", "willConnectTo", "options"),
+            }
+        ):
+            return api_tag("Swift UISceneDelegate lifecycle method")
     if cache.declarations.is_swift_main(unit):
         return EntrypointTag(
             kind=EntrypointKind.USER_INPUT,
@@ -929,107 +1005,40 @@ def _detect_swift(
     return None
 
 
-def _detect_kotlin(
-    cache: _SourceCache,
-    unit: CodeUnit,
-    path: str,
-) -> EntrypointTag | None:
-    """Detect Kotlin entrypoints.
-
-    Layers tried in order:
-    1. Spring MVC / WebFlux annotations (``@GetMapping``, ``@PostMapping``,
-       etc.) — shared with the Java detector because the annotations are
-       identical across the two languages.
-    2. Android Activity / Service / BroadcastReceiver lifecycle method
-       names. These are attacker-reachable when the component is exported
-       (``android:exported="true"`` in the manifest) — we over-detect
-       here and let the override file tighten when appropriate.
-    """
-    decorators = cache.declarations.decorators(unit)
-    for line in decorators:
-        if _JAVA_SPRING_HANDLER.match(line):
-            return EntrypointTag(
-                kind=EntrypointKind.API,
-                trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-                description="Spring MVC/WebFlux handler (Kotlin)",
-                asset_value=AssetValue.HIGH,
-            )
-    if unit.name in _KOTLIN_ANDROID_LIFECYCLE_METHODS:
-        return EntrypointTag(
-            kind=EntrypointKind.API,
-            trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-            description="Android component lifecycle method",
-            asset_value=AssetValue.HIGH,
-        )
-    return None
-
-
-def _detect_go(
-    cache: _SourceCache,
-    unit: CodeUnit,
-    path: str,
-) -> EntrypointTag | None:
-    """Detect Go entrypoints via call-site route registrations.
-
-    Go has no annotation syntax for HTTP handlers — they're wired at
-    call sites like ``http.HandleFunc("/path", name)`` or
-    ``r.GET("/path", handler)``. For each file we compile the set of
-    function names referenced as handlers, then tag matching nodes.
-    Registrations that pass anonymous closures or method expressions
-    (``obj.Method``) are also captured — the second form is recorded
-    dotted; we tag any node whose basename matches.
-    """
-    handlers = cache.go_http_handler_names(path)
-    if not handlers:
-        return None
-    if unit.name in handlers:
-        return EntrypointTag(
-            kind=EntrypointKind.API,
-            trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-            description="Go HTTP handler (net/http or router DSL)",
-            asset_value=AssetValue.HIGH,
-        )
-    return None
-
-
 def _detect_ruby(
     cache: _SourceCache,
     unit: CodeUnit,
     path: str,
 ) -> EntrypointTag | None:
-    """Detect Ruby entrypoints: Rails controller actions and Sidekiq workers.
-
-    Rails controllers are classes that inherit from
-    ``ApplicationController`` / ``ActionController::*`` — every public
-    instance method of such a class is an action. We tag any method
-    whose node id starts with ``<Module>:<ClassName>.`` and whose class
-    name appears in the file's controller set.
-
-    Sidekiq workers are classes that ``include Sidekiq::Worker`` /
-    ``include Sidekiq::Job``. Their ``perform`` method handles queue
-    messages — only that one method is tagged per worker class.
-    """
+    """Match Sinatra blocks and public instance callbacks."""
     attributes = dict(unit.attributes)
-    instance = attributes.get("ruby_receiver") == "instance"
+    if attributes.get("ruby_sinatra_verb"):
+        return api_tag("Sinatra route block")
     if (
-        instance
-        and attributes.get("ruby_controller") is True
-        and attributes.get("ruby_visibility") == "public"
-        and unit.name != "initialize"
+        unit.kind != NodeKind.METHOD
+        or attributes.get("ruby_receiver") != "instance"
+        or attributes.get("ruby_visibility") != "public"
     ):
-        return EntrypointTag(
-            kind=EntrypointKind.API,
-            trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-            description="Rails controller action",
-            asset_value=AssetValue.HIGH,
+        return None
+    if attributes.get("ruby_controller") is True and unit.name != "initialize":
+        return api_tag("Rails controller action")
+    if unit.name == "call" and len(unit.parameters) == 1 and unit.parameters[0].name == "env":
+        return api_tag("Rack call(env) handler")
+    if unit.name == "perform":
+        owner = cache.owners.get(unit.id, "")
+        active_job = any(
+            base.endswith((":ApplicationJob", ":ActiveJob::Base"))
+            for base in cache.bases.get(owner, [])
         )
-    if instance and attributes.get("ruby_worker") is True and unit.name == "perform":
-        return EntrypointTag(
-            kind=EntrypointKind.THIRD_PARTY,
-            trust_level=TrustLevel.SEMI_TRUSTED_EXTERNAL,
-            description="Sidekiq worker perform method",
-            asset_value=AssetValue.MEDIUM,
-        )
+        if attributes.get("ruby_worker") is True or active_job:
+            return EntrypointTag(
+                kind=EntrypointKind.THIRD_PARTY,
+                trust_level=TrustLevel.SEMI_TRUSTED_EXTERNAL,
+                description="Rails Active Job perform method"
+                if active_job
+                else "Sidekiq worker perform method",
+                asset_value=AssetValue.MEDIUM,
+            )
     return None
 
 
@@ -1073,6 +1082,15 @@ def _detect_dart(
     execute in-process and aren't directly attacker-reachable —
     add them via the override file if you want them surfaced.
     """
+    if (
+        unit.kind == NodeKind.FUNCTION
+        and unit.name == "onRequest"
+        and "routes" in Path(path).parts
+        and unit.parameters
+        and unit.parameters[0].type_ref is not None
+        and unit.parameters[0].type_ref.name == "RequestContext"
+    ):
+        return api_tag("Dart Frog request handler")
     decorators = cache.declarations.decorators(unit)
     for line in decorators:
         if _DART_VM_ENTRY_POINT.match(line):
@@ -1104,6 +1122,8 @@ def _detect_move(
 
 
 def _detect_tact(unit: CodeUnit) -> EntrypointTag | None:
+    if unit.kind == NodeKind.METHOD and dict(unit.attributes).get("tact_getter"):
+        return api_tag("Tact contract getter")
     tact_role = _unit_attr(unit, "tact_role") or unit.name
     if unit.kind.value == "method" and tact_role in {"init", "receive", "external", "bounced"}:
         return EntrypointTag(
@@ -1133,8 +1153,7 @@ def _detect_sway(
     unit: CodeUnit,
     path: str,
 ) -> EntrypointTag | None:
-    signature = cache.signature_block(path, unit.location.start_line) or ""
-    if unit.kind.value == "function" and "pub fn" in signature:
+    if dict(unit.attributes).get("sway_public") and not dict(unit.attributes).get("sway_abi"):
         return EntrypointTag(
             kind=EntrypointKind.API,
             trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
@@ -1152,7 +1171,9 @@ def _detect_sway(
 
 
 def _detect_rego(unit: CodeUnit) -> EntrypointTag | None:
-    if unit.name in {"allow", "deny", "violation"}:
+    if dict(unit.attributes).get("regal_report") and not unit.parameters:
+        return api_tag("Regal linter report rule")
+    if unit.name in {"allow", "deny", "violation", "warn"} and not unit.parameters:
         return EntrypointTag(
             kind=EntrypointKind.API,
             trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
@@ -1221,6 +1242,20 @@ def _detect_objc(unit: CodeUnit) -> EntrypointTag | None:
     reached after launch. Their signatures are stable enough that a
     name match is sufficient.
     """
+    if unit.name in {
+        "applicationDidFinishLaunching:",
+        "applicationWillFinishLaunching:",
+        "application:openFiles:",
+        "application:openFile:",
+        "application:openURLs:",
+    }:
+        return api_tag("Objective-C NSApplicationDelegate lifecycle method")
+    if unit.name in {
+        "scene:openURLContexts:",
+        "scene:continueUserActivity:",
+        "scene:willConnectToSession:options:",
+    }:
+        return api_tag("Objective-C UISceneDelegate lifecycle method")
     if unit.name in _OBJC_APP_DELEGATE_SELECTORS:
         return EntrypointTag(
             kind=EntrypointKind.API,
@@ -1239,126 +1274,70 @@ class _SourceCache:
         language: str | None = None,
         prepared: Mapping[str, CDeclarationIndex] | None = None,
     ) -> None:
-        self.servlet_owners: dict[str, str] = {}
-        self.servlet_bases: dict[str, list[str]] = {}
-        self._lines: dict[str, list[str]] = {}
-        self._scan_cache: dict[str, set[str]] = {}
+        self.owners: dict[str, str] = {}
+        self.bases: dict[str, list[str]] = {}
+        self.ktor: KtorBindings | None = None
+        self._haskell: dict[str, tuple[set[str], bool]] = {}
+        self._behaviours: dict[str, set[str]] = {}
         self._python_decorators: dict[str, list[DecoratorFact]] = {}
         self.declarations = DeclarationCache(language, prepared)
 
     def python_decorators(self, path: str) -> list[DecoratorFact]:
         if path not in self._python_decorators:
-            self._python_decorators[path] = python_decorators(path)
+            self._python_decorators[path] = python_decorators(
+                path, root=self.declarations.syntax_root(path)
+            )
         return self._python_decorators[path]
 
-    def _read(self, path: str) -> list[str]:
-        cached = self._lines.get(path)
-        if cached is not None:
-            return cached
-        try:
-            text = Path(path).read_text()
-        except (OSError, UnicodeDecodeError):
-            text = ""
-        lines = text.splitlines()
-        self._lines[path] = lines
-        return lines
+    def behaviours(self, path: str) -> set[str]:
+        if path not in self._behaviours:
+            root = self.declarations.syntax_root(path)
+            self._behaviours[path] = (
+                {
+                    node_text(name)
+                    for form in root.named_children
+                    if form.type == "behaviour_attribute"
+                    if (name := form.child_by_field_name("name")) is not None
+                }
+                if root
+                else set()
+            )
+        return self._behaviours[path]
 
-    def line(self, path: str, one_indexed: int) -> str | None:
-        lines = self._read(path)
-        idx = one_indexed - 1
-        if 0 <= idx < len(lines):
-            return lines[idx]
+    def haskell_handler(self, unit: CodeUnit) -> EntrypointTag | None:
+        path = unit.location.file_path
+        if path not in self._haskell:
+            root = self.declarations.syntax_root(path)
+            if root is None:
+                return None
+            modules = {
+                node_text(module).partition(".")[0]
+                for imports in root.named_children
+                if imports.type == "imports"
+                for item in imports.named_children
+                if item.type == "import"
+                if (module := item.child_by_field_name("module")) is not None
+            }
+            # Scaffolded Yesod applications re-export the framework from Import.
+            handler_module = any(
+                header.type == "header"
+                and (module := header.child_by_field_name("module")) is not None
+                and node_text(module).startswith("Handler.")
+                for header in root.named_children
+            )
+            self._haskell[path] = modules, handler_module and "Import" in modules
+        modules, prelude = self._haskell[path]
+        result = unit.return_type.name if unit.return_type else ""
+        if _YESOD_HANDLER.fullmatch(unit.name) and (
+            "Yesod" in modules or (prelude and result.startswith("Handler "))
+        ):
+            return api_tag("Yesod route handler")
+        # Quantified signatures can retain the entire arrow chain.
+        if "Servant" in modules and re.match(
+            r"(?:Servant\.)?ServerT?\s", result.rsplit("->", 1)[-1].strip()
+        ):
+            return api_tag("Servant server declaration")
         return None
-
-    def iter_lines(self, path: str) -> list[str]:
-        """Return all lines of the file (cached) for whole-file scans."""
-        return self._read(path)
-
-    def go_http_handler_names(self, path: str) -> set[str]:
-        """Extract Go HTTP handler names registered in the file.
-
-        Scans for ``http.HandleFunc("/path", name)``, ``http.Handle(...)``,
-        and router-DSL shapes like ``r.GET("/path", handler)``. The
-        handler reference is usually a bare identifier (``handler``) but
-        can be a method expression (``obj.Method``); we record the last
-        dotted segment for lookup against Trailmark node names.
-        """
-        key = f"go_handlers::{path}"
-        cached = self._scan_cache.get(key)
-        if cached is not None:
-            return cached
-        names: set[str] = set()
-        for line in self._read(path):
-            for match in _GO_HTTP_HANDLE.finditer(line):
-                names.add(match.group(2).rsplit(".", 1)[-1])
-            for match in _GO_ROUTER_VERB.finditer(line):
-                names.add(match.group(3).rsplit(".", 1)[-1])
-        self._scan_cache[key] = names
-        return names
-
-    def ruby_rails_controller_classes(self, path: str) -> set[str]:
-        """Extract class names that inherit from Rails controller bases."""
-        key = f"ruby_rails::{path}"
-        cached = self._scan_cache.get(key)
-        if cached is not None:
-            return cached
-        names: set[str] = set()
-        for line in self._read(path):
-            match = _RUBY_RAILS_CONTROLLER_CLASS.match(line)
-            if match:
-                names.add(match.group(1))
-        self._scan_cache[key] = names
-        return names
-
-    def ruby_sidekiq_worker_classes(self, path: str) -> set[str]:
-        """Return class names whose body contains ``include Sidekiq::Worker``.
-
-        Tracked by scanning for the include directive and associating it
-        with the most recently opened ``class <Name>`` block. This is a
-        one-level heuristic — nested classes aren't perfectly modeled —
-        but matches idiomatic Sidekiq worker layout.
-        """
-        key = f"ruby_sidekiq::{path}"
-        cached = self._scan_cache.get(key)
-        if cached is not None:
-            return cached
-        names: set[str] = set()
-        class_stack: list[str] = []
-        for line in self._read(path):
-            stripped = line.strip()
-            # Crude class-open / class-close tracking. Good enough for
-            # typical worker files, not a general Ruby parser.
-            class_open = re.match(r"^\s*class\s+(\w+)\b", line)
-            if class_open:
-                class_stack.append(class_open.group(1))
-                continue
-            if stripped == "end" and class_stack:
-                class_stack.pop()
-                continue
-            if class_stack and _RUBY_SIDEKIQ_INCLUDE.match(line):
-                names.add(class_stack[-1])
-        self._scan_cache[key] = names
-        return names
-
-    def signature_block(self, path: str, start_line: int) -> str | None:
-        """Return the function signature as a single line.
-
-        Solidity / Rust signatures can wrap across several lines. Join
-        up to 8 lines starting at ``start_line`` and stop at the first
-        line containing an opening brace.
-        """
-        lines = self._read(path)
-        idx = start_line - 1
-        if idx < 0 or idx >= len(lines):
-            return None
-        parts: list[str] = []
-        for offset in range(8):
-            if idx + offset >= len(lines):
-                break
-            parts.append(lines[idx + offset])
-            if "{" in lines[idx + offset]:
-                break
-        return " ".join(parts)
 
 
 def _find_repo_root(start: Path) -> Path:
@@ -1375,8 +1354,10 @@ def _find_repo_root(start: Path) -> Path:
     return start
 
 
-def _detect_main_functions(graph: CodeGraph) -> dict[str, EntrypointTag]:
-    """Mark any top-level function named ``main`` as a CLI entrypoint.
+def _detect_main_functions(
+    graph: CodeGraph, declarations: DeclarationCache
+) -> dict[str, EntrypointTag]:
+    """Mark language-specific program startup functions as CLI entrypoints.
 
     Uses TRUSTED_INTERNAL because the developer explicitly invoked it —
     it's an API boundary but not an external attacker surface by default.
@@ -1384,14 +1365,7 @@ def _detect_main_functions(graph: CodeGraph) -> dict[str, EntrypointTag]:
     """
     result: dict[str, EntrypointTag] = {}
     for node_id, unit in graph.nodes.items():
-        if dict(unit.attributes).get("executable") is False:
-            continue
-        is_vb = lower_suffix(unit.location.file_path) == ".vb"
-        if (is_vb and not dict(unit.attributes).get("vb_main")) or (
-            not is_vb and unit.name != "main"
-        ):
-            continue
-        if unit.kind.value not in {"function", "method"}:
+        if not is_main(unit, declarations):
             continue
         result[node_id] = EntrypointTag(
             kind=EntrypointKind.USER_INPUT,
@@ -1406,7 +1380,7 @@ def _detect_pyproject_scripts(
     graph: CodeGraph,
     repo_root: Path,
 ) -> dict[str, EntrypointTag]:
-    """Read ``[project.scripts]`` from pyproject.toml and tag each target.
+    """Read console and GUI scripts from pyproject.toml and tag each target.
 
     Entries take the form ``name = "module.path:function"``. We first try the
     matching node ID directly, then fall back to an unambiguous file path suffix
@@ -1425,12 +1399,14 @@ def _detect_pyproject_scripts(
     project = data.get("project")
     if not isinstance(project, dict):
         return {}
-    scripts_raw = project.get("scripts")
-    if not isinstance(scripts_raw, dict):
-        return {}
-
+    scripts = (
+        (section, name, value)
+        for section in ("gui-scripts", "scripts")
+        if isinstance(entries := project.get(section), dict)
+        for name, value in entries.items()
+    )
     result: dict[str, EntrypointTag] = {}
-    for script_name, target in scripts_raw.items():
+    for section, script_name, target in scripts:
         if not isinstance(target, str) or ":" not in target:
             continue
         module_path, func_name = target.rsplit(":", 1)
@@ -1443,7 +1419,11 @@ def _detect_pyproject_scripts(
                 SourceLocation(str(pyproject), 1, max(1, len(source.splitlines()))),
                 symbol=target,
                 binding="resolved" if node_id else "unresolved",
-                details=(("script_name", script_name), ("location_precision", "file")),
+                details=(
+                    ("script_name", script_name),
+                    ("section", section),
+                    ("location_precision", "file"),
+                ),
                 unresolved=() if node_id else ("script_target",),
             )
         )
@@ -1452,7 +1432,7 @@ def _detect_pyproject_scripts(
         result[node_id] = EntrypointTag(
             kind=EntrypointKind.USER_INPUT,
             trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-            description=f"pyproject.toml [project.scripts] entry ({target})",
+            description=f"pyproject.toml [project.{section}] entry ({target})",
             asset_value=AssetValue.MEDIUM,
         )
     return result
@@ -1464,18 +1444,28 @@ def _resolve_script_target(
     func_name: str,
 ) -> str | None:
     """Find the node id matching a ``module.path:function`` script target."""
+
+    def matches_function(unit: CodeUnit) -> bool:
+        return (
+            unit.name == func_name
+            and unit.kind == NodeKind.FUNCTION
+            and lower_suffix(unit.location.file_path) == ".py"
+            and unit.id.endswith(f":{func_name}")
+        )
+
     exact_id = f"{module_path}:{func_name}"
     unit = graph.nodes.get(exact_id)
-    if unit is not None and unit.name == func_name:
+    if unit is not None and matches_function(unit):
         return exact_id
 
-    suffix = module_path.replace(".", "/") + ".py"
+    module = module_path.replace(".", "/")
+    suffixes = (f"{module}.py", f"{module}/__init__.py")
     matches: list[str] = []
     for node_id, unit in graph.nodes.items():
-        if unit.name != func_name:
+        if not matches_function(unit):
             continue
         path = unit.location.file_path.replace("\\", "/")
-        if path == suffix or path.endswith(f"/{suffix}"):
+        if any(path == suffix or path.endswith(f"/{suffix}") for suffix in suffixes):
             matches.append(node_id)
     if len(matches) == 1:
         return matches[0]
@@ -1595,7 +1585,7 @@ def _entry_to_matches(
 
     matches: list[tuple[str, EntrypointTag]] = []
     for node_id, unit in graph.nodes.items():
-        if unit.kind.value not in {"function", "method"}:
+        if unit.kind not in {NodeKind.FUNCTION, NodeKind.METHOD, NodeKind.PROCEDURE}:
             continue
         if all(condition(unit) for condition in conditions):
             matches.append((node_id, tag))
@@ -1707,7 +1697,6 @@ _SOURCE_DETECTORS = {
         ((".rs",), _detect_rust),
         ((".sol",), _detect_solidity),
         ((".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"), _detect_js_ts),
-        ((".cs",), _detect_csharp),
         ((".php", ".phtml"), _detect_php),
         ((".cairo",), _detect_cairo),
         ((".circom",), _detect_circom),
@@ -1715,13 +1704,11 @@ _SOURCE_DETECTORS = {
         ((".hs",), _detect_haskell),
         ((".erl",), _detect_erlang),
         ((".swift",), _detect_swift),
-        ((".kt", ".kts"), _detect_kotlin),
         ((".dart",), _detect_dart),
         ((".move",), _detect_move),
         ((".sw",), _detect_sway),
         ((".proto",), _detect_proto),
         ((".thrift",), _detect_thrift),
-        ((".go",), _detect_go),
         ((".rb",), _detect_ruby),
         ((".c", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".hh", ".hxx"), _detect_c_cpp),
     )

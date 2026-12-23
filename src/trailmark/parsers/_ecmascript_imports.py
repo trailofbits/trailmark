@@ -67,7 +67,7 @@ def import_bindings(root: Node, file_path: str, language: str) -> dict[str, Impo
         type_only = any(n.type == "type" for n in statement.children)
         path = _local_source(specifier, file_path, language)
         selected = planned_source(str(path)) if path is not None else None
-        for local, exported, member_type_only in _import_names(clause):
+        for local, exported, member_type_only in import_names(clause):
             symbol = "$default" if exported == "default" else exported
             target = f"import({specifier!r}):{symbol}"
             if (
@@ -90,7 +90,8 @@ def import_bindings(root: Node, file_path: str, language: str) -> dict[str, Impo
     return bindings
 
 
-def _import_names(clause: Node) -> list[tuple[str, str, bool]]:
+def import_names(clause: Node) -> list[tuple[str, str, bool]]:
+    """Return local names, exported names and inline type-only flags for a clause."""
     result = []
     for child in clause.named_children:
         if child.type == "named_imports":
@@ -114,6 +115,45 @@ def _import_names(clause: Node) -> list[tuple[str, str, bool]]:
             if name is not None:
                 result.append((node_text(name), "$namespace", False))
     return result
+
+
+def string_literal(node: Node) -> str | None:
+    node = unwrap_callable(node)
+    if node.type not in {"string", "template_string"}:
+        return None
+    if any(
+        child.type in {"template_substitution", "escape_sequence"} for child in node.named_children
+    ):
+        return None
+    return node_text(node)[1:-1]
+
+
+def object_fields(expression: Node) -> dict[str, Node]:
+    """Extract options only when all keys are static and unambiguous."""
+    obj = unwrap_callable(expression)
+    if obj.type != "object":
+        return {}
+    fields: dict[str, Node] = {}
+    for field in obj.named_children:
+        if field.is_extra:
+            continue
+        if field.type == "shorthand_property_identifier":
+            key, value = field, field
+        elif field.type == "pair":
+            key, value = field.child_by_field_name("key"), field.child_by_field_name("value")
+        elif field.type == "method_definition" and not any(
+            child.type in {"get", "set"} for child in field.children
+        ):
+            key, value = field.child_by_field_name("name"), field
+        else:
+            return {}
+        if key is None or value is None:
+            return {}
+        name = string_literal(key) if key.type == "string" else node_text(key)
+        if key.type == "computed_property_name" or not name or name in fields:
+            return {}
+        fields[name] = value
+    return fields
 
 
 def _local_source(specifier: str, file_path: str, language: str) -> Path | None:

@@ -123,6 +123,61 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/python-api.md", "`verify_sources=True`"),
     ("docs/graph-model.md", "an unavailable or ambiguous Python base never falls back"),
     ("docs/graph-model.md", "Go containment resolves receiver declarations"),
+    ("docs/parser-coverage.md", "Go gives direct callback arguments to selector calls"),
+    ("docs/parser-coverage.md", "These nodes own their calls and branches"),
+    ("docs/parser-coverage.md", "a function literal returned as the sole result"),
+    ("docs/parser-coverage.md", "Rust closures inside functions and methods"),
+    ("docs/call-resolution.md", "the closure owns the call to `render`"),
+    ("docs/entrypoints.md", "Unary gRPC methods require an embedded server stub"),
+    ("docs/entrypoints.md", "`axum.route`, `actix-web.route` and `warp.route`"),
+    ("docs/entrypoints.md", "Direct closures bind by source position"),
+    ("docs/entrypoints.md", "Ktor requires a routing import"),
+    ("docs/entrypoint-patterns.md", "a unique top-level extension with a Ktor receiver"),
+    (
+        "docs/entrypoint-patterns.md",
+        "An explicitly imported verb can also appear in `with(server)`",
+    ),
+    ("docs/entrypoints.md", "Inline modules and path overrides block conventional file lookup"),
+    ("docs/entrypoints.md", "a known local factory return takes precedence"),
+    ("docs/entrypoints.md", "a function declaration or a callable `const`"),
+    ("docs/entrypoints.md", "Script and module functions named `main` qualify for startup"),
+    ("docs/parser-coverage.md", "after the last matching `end`"),
+    ("docs/parser-coverage.md", "syntax errors only inside delimited function bodies"),
+    ("docs/parser-coverage.md", "An unshadowed `@static if` retains declarations"),
+    ("docs/call-resolution.md", "Calls to conditional definitions remain uncertain"),
+    ("docs/entrypoints.md", "`ktor.route` evidence records the verb"),
+    ("docs/entrypoint-patterns.md", "returning `IActionResult` can match by convention"),
+    ("docs/entrypoint-patterns.md", "A field typed `WebApplication` needs a file-level"),
+    ("docs/entrypoints.md", "tests/fixtures/entrypoints/README.md"),
+    ("docs/entrypoints.md", "`vapor.route` checks typed router parameters"),
+    ("docs/entrypoints.md", "`swiftui.open_url` binds"),
+    ("docs/entrypoints.md", "Regal `report contains` rules"),
+    ("docs/entrypoints.md", "`HTTP.listen` or `HTTP.listen!`"),
+    ("docs/entrypoints.md", "`love.run`, `love.update` and `love.draw`"),
+    ("docs/entrypoint-patterns.md", "Qualified `Servant.Server` also matches"),
+    ("docs/entrypoint-patterns.md", "can also export `websocket_handle/2`"),
+    ("docs/entrypoint-patterns.md", "io.awspring.cloud.messaging.listener.annotation.SqsListener"),
+    ("docs/parser-coverage.md", "Lean can recover a trailing unindented IO definition"),
+    ("docs/parser-coverage.md", "Swift can retry a simple"),
+    ("docs/parser-coverage.md", "single-line `component!` declarations and impl aliases"),
+    ("docs/parser-coverage.md", "Aiken can retry a validator file"),
+    ("docs/call-resolution.md", "`Base.Experimental.@sync`"),
+    ("docs/languages.md", "including public impl methods"),
+    ("docs/entrypoints.md", "`libuv.stream` rule checks the third argument"),
+    ("docs/entrypoints.md", "`qt.connect` matches selected Qt input signals"),
+    ("docs/languages.md", "Qt slots can resolve across C++ files in one directory"),
+    ("docs/languages.md", "An axum, actix-web or warp builder"),
+    ("docs/entrypoint-patterns.md", "At least one must come from the stub package"),
+    ("docs/entrypoint-patterns.md", "Both packages must share the same nearest `go.mod`"),
+    ("docs/entrypoint-patterns.md", "A same-file factory can also bind"),
+    ("docs/entrypoint-patterns.md", "both branches must lead to a router"),
+    ("docs/entrypoint-patterns.md", "single-field tuple struct"),
+    ("docs/entrypoint-patterns.md", "`warp::fs::dir`"),
+    ("docs/entrypoint-patterns.md", "must start with a warp path or verb filter"),
+    ("docs/entrypoint-patterns.md", "Trailmark tags the trailing verb lambda"),
+    ("docs/entrypoint-patterns.md", "An async main attribute"),
+    ("docs/entrypoint-patterns.md", "The second argument supplies buffers"),
+    ("docs/entrypoint-patterns.md", "String-based connections and custom signals do not match"),
     ("docs/parser-coverage.md", "at most 64 syntactic source profiles"),
     ("docs/parser-coverage.md", "Function-body calls are never removed as annotations"),
     ("docs/parser-coverage.md", "4 KiB and 32 parenthesis levels"),
@@ -275,8 +330,40 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/entrypoints.md", "group/guard callback receivers"),
     ("docs/entrypoint-patterns.md", "### Elysia"),
     ("docs/entrypoints.md", "Elysia HTTP registrations"),
+    ("docs/entrypoints.md", "relative path must exactly name an inspected file"),
+    ("docs/entrypoints.md", "`export const GET = wrap(localHandler)`"),
+    ("docs/entrypoints.md", "Legacy Deno standard library `serve` imports"),
+    ("docs/entrypoints.md", "`@MessagePattern` and `@EventPattern` mark `third_party`"),
+    ("docs/entrypoint-patterns.md", "`http`, `https`, `node:http` and `node:https`"),
+    ("docs/entrypoint-patterns.md", "exported handlers in `+server.js` and `+server.ts`"),
+    ("docs/entrypoint-patterns.md", "`ExportedHandler` annotation, assertion or `satisfies`"),
+    ("docs/languages.md", "parameter typed as `FastifyInstance`, `Hono` or `OpenAPIHono`"),
     ("docs/entrypoints.md", "contract apply to every supported frontend"),
     ("docs/entrypoints.md", "decorated with `pyramid.view.view_config`"),
+    ("docs/entrypoints.md", "standard methods on `ModelViewSet[Model]`"),
+    ("docs/entrypoints.md", "an explicit import can include the package prefix"),
+    ("docs/entrypoint-patterns.md", "check its literal `__all__` list or tuple"),
+    ("docs/parser-coverage.md", "Python methods under class-level `if`, `elif` and `else`"),
+    ("docs/call-resolution.md", "an entrypoint tag without a call edge from the registration"),
+    ("docs/entrypoints.md", "Existing `main` and framework tags take precedence"),
+    ("docs/entrypoints.md", "Callback arrays can use `__CLASS__`"),
+    ("docs/entrypoints.md", "After `register Sinatra::Namespace`"),
+    ("docs/entrypoints.md", "`@MutationMapping` and `@SubscriptionMapping`"),
+    ("docs/entrypoints.md", "A `@RabbitHandler` method needs `@RabbitListener`"),
+    ("docs/entrypoints.md", "`shinyApp`, `shinyServer` and `runGadget`"),
+    ("docs/entrypoints.md", "`require_login` from `Dancer2::Plugin::Auth::Extensible`"),
+    ("docs/entrypoints.md", "`$self->routes` or a local router"),
+    ("docs/entrypoints.md", "needs a unique controller in the same package tree"),
+    ("docs/entrypoint-patterns.md", "`index` in `Site::Controller::HomePage`"),
+    ("docs/languages.md", "servers inside gadget functions"),
+    ("docs/languages.md", "Mojolicious and Dancer registrations"),
+    ("docs/entrypoint-patterns.md", "A `views.py` filename alone is insufficient"),
+    ("docs/entrypoint-patterns.md", "wrapped call such as `sys.exit(run())`"),
+    ("docs/entrypoint-patterns.md", "directly or in a `'uses'` entry"),
+    ("docs/entrypoint-patterns.md", "literal `namespace` options on enclosing `Route::group`"),
+    ("docs/entrypoint-patterns.md", "enables one literal namespace prefix"),
+    ("docs/entrypoint-patterns.md", "A nested class needs its own listener"),
+    ("docs/entrypoint-patterns.md", "`io.awspring.cloud.sqs.annotation.SqsListener`"),
     ("docs/parser-coverage.md", "runtime include-path search stay unresolved"),
     ("docs/python-api.md", "`SourcePolicy` applies the same selection contract"),
     ("docs/python-api.md", "a canonical file belongs to the first root that selects it"),
@@ -609,7 +696,16 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/python-api.md", 'paths_between(src, dst, *, max_depth=20, edge_kinds=("calls",))'),
     ("docs/python-api.md", "An empty tuple traverses no edges; invalid kinds raise"),
     ("docs/graph-model.md", "an optional `location` on `references`"),
-    ("docs/entrypoints.md", "Lean 4 | generic named `main` only"),
+    ("docs/entrypoints.md", "Public root `main` definitions and explicit `@[export symbol]`"),
+    ("docs/entrypoints.md", "An ambiguous path suffix stays unresolved"),
+    ("docs/entrypoints.md", "Ambiguous overloads remain candidates under `aspnet.route`"),
+    ("docs/entrypoints.md", "A matching interpreter shebang marks the outer script body"),
+    ("docs/languages.md", "Stored functions and procedures are database entrypoints"),
+    ("docs/call-resolution.md", "module-level HTTP.jl registrations"),
+    ("docs/parser-coverage.md", "Minimal API registrations refer to those nodes"),
+    ("docs/parser-coverage.md", "`ruby_sinatra_verb` and `ruby_sinatra_path`"),
+    ("docs/entrypoint-patterns.md", "Registration alone creates no call edge"),
+    ("README.md", "Find registered handlers, script entrypoints, and public APIs"),
     ("docs/languages.md", "file.inner:function"),
     ("docs/languages.md", "vstd::prelude::verus!"),
     ("docs/languages.md", "file:outer.inner"),
@@ -1028,6 +1124,13 @@ def test_language_keys_match_registry() -> None:
     assert set(keys) == set(supported_languages())
 
 
+def test_entrypoint_coverage_lists_every_frontend() -> None:
+    section = _raw("docs/entrypoints.md").split("## Framework coverage", 1)[1].split("###", 1)[0]
+    rows = re.findall(r"^\| ([^|]+?) \| (.+) \|$", section, re.MULTILINE)
+    languages = [name for name, _ in rows if name not in {"Language", "---"}]
+    assert sorted(languages) == sorted(row[0] for row in _language_rows())
+
+
 def test_language_extensions_match_registry() -> None:
     for _name, extensions, key, _extracts in _language_rows():
         documented = {item.strip().strip("`") for item in extensions.split(",")}
@@ -1110,6 +1213,38 @@ def test_documented_example_graph(tmp_path: Path) -> None:
     assert [n["id"] for n in engine.ancestors_of("Auth._check_sig")] == ["app:Auth.verify"]
     unresolved = engine.unresolved_calls("handle_request")
     assert [row["target"] for row in unresolved] == ["proxy.unresolved:auth.verify"]
+
+
+def test_shared_route_handler_example(tmp_path: Path) -> None:
+    source = _code_block_after("docs/entrypoints.md", "Registrations and bindings", "javascript")
+    (tmp_path / "app.js").write_text(source)
+    engine = QueryEngine.from_directory(str(tmp_path), language="auto")
+    assert [row["node_id"] for row in engine.attack_surface()] == ["app:status"]
+    routes = [row for row in engine.entrypoint_evidence() if row["rule"] == "express.route"]
+    assert sorted(row["details"]["path"] for row in routes) == ["/health", "/ready"]
+
+
+@pytest.mark.parametrize(
+    ("section", "fence", "suffix", "description"),
+    [
+        ("### Django REST Framework", "python", "py", "Django REST Framework viewset action"),
+        ("combines the literal namespace", "ruby", "rb", "Sinatra route block"),
+        ("### Shiny gadgets", "r", "R", "Shiny HTTP handler"),
+        ("### Mojolicious routers", "perl", "pm", "Mojolicious HTTP handler"),
+        ("### Spring GraphQL", "java", "java", "Spring GraphQL handler"),
+        ("### Spring messaging listeners", "java", "java", "RabbitMQ listener"),
+    ],
+)
+def test_framework_registration_examples(
+    tmp_path: Path, section: str, fence: str, suffix: str, description: str
+) -> None:
+    source = _code_block_after("docs/entrypoint-patterns.md", section, fence)
+    (tmp_path / f"example.{suffix}").write_text(source)
+    engine = QueryEngine.from_directory(str(tmp_path), language="auto")
+    [entry] = engine.attack_surface()
+    assert entry["description"] == description
+    if fence == "ruby":
+        assert entry["attributes"]["ruby_sinatra_path"] == "/v1/status"
 
 
 def test_call_resolution_example(tmp_path: Path) -> None:
@@ -1705,3 +1840,14 @@ def test_parser_plugin_contract_and_example(tmp_path: Path) -> None:
     assert module.location.start_line == module.location.end_line == 1
     assert graph.source_digests == {str(source): hashlib.sha256(source.read_bytes()).hexdigest()}
     QueryEngine.from_snapshot(QueryEngine.from_graph(graph).to_snapshot(), verify_sources=True)
+
+
+def test_javascript_and_typescript_handler_binding_limits() -> None:
+    guide = _flat("docs/entrypoints.md")
+    patterns = _flat("docs/entrypoint-patterns.md")
+    assert "the relative path must exactly name an inspected file" in guide
+    assert "a single inspected `.ts` or `.tsx` file with the same stem" in guide
+    assert "at most one explicit named re-export" in patterns
+    assert "Multiple return paths and async factories stay unresolved" in patterns
+    assert "Both forms retain `export_value` uncertainty" in guide
+    assert "`receiver_binding`, `handler_binding` and `wrapper_result` as unresolved" in patterns

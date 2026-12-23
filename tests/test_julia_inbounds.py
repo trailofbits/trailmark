@@ -102,3 +102,100 @@ def test_quoted_macro_definition_does_not_change_active_wrapper_binding(tmp_path
         e.kind == EdgeKind.CALLS and e.source_id == "sample:run" and e.target_id == "sample:helper"
         for e in graph.edges
     )
+
+
+_STATIC_BRANCHES = """\
+@static if VERSION >= v"1.9"
+    helper(x) = fast(x)
+else
+    helper(x) = slow(x)
+end
+run(x) = helper(x)
+"""
+
+
+@pytest.mark.mutation_fast
+def test_static_if_keeps_both_conditional_declarations(tmp_path: Path) -> None:
+    path = tmp_path / "sample.jl"
+    path.write_text(_STATIC_BRANCHES)
+    graph = parse_file(str(path), "julia", strict=True)
+    assert {"sample:helper@2_4", "sample:helper@4_4"} <= graph.nodes.keys()
+    (call,) = [e for e in graph.edges if e.kind == EdgeKind.CALLS and e.source_id == "sample:run"]
+    assert graph.nodes[call.target_id].origin == NodeOrigin.PROXY
+    assert not QueryEngine.from_directory(str(tmp_path), language="julia").attack_surface()
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "using Other: @static\n",
+        "import Other: @wrapper as @static\n",
+        'using Other: var"@static"\n',
+        "macro static(ex)\n nothing\nend\n",
+        "macro static(ex)::Expr\n :(nothing)\nend\n",
+        "macro static(ex::T) where T\n :(nothing)\nend\n",
+    ],
+)
+def test_shadowed_static_macro_keeps_definitions_opaque(tmp_path: Path, prefix: str) -> None:
+    path = tmp_path / "sample.jl"
+    path.write_text(prefix + _STATIC_BRANCHES)
+    graph = parse_file(str(path))
+    assert graph.parse_diagnostics
+    assert not any(node.startswith("sample:helper") for node in graph.nodes)
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "using Base: @static\n",
+        "using Other: @static_helper\n",
+        "import Other: @static as @other\n",
+    ],
+)
+def test_static_import_checks_the_local_binding(tmp_path: Path, prefix: str) -> None:
+    path = tmp_path / "sample.jl"
+    path.write_text(prefix + _STATIC_BRANCHES)
+    graph = parse_file(str(path), strict=True)
+    assert {"sample:helper@3_4", "sample:helper@5_4"} <= graph.nodes.keys()
+
+
+@pytest.mark.mutation_fast
+def test_julia_main_belongs_to_script_or_module(tmp_path: Path) -> None:
+    (tmp_path / "sample.jl").write_text("""main() = 1
+module App
+    function main()
+        run()
+    end
+    function outer()
+        @static if Sys.iswindows()
+            main() = 2
+        end
+    end
+end
+Other.main() = 3
+""")
+    engine = QueryEngine.from_directory(str(tmp_path), language="julia")
+    assert {e["node_id"] for e in engine.attack_surface()} == {"sample:main", "sample:App.main"}
+    assert "sample:App.outer.main" in engine.to_json()
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    ("scope", "expected"),
+    [("let a = 1", False), ("for i in 1:3", False), ("begin", True), ("@static if true", True)],
+)
+def test_julia_main_respects_local_blocks(tmp_path: Path, scope: str, expected: bool) -> None:
+    (tmp_path / "sample.jl").write_text(f"{scope}\n    main() = 1\nend\n")
+    engine = QueryEngine.from_directory(str(tmp_path), language="julia")
+    assert bool(engine.attack_surface()) is expected
+
+
+@pytest.mark.mutation_fast
+def test_static_if_retains_one_dependency_across_alternatives(tmp_path: Path) -> None:
+    path = tmp_path / "sample.jl"
+    path.write_text("@static if Sys.iswindows()\n    import HTTP\nelse\n    import HTTP\nend\n")
+    graph = parse_file(str(path), "julia", strict=True)
+    assert graph.dependencies == ["HTTP"]
+    assert sum(edge.kind == EdgeKind.IMPORTS for edge in graph.edges) == 1
