@@ -1,0 +1,6 @@
+- hosts: app
+  tasks:
+    - name: Install settings
+      ansible.builtin.copy:
+        src: settings.conf
+        dest: /etc/app/settings.conf

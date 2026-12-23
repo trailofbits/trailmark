@@ -7,8 +7,9 @@ the `constraints` subcommands. Built-in parsers remain the default. See
 [parser plugins](plugins.md) for installation, examples, and the backend contract.
 
 Every subcommand that reads source code takes `--language` (`-l`). The default
-is `python`, except for `binary`, which defaults to `auto`. Pass a key from the
-[language table](languages.md#supported-languages), a comma-separated list such
+is `auto`.
+Pass a key from the [language table](languages.md#supported-languages), a
+comma-separated list such
 as `python,rust`, or `auto` to detect and merge every supported language found
 in the tree.
 
@@ -191,11 +192,13 @@ such a declaration changes its ID, so the diff reports it as removed and added.
 
 ```bash
 trailmark diagram --target PATH --type TYPE [--language LANG] [--focus NAME]
-                  [--depth N] [--direction TB|LR] [--threshold N] [--allow-empty]
+                  [--from NAME] [--to NAME] [--depth N] [--direction TB|LR]
+                  [--threshold N] [--allow-empty]
 ```
 
 Prints a [Mermaid](https://mermaid.js.org/) diagram. `--target` (`-t`) and
-`--type` (`-T`) are required.
+`--type` (`-T`) are required. Diagrams detect all supported source languages
+when `--language` is omitted, including Ansible.
 
 | `--type` | Shows |
 | --- | --- |
@@ -205,6 +208,7 @@ Prints a [Mermaid](https://mermaid.js.org/) diagram. `--target` (`-t`) and
 | `containment` | Classes and their members |
 | `complexity` | Functions with cyclomatic complexity &ge; `--threshold` (default 10) and the calls between them, colored low (under 5), medium (5&ndash;10), or high (over 10) |
 | `data-flow` | Call paths of at most `--depth` edges (default 20) from detected entrypoints to `--focus`. Without `--focus`, the targets are up to ten non-entrypoint functions with complexity &ge; 10, and the diagram is empty if there are none. |
+| `provisioning` | Ansible artifact edges using `produces`, `consumed_by`, `configures`, and `renders`. With neither endpoint, shows all such edges. `--from` alone shows downstream edges; `--to` alone shows upstream edges; both show paths between them. Labels include edge kind and source location; arrow style shows confidence. Default depth 20 for scoped views. |
 
 `--focus` (`-f`) accepts the same names as the Python API, and `--depth` (`-d`)
 is measured in edges. `--direction` sets top-to-bottom (`TB`, the default) or
@@ -215,12 +219,18 @@ or Unicode characters give their IDs the same sanitized spelling.
 
 Diagrams with more than 100 rendered nodes print a warning to stderr. For class
 diagrams, each class counts as one node; its listed members do not add nodes.
-Use `--focus` to scope large call graphs or select a data-flow target.
+Use `--focus` to scope large call graphs or select a data-flow target. Use
+`--from` and `--to` to scope a provisioning diagram; `--depth` limits scoped
+provisioning traversal and does not limit the full graph view.
 
 ```bash
 trailmark diagram -t path/to/project -T call-graph -f parse_file --depth 3
 trailmark diagram -t path/to/project -T complexity --threshold 5 --direction LR
 trailmark diagram -t contracts/ -l solidity -T data-flow -f Vault.withdraw
+trailmark diagram -t algo/ -l ansible -T provisioning \
+  --from 'Generate raw private keys' --to 'WireGuard users config generated' \
+  --direction LR
+trailmark diagram -t algo/ -T provisioning
 ```
 
 `python -m trailmark.diagram` accepts the same options.
@@ -300,7 +310,7 @@ exact slice identities, explicit mappings, inference, and coverage limitations.
 
 These commands parse `PATH` and load repeatable `--claims FILE` sidecars into an
 ephemeral graph. No command saves annotations into the source tree. They share
-`--language` (`-l`, default `python`), `--source-root NAME=PATH`, `--include GLOB`,
+`--language` (`-l`, default `auto`), `--source-root NAME=PATH`, `--include GLOB`,
 `--exclude GLOB`, `--strict`, `--allow-empty`, and `--no-progress` with source analysis.
 `--json` gives agents one structured result on stdout for list, summary and import.
 Export always produces JSON. Progress stays on stderr.

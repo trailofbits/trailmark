@@ -24,6 +24,13 @@ class EdgeKind(Enum):
     TYPE_USES = "type_uses"
     SPECIALIZES = "specializes"
     CORRESPONDS_TO = "corresponds_to"
+    INCLUDES = "includes"
+    NOTIFIES = "notifies"
+    PRODUCES = "produces"
+    CONSUMED_BY = "consumed_by"
+    REMOVES = "removes"
+    RENDERS = "renders"
+    CONFIGURES = "configures"
 
 
 class EdgeConfidence(Enum):

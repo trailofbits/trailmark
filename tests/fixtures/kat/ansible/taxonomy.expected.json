@@ -1,0 +1,201 @@
+{
+  "edges": [
+    {
+      "confidence": "certain",
+      "kind": "contains",
+      "source": "ansible:taxonomy",
+      "target": "ansible:taxonomy:play@1_0"
+    },
+    {
+      "confidence": "certain",
+      "kind": "contains",
+      "source": "ansible:taxonomy:play@1_0",
+      "target": "ansible:taxonomy:play@1_0:task@3_6"
+    },
+    {
+      "attributes": {
+        "ansible_module": "copy",
+        "conditional": false
+      },
+      "confidence": "certain",
+      "kind": "consumed_by",
+      "location": {
+        "end_col": 26,
+        "end_line": 5,
+        "file_path": "taxonomy.yml",
+        "start_col": 13,
+        "start_line": 5
+      },
+      "source": "ansible:artifact:ee43a97bf190c03843fb",
+      "target": "ansible:taxonomy:play@1_0:task@3_6"
+    },
+    {
+      "attributes": {
+        "ansible_module": "copy",
+        "conditional": false
+      },
+      "confidence": "certain",
+      "kind": "produces",
+      "location": {
+        "end_col": 36,
+        "end_line": 6,
+        "file_path": "taxonomy.yml",
+        "start_col": 14,
+        "start_line": 6
+      },
+      "source": "ansible:taxonomy:play@1_0:task@3_6",
+      "target": "ansible:artifact:bff98fa71433ea843681"
+    }
+  ],
+  "exception_support": [
+    {
+      "binary_exception_flow": "unsupported",
+      "cleanup": "not_applicable",
+      "declarations": "not_applicable",
+      "events": "not_applicable",
+      "handlers": "not_applicable",
+      "implicit_execution": "unsupported",
+      "interprocedural_propagation": "unsupported",
+      "language": "ansible",
+      "notes": "Tasks and rescue blocks describe orchestration; module failures and runtime handlers are not modeled as exception events.",
+      "type_hints": "not_applicable"
+    }
+  ],
+  "language": "ansible",
+  "nodes": {
+    "ansible:artifact:bff98fa71433ea843681": {
+      "attributes": {
+        "domain": "ansible",
+        "host": "target",
+        "path_expression": "/etc/app/settings.conf"
+      },
+      "branches": [],
+      "cyclomatic_complexity": null,
+      "docstring": null,
+      "exception_types": [],
+      "id": "ansible:artifact:bff98fa71433ea843681",
+      "kind": "artifact",
+      "location": {
+        "end_col": null,
+        "end_line": 1,
+        "file_path": "taxonomy.yml",
+        "start_col": null,
+        "start_line": 1
+      },
+      "name": "/etc/app/settings.conf",
+      "origin": "synthetic",
+      "parameters": [],
+      "return_type": null
+    },
+    "ansible:artifact:ee43a97bf190c03843fb": {
+      "attributes": {
+        "domain": "ansible",
+        "host": "controller",
+        "path_expression": "settings.conf"
+      },
+      "branches": [],
+      "cyclomatic_complexity": null,
+      "docstring": null,
+      "exception_types": [],
+      "id": "ansible:artifact:ee43a97bf190c03843fb",
+      "kind": "artifact",
+      "location": {
+        "end_col": null,
+        "end_line": 1,
+        "file_path": "taxonomy.yml",
+        "start_col": null,
+        "start_line": 1
+      },
+      "name": "settings.conf",
+      "origin": "synthetic",
+      "parameters": [],
+      "return_type": null
+    },
+    "ansible:taxonomy": {
+      "attributes": {
+        "domain": "ansible"
+      },
+      "branches": [],
+      "cyclomatic_complexity": null,
+      "docstring": null,
+      "exception_types": [],
+      "id": "ansible:taxonomy",
+      "kind": "module",
+      "location": {
+        "end_col": null,
+        "end_line": 7,
+        "file_path": "taxonomy.yml",
+        "start_col": null,
+        "start_line": 1
+      },
+      "name": "taxonomy.yml",
+      "parameters": [],
+      "return_type": null
+    },
+    "ansible:taxonomy:play@1_0": {
+      "attributes": {
+        "domain": "ansible",
+        "hosts": "app"
+      },
+      "branches": [],
+      "cyclomatic_complexity": null,
+      "docstring": null,
+      "exception_types": [],
+      "id": "ansible:taxonomy:play@1_0",
+      "kind": "play",
+      "location": {
+        "end_col": 0,
+        "end_line": 7,
+        "file_path": "taxonomy.yml",
+        "start_col": 2,
+        "start_line": 1
+      },
+      "name": "play",
+      "parameters": [],
+      "return_type": null
+    },
+    "ansible:taxonomy:play@1_0:task@3_6": {
+      "attributes": {
+        "action": "ansible.builtin.copy",
+        "domain": "ansible"
+      },
+      "branches": [],
+      "cyclomatic_complexity": null,
+      "docstring": null,
+      "exception_types": [],
+      "id": "ansible:taxonomy:play@1_0:task@3_6",
+      "kind": "task",
+      "location": {
+        "end_col": 0,
+        "end_line": 7,
+        "file_path": "taxonomy.yml",
+        "start_col": 6,
+        "start_line": 3
+      },
+      "name": "Install settings",
+      "parameters": [],
+      "return_type": null
+    }
+  },
+  "root_path": "taxonomy.yml",
+  "schema_version": 1,
+  "subgraphs": {},
+  "summary": {
+    "call_edges": 0,
+    "classes": 0,
+    "dependencies": [],
+    "entrypoints": 0,
+    "functions": 0,
+    "languages": [
+      "ansible"
+    ],
+    "parse_diagnostics": [],
+    "proxies": 0,
+    "source_file_counts": {
+      "ansible": 1
+    },
+    "source_files": 1,
+    "total_nodes": 5
+  },
+  "trailmark_version": "<trailmark-version>"
+}

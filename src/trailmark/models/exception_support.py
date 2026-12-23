@@ -37,6 +37,11 @@ class ExceptionSupport:
 # events, type hints, handler syntax, cleanup syntax, declarations, caveat.
 # P: partial, U: unsupported, N: not applicable to this frontend's source model.
 _PROFILES = {
+    "ansible": (
+        "NNNNN",
+        "Tasks and rescue blocks describe orchestration; module failures and runtime handlers "
+        "are not modeled as exception events.",
+    ),
     "python": (
         "PPPPN",
         "No exception-group matching, context-manager suppression or cancellation analysis.",

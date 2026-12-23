@@ -99,6 +99,7 @@ exception dispatch or cleanup ordering.
 | zig | partial | not_applicable | partial | partial | not_applicable | try/catch/defer/errdefer syntax is retained; error-set inference, panic and cleanup guarantees are not analyzed. |
 | solidity | partial | partial | partial | unsupported | not_applicable | Catch regions protect the attempted external call; rollback, low-level return flags and panic matching are not inferred. |
 | aiken | partial | not_applicable | not_applicable | not_applicable | not_applicable | fail/expect are failure syntax; validator outcomes and evaluation effects are not proved. |
+| ansible | not_applicable | not_applicable | not_applicable | not_applicable | not_applicable | Tasks and rescue blocks describe orchestration; module failures and runtime handlers are not modeled as exception events. |
 | cairo | partial | not_applicable | not_applicable | unsupported | not_applicable | Named panic candidates are uncertain; result effects and transaction rollback are not inferred. |
 | circom | partial | not_applicable | not_applicable | not_applicable | not_applicable | Assertion candidates are distinct from constraint enforcement; witness and proof outcomes are not established. |
 | haskell | partial | not_applicable | partial | partial | not_applicable | Named applications are uncertain; laziness, saturation, masking and asynchronous exceptions are not resolved. |

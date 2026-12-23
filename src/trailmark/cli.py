@@ -173,7 +173,7 @@ def _add_constraint_options(parser: argparse.ArgumentParser) -> None:
             child.add_argument("--json", action="store_true", help="Emit structured JSON")
 
 
-def _add_language(parser: argparse.ArgumentParser, *, default: str = "python") -> None:
+def _add_language(parser: argparse.ArgumentParser, *, default: str = "auto") -> None:
     """Add the source frontend selection shared by source-reading commands."""
     _add_parser_options(parser)
     parser.add_argument(

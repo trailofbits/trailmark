@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.11.0 (Unreleased)
+
+### Added
+
+- Parse Ansible plays, tasks, roles, handlers, templates, imports, and selected
+  file operations into the source graph. Query provisioning paths and render
+  provisioning diagrams.
+
+### Changed
+
+- Detect source languages automatically by default in source-reading commands
+  and directory APIs. Detect Ansible files using project structure as well as
+  file names and extensions.
+
 ## 0.10.0 (2026-12-07)
 
 ### Added
