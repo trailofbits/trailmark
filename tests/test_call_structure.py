@@ -163,6 +163,24 @@ def test_module_identity_follows_the_defining_file() -> None:
     assert graph.call_structure().module_cycles[0].members == ("pkg", "pkg:part")
 
 
+@pytest.mark.parametrize(
+    ("kind", "origin"),
+    [(NodeKind.CLASS, NodeOrigin.SOURCE), (NodeKind.MODULE, NodeOrigin.SYNTHETIC)],
+)
+def test_only_source_modules_can_own_a_qualified_function(
+    kind: NodeKind, origin: NodeOrigin
+) -> None:
+    # A shorter prefix in the same file can name a class or a synthetic module.
+    nodes = [
+        _unit("pkg", kind=kind, origin=origin),
+        _unit("pkg:part", kind=NodeKind.MODULE),
+        _unit("pkg:part:run"),
+    ]
+    graph = CodeGraph(nodes={unit.id: unit for unit in nodes})
+    (function,) = graph.call_structure().functions
+    assert function.module_id == "pkg:part"
+
+
 def test_same_module_names_in_distinct_source_roots_remain_separate(tmp_path: Path) -> None:
     roots = []
     for name in ("left", "right"):

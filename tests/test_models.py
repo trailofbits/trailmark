@@ -354,6 +354,14 @@ class TestCodeGraph:
         assert len(g.nodes) == 0
         assert len(g.edges) == 0
 
+    @pytest.mark.mutation_fast
+    def test_graph_repr_omits_parse_caches_and_snapshot_metadata(self) -> None:
+        graph = CodeGraph(language="python")
+        before = repr(graph)
+        graph._parse_state.resolved_type_files.add("precomputed.py")
+        graph._snapshot_provenance["source_revision"] = "revision"
+        assert repr(graph) == before
+
     def test_add_annotation(self) -> None:
         g = CodeGraph(nodes={"a": _make_unit("a", "a")})
         ann = Annotation(
