@@ -54,21 +54,22 @@ supplied, 2 for invalid input, strict source diagnostics or a bad snapshot, and
 ## `trailmark analyze`
 
 ```bash
-trailmark analyze [--language LANG] [--allow-empty] [--no-progress] [--preanalysis] [--json] [--summary | --complexity N | --resolution | --snapshot] PATH
+trailmark analyze [--language LANG] [--allow-empty] [--no-progress] [--preanalysis] [--json] [--summary | --complexity N | --call-structure | --resolution | --snapshot] PATH
 ```
 
-Parses `PATH` and prints the graph. `--summary`, `--complexity`, `--resolution`, and `--snapshot`
-are mutually exclusive.
+Parses `PATH` and prints the graph. `--summary`, `--complexity`, `--call-structure`,
+`--resolution`, and `--snapshot` are mutually exclusive.
 
 | Flag | Output |
 | --- | --- |
 | *(none)* | Full graph as JSON (the same as `QueryEngine.to_json()`) |
 | `--summary`, `-s` | Node counts (functions, classes, proxies), call-edge count, dependencies, entrypoint count, selected languages, and inspected source-file count |
 | `--complexity N`, `-c N` | One line per function with cyclomatic complexity &ge; `N`: ID, complexity, and `file:line` |
+| `--call-structure` | JSON from [`QueryEngine.call_structure()`](python-api.md#call-structure) with complexity, caller and callee counts, recursive groups, and module cycles |
 | `--resolution` | Call-resolution report as JSON; see [Call resolution](call-resolution.md) |
 | `--snapshot` | Complete reloadable analysis as compact JSON, including annotations, call sites and source provenance |
 | `--preanalysis` | Populate preanalysis annotations and named subgraphs before producing the result |
-| `--json` | With `--summary`, the same object as `QueryEngine.summary()` as JSON (v0.7+); graph and resolution output already use JSON |
+| `--json` | With `--summary`, the same object as `QueryEngine.summary()` as JSON (v0.7+). Graph, call structure, and resolution output already use JSON |
 | `--no-progress` | Disable the terminal progress indicator |
 
 When stderr is a terminal, `analyze` shows an animated progress indicator with
@@ -90,6 +91,11 @@ graph's nodes, edges, or export provenance. `--json` cannot be combined with
 lists every function with a recorded complexity; omitting the output flags
 prints JSON. Negative thresholds are rejected.
 
+`--call-structure` counts distinct pairs of source functions and methods connected
+by certain or inferred calls. Repeated calls count once. Each cycle lists the
+function pairs that connect its members. Use `--resolution` to check how many
+call sites remain unresolved before interpreting the results.
+
 The JSON graph contains nodes, edges, subgraphs, a summary, and the
 `trailmark_version` and `schema_version` export provenance fields (v0.7+).
 It also includes `exception_support` for identified frontend languages and
@@ -102,6 +108,7 @@ trailmark analyze --summary path/to/project
 trailmark analyze --language auto --summary --json path/to/project > summary.json
 trailmark analyze --language auto path/to/project > graph.json
 trailmark analyze --complexity 10 path/to/project
+trailmark analyze --call-structure src > calls.json
 trailmark analyze --language rust --resolution path/to/project
 trailmark analyze -l auto --preanalysis --snapshot path/to/project > analysis.json
 ```

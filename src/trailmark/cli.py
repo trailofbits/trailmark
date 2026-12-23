@@ -290,6 +290,11 @@ def _add_analyze_options(parser: argparse.ArgumentParser) -> None:
         help="Show functions with complexity >= threshold (nonnegative)",
     )
     output.add_argument(
+        "--call-structure",
+        action="store_true",
+        help="Report function complexity, caller and callee counts, and call cycles as JSON",
+    )
+    output.add_argument(
         "--resolution",
         action="store_true",
         help="Report extracted call-resolution counts and unresolved callee groups as JSON",
@@ -302,7 +307,7 @@ def _add_analyze_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--json",
         action="store_true",
-        help="Print the summary as JSON (graph and resolution output already use JSON)",
+        help="Print the summary as JSON (graph, call structure and resolution already use JSON)",
     )
     parser.add_argument(
         "--no-progress",
@@ -550,6 +555,8 @@ def _run_analyze(args: argparse.Namespace) -> None:
 
     if args.snapshot:
         print(engine.to_snapshot(indent=None))
+    elif args.call_structure:
+        print(json.dumps(engine.call_structure(), indent=2))
     elif args.resolution:
         print(json.dumps(engine.call_resolution(), indent=2))
     elif args.summary:

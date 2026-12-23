@@ -354,6 +354,23 @@ selected source scope fixed while reusing saved IDs, or regenerate configs and
 queries after adding colliding filenames. A graph's IDs describe its selected
 source scope, not a permanent global symbol registry.
 
+## Call structure
+
+`CodeGraph.call_structure()` computes an immutable `CallStructure` from the
+current graph. `GraphStore.call_structure()` reuses that report until the next
+`rebuild_index()`. After editing nodes or edges directly, rebuild the index
+before querying the store again. The [Python queries](python-api.md#call-structure)
+return independent JSON-compatible copies.
+
+The report filters individual `calls` edges by confidence and source origin
+before combining repeated pairs. Its `CallMetrics` rows retain isolated functions
+and methods. Each `CallGroup` records member IDs and the function pairs that
+connect them. Module groups use the defining module in the node ID and preserve
+`root::` prefixes. A method attached to a type in another file still belongs to
+its defining module. An unqualified ID has no module and contributes only to
+function-level results. Reports are computed on demand and leave graph exports
+and snapshots unchanged.
+
 ## Proxy nodes
 
 A call whose target has no declaration in the graph becomes an edge to a proxy

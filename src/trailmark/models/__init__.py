@@ -19,6 +19,7 @@ from trailmark.models.binary import (
     BinarySelection,
     BinarySourceMapping,
 )
+from trailmark.models.call_structure import CallGroup, CallMetrics, CallStructure
 from trailmark.models.caller_inventory import CallerCandidate, CallerInventory, CallerSite
 from trailmark.models.claim_files import (
     ClaimEvidence,
@@ -74,6 +75,9 @@ from trailmark.models.nodes import (
 )
 
 __all__ = [
+    "CallGroup",
+    "CallMetrics",
+    "CallStructure",
     "CallerCandidate",
     "CallerInventory",
     "CallerSite",

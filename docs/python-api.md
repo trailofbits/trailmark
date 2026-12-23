@@ -184,6 +184,57 @@ Path queries return distinct node-ID sequences. `max_depth` is the maximum edge
 count (default 20) and must be positive; zero or a negative value raises
 `ValueError`. A path from a node to itself returns `[]`.
 
+### Call structure
+
+| Method | Returns |
+| --- | --- |
+| `call_metrics()` | Source functions and methods ordered by decreasing cyclomatic complexity, then node ID. Missing scores come last |
+| `recursive_groups()` | Groups of two or more functions or methods that can reach each other through calls |
+| `module_cycles()` | Groups of two or more modules that can reach each other through cross-module calls |
+| `call_structure()` | The three results under `functions`, `recursive_groups`, and `module_cycles`, plus `resolved_call_pairs` |
+
+These queries use only `certain` or `inferred` calls between source functions
+and methods. They count each directed pair once, even if the caller invokes
+the same target at several sites. `resolved_call_pairs` includes direct
+self-calls. Each function row gives `node_id`, `module_id`, `location`,
+`cyclomatic_complexity`, `caller_count`, `callee_count`, and `self_recursive`.
+The two counts exclude the function itself. A function can call itself and
+also belong to a mutually recursive group.
+
+Each group represents one maximal strongly connected component. Its `members`
+are sorted IDs. Its `calls` are distinct `source` and `target` function ID pairs,
+sorted by source and then target. Only calls between different members appear.
+Larger groups come first, with ties ordered by member IDs. A module cycle can
+exist even when different functions make the calls in each direction and no
+function can reach itself. Import edges play no part in these groups.
+
+For example, save this Python module as `src/parity.py`.
+
+```python
+def even(n):
+    return n == 0 or odd(n - 1)
+
+def odd(n):
+    return n != 0 and even(n - 1)
+```
+
+Inspect the group and the calls that connect it.
+
+```python
+from trailmark.query import QueryEngine
+
+engine = QueryEngine.from_directory("src")
+report = engine.call_structure()
+assert report["resolved_call_pairs"] == 2
+assert report["recursive_groups"][0]["members"] == ["parity:even", "parity:odd"]
+assert report["module_cycles"] == []
+```
+
+The counts describe the static graph. Dynamic dispatch, unresolved calls and
+parse diagnostics can hide dependencies. Check `call_resolution()` and
+`parse_diagnostics()` alongside the report. For a given edge, use `call_sites()`
+to inspect available source occurrences and their bindings.
+
 ### Attack surface and complexity
 
 | Method | Returns |

@@ -76,6 +76,8 @@
     "src/trailmark/analysis/_constraint_forwarding.py": "*",
     "src/trailmark/analysis/caller_inventory.py": "*",
     "src/trailmark/models/caller_inventory.py": "*",
+    "src/trailmark/analysis/call_structure.py": "*",
+    "src/trailmark/models/call_structure.py": "*",
     "src/trailmark/parsers/php/parser.py": [
       "_function_unit",
       "_visibility_attributes"
