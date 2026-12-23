@@ -54,6 +54,9 @@ bare Hax attributes inside the marked item. `cfg_attr` predicates stay with
 the guarded clauses. Trailmark leaves configuration, expansion and dependency
 resolution to the Rust toolchain. Ordinary assertion macros outside an
 identified framework or Kani proof harness supply no verification evidence.
+When matching a Kani call or a Verus proof reference, Trailmark checks
+which local bindings are visible at the call. A loop variable can hide
+a function in the loop body while leaving it visible after the loop.
 Creusot treats a [trusted proof assertion](https://github.com/creusot-rs/creusot/blob/1037e9c62cc1de57d4c3d8011b4b1591f606b390/creusot-std/src/macros.rs#L367-L368)
 as an assumption. Trailmark records `#[trusted] proof_assert!(p)` accordingly.
 

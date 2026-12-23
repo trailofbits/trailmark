@@ -7,19 +7,15 @@ from dataclasses import dataclass
 
 from tree_sitter import Node
 
-from trailmark.parsers._binding_index import lexical_declaration
+from trailmark.parsers._binding_index import ScopeIndex, pattern_names, scope_index
 from trailmark.parsers._common import node_text
 
 type Path = tuple[str, ...]
 
-VALUE_SCOPES = frozenset(
-    {"block", "function_item", "closure_expression", "for_expression", "match_arm"}
-)
+VALUE_SCOPES = frozenset({"block", "function_item", "closure_expression"})
 VALUE_BINDINGS = (
     ("let_declaration", "pattern"),
     ("parameter", "pattern"),
-    ("for_expression", "pattern"),
-    ("match_arm", "pattern"),
 )
 
 
@@ -49,11 +45,60 @@ def path_parts(node: Node) -> Path:
     return tuple(parts)
 
 
-def shadowed_callee(call: Node, name: str) -> bool:
-    """Check for local values before looking up a named verification function."""
-    return (
-        lexical_declaration(call, name, scopes=VALUE_SCOPES, declarations=VALUE_BINDINGS)
-        is not None
+def _local_patterns(owner: Node, child: Node, offset: int) -> Iterator[Node]:
+    """Bindings visible in only part of an expression, such as one match arm."""
+    if owner.type == "for_expression":
+        value = owner.child_by_field_name("value")
+        if value is not None and offset >= value.end_byte:
+            yield from owner.children_by_field_name("pattern")
+        return
+    if owner.type == "match_arm":
+        pattern = owner.child_by_field_name("pattern")
+        if pattern is None:
+            return
+        condition = pattern.child_by_field_name("condition")
+        yield from (c for c in pattern.named_children if c != condition)
+    elif owner.type in {"if_expression", "while_expression"}:
+        if child.type == "else_clause":
+            return
+        condition = owner.child_by_field_name("condition")
+    elif owner.type == "ensures_clause":
+        # The Verus return binder is local to postconditions.
+        qualifier = owner.parent
+        if qualifier is None or qualifier.type != "fn_qualifier" or qualifier.parent is None:
+            return
+        result = qualifier.parent.child_by_field_name("return_type")
+        if result is not None and result.type == "named_return_type":
+            yield from (
+                c for c in result.named_children if c.type in {"identifier", "tuple_pattern"}
+            )
+        return
+    else:
+        return
+    if condition is not None:
+        terms = condition.named_children if condition.type == "let_chain" else [condition]
+        for term in terms:
+            if term.type == "let_condition" and offset >= term.end_byte:
+                yield from term.children_by_field_name("pattern")
+
+
+def shadowed_callee(call: Node, name: str, bindings: ScopeIndex | None = None) -> bool:
+    """Check local values before looking up a named verification function."""
+    spellings = (name, f"r#{name}")
+    child = call
+    while (owner := child.parent) is not None and owner.type != "function_item":
+        for pattern in _local_patterns(owner, child, call.start_byte):
+            if not pattern_names(pattern).isdisjoint(spellings):
+                return True
+        child = owner
+    # Nested Rust items cannot capture an outer function's parameters or locals.
+    start = owner.start_byte if owner is not None else 0
+    if bindings is None:
+        bindings = scope_index(call, VALUE_SCOPES, VALUE_BINDINGS)
+    return any(
+        (decl := bindings.declaration(call, spelling, ordered=True)) is not None
+        and decl.start_byte >= start
+        for spelling in spellings
     )
 
 

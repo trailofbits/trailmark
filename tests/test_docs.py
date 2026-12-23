@@ -114,6 +114,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/languages.md", "A `#[verifier::type_invariant]` spec predicate"),
     ("docs/languages.md", "`reference_context` set to `contract` or `proof`"),
     ("docs/languages.md", "inside quantifiers and closures in a proof or contract"),
+    ("docs/parser-coverage.md", "When matching a Kani call or a Verus proof reference"),
     ("docs/languages.md", "use verus as checked;"),
     ("docs/languages.md", "`signature`, `axiom` or `assume_specification`"),
     ("docs/languages.md", "Trailmark omits bodyless signatures that lack recognized clauses"),

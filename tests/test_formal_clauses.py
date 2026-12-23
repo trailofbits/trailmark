@@ -373,9 +373,16 @@ verus! {
     fn shadowed(prove: int) { proof { prove(0); } }
     fn local() { proof { let prove = 1; prove(0); } }
     fn skipped() { proof { missing(); facts(); } }
+    trait Limits { const LIMIT: int = { proof { prove(0); } 1 }; }
+    fn items() {
+        const C: u32 = { proof { assert(positive(0)); } 1 };
+        static S: u32 = { proof { assert(positive(1)); } 2 };
+        proof { const INNER: int = { proof { prove(2); } 3 }; }
+    }
 }
 """
     graph = parse_clauses(tmp_path / "sample.rs", source)
+    assert "sample:items" not in graph.annotations
     references = [e for e in graph.edges if e.kind == EdgeKind.REFERENCES]
     assert {e.source_id for e in references} == {"sample:run"}
     assert [
@@ -439,6 +446,40 @@ verus! {
     assert closure.target_id.startswith("sample:run.$lambda@16_")
 
 
+def test_verus_references_respect_local_patterns_and_named_results(tmp_path: Path) -> None:
+    source = """\
+verus! {
+    spec fn valid(x: int) -> bool { true }
+    fn run(items: Vec<F>, item: Option<F>) -> (valid: F)
+        requires valid(0),
+        ensures valid(1),
+    {
+        for valid in items invariant valid(2), { assert(valid(3)); }
+        assert(valid(4));
+        match item {
+            Some(valid) => { assert(valid(5)); },
+            _ => { assert(valid(6)); }
+        }
+        if let Some(valid) = item { assert(valid(7)); }
+        else { assert(valid(8)); }
+        item.unwrap()
+    }
+}
+"""
+    graph = parse_clauses(tmp_path / "sample.rs", source)
+    references = [e for e in graph.edges if e.kind == EdgeKind.REFERENCES]
+    assert [
+        (e.source_id, e.target_id, e.location.start_line, dict(e.attributes)["reference_context"])
+        for e in references
+        if e.location
+    ] == [
+        ("sample:run", "sample:valid", 4, "contract"),
+        ("sample:run", "sample:valid", 8, "proof"),
+        ("sample:run", "sample:valid", 11, "proof"),
+        ("sample:run", "sample:valid", 14, "proof"),
+    ]
+
+
 def test_verus_invariant_attribute_resolves_local_receiver_or_argument(tmp_path: Path) -> None:
     source = """\
 verus! {
@@ -457,6 +498,9 @@ verus! {
     spec fn missing(x: External) -> bool { true }
     #[verifier::type_invariant]
     spec fn nonlocal(x: other::Y) -> bool { false }
+    struct int {}
+    #[verifier::type_invariant]
+    spec fn primitive(x: int) -> bool { false }
     #[verifier::type_invariant]
     spec fn empty(x: Y) -> bool {}
     #[verifier::type_invariant]

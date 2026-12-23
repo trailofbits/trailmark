@@ -353,6 +353,56 @@ fn compare(a: &[u8], b: &[u8]) {
     assert all(a.source == "parser:hacspec_rust" for v in graph.annotations.values() for a in v)
 
 
+def test_kani_calls_use_only_the_visible_pattern_bindings(tmp_path: Path) -> None:
+    graph = parse_clauses(
+        tmp_path / "sample.rs",
+        """\
+use kani::assume;
+type F = fn(bool);
+struct Slot { assume: F }
+struct Callback { f: F }
+fn run(items: Vec<F>, value: Option<F>, flag: bool, slot: Slot, callback: Callback) {
+    for assume in { assume(!items.is_empty()); items } { assume(false); }
+    assume(flag);
+    match value {
+        Some(assume) if flag => { assume(false); }
+        _ => { assume(!flag); }
+    }
+    if let Some(assume) = { assume(ready()); value } {
+        assume(false);
+    } else {
+        assume(value.is_none());
+    }
+    while let Some(assume) = value { assume(false); break; }
+    if let Some(assume) = value && { assume(false); flag } { assume(false); }
+    if let Some(r#assume) = value { assume(false); }
+    if let Slot { assume: other } = slot { assume(value.is_some()); }
+    if let Slot { assume } = slot { assume(false); }
+    if let Callback { f: assume } = callback { assume(false); }
+    assume(true);
+    let r#assume = |_| {};
+    assume(false);
+}
+fn outer(assume: F) { fn inner() { assume(true); } assume(false); }
+fn items() {
+    const C: () = { assume(false); };
+    static S: () = { assume(false); };
+}
+""",
+    )
+    assert set(graph.annotations) == {"sample:run", "sample:outer.inner"}
+    assert [a.description for a in graph.annotations["sample:run"]] == [
+        "assume(!items.is_empty())",
+        "assume(flag)",
+        "assume(!flag)",
+        "assume(ready())",
+        "assume(value.is_none())",
+        "assume(value.is_some())",
+        "assume(true)",
+    ]
+    assert clauses(graph, "sample:outer.inner") == [("assumption", "body", "assume(true)")]
+
+
 def test_ambiguous_imports_local_shadowing_and_calls(tmp_path: Path) -> None:
     graph = parse_clauses(
         tmp_path / "sample.rs",

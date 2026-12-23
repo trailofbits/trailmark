@@ -15,6 +15,7 @@ from trailmark.parsers.rust._contract_syntax import (
     VALUE_SCOPES,
     attributes,
     path_parts,
+    shadowed_callee,
 )
 
 _CLAUSES = {
@@ -45,6 +46,10 @@ PROOF_NODES = (
 _ITEMS = frozenset(
     {
         "function_item",
+        "const_item",
+        "static_item",
+        "struct_item",
+        "enum_item",
         "mod_item",
         "impl_item",
         "trait_item",
@@ -145,7 +150,7 @@ def proof_callees(node: Node, source: bytes) -> Iterator[tuple[Node, tuple[str, 
                 # The file-wide Rust index sees only the outer macro's token tree.
                 if bindings is None:
                     bindings = ScopeIndex(node, _PROOF_SCOPES, VALUE_BINDINGS)
-                if bindings.declaration(head, path[0], ordered=True) is not None:
+                if shadowed_callee(head, path[0], bindings):
                     continue
             yield head, path, context
 

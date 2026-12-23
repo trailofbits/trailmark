@@ -13,6 +13,8 @@ from trailmark.models import (
     SourceLocation,
 )
 from trailmark.parse import parse_directory, parse_file
+from trailmark.parsers._walk import walk_owned
+from trailmark.parsers.rust._verus import proof_callees
 from trailmark.parsers.rust.parser import RustParser, parse_syntax_roots
 from trailmark.query.api import QueryEngine
 
@@ -62,6 +64,23 @@ verus! {
     (site,) = engine.call_sites("sample:run")
     assert site["location"]["start_line"] == 9
     assert [b["target_id"] for b in site["bindings"]] == ["sample:body"]
+
+
+def test_verus_resolver_receives_only_direct_proof_callees() -> None:
+    source = b"""\
+verus! {
+    fn check(x: T) requires x.valid() && ok(x), {
+        proof { lemmas::prove::<T>(x.view()); (callback())(x); }
+    }
+}
+"""
+    _, root = parse_syntax_roots(source, "sample.rs")
+    owner = next(n for n in walk_owned(root) if n.type == "function_item")
+    assert [(head.text, path, region) for head, path, region in proof_callees(owner, source)] == [
+        (b"ok", ("ok",), "contract"),
+        (b"lemmas::prove", ("lemmas", "prove"), "proof"),
+        (b"callback", ("callback",), "proof"),
+    ]
 
 
 def test_verus_methods_keep_their_distinct_contracts(tmp_path: Path) -> None:
