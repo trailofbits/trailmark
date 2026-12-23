@@ -11,6 +11,7 @@ from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import NodeKind, SourceLocation
 from trailmark.parsers._common import make_location, node_text
+from trailmark.parsers.rust._verus import proof_callees
 
 
 def _path_parts(node: Node | None) -> tuple[str, ...]:
@@ -335,7 +336,11 @@ def _resolve_impl_owners(context: _Resolution) -> _Resolution:
 
 
 def resolve_calls(
-    graph: CodeGraph, uses: list[tuple[str, Node]], root: str, functions: dict[str, Node]
+    graph: CodeGraph,
+    uses: list[tuple[str, Node]],
+    root: str,
+    functions: dict[str, Node],
+    source: bytes,
 ) -> None:
     """Link lexical helpers and imports only when a declaration exists in this file."""
     imports: dict[str, list[tuple[str, str, Node]]] = {}
@@ -356,3 +361,20 @@ def resolve_calls(
     context = replace(context, imports=imports)
     context = _resolve_impl_owners(context)
     graph.edges = [_resolve_edge(edge, context) for edge in graph.edges]
+    for owner, node in functions.items():
+        for head, path, region in proof_callees(node, source):
+            location = make_location(head, graph.root_path)
+            target = _path_target(path, owner, context, location)
+            if target is not None and graph.nodes[target].kind in {
+                NodeKind.FUNCTION,
+                NodeKind.METHOD,
+            }:
+                graph.edges.append(
+                    CodeEdge(
+                        owner,
+                        target,
+                        EdgeKind.REFERENCES,
+                        location=location,
+                        attributes=(("reference_context", region), ("spelling", node_text(head))),
+                    )
+                )

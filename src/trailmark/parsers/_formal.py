@@ -29,6 +29,7 @@ from trailmark.parsers._common import (
     node_text,
     parse_directory,
 )
+from trailmark.parsers._contracts import order_contracts
 from trailmark.parsers._formal_linking import link_symbols
 
 
@@ -415,6 +416,7 @@ class FormalParser:
                 return source.graph
             pending.extend((child, depth) for child in node.named_children)
         self.extract(root, source)
+        order_contracts(source.graph)
         collect_call_sites(root, path, source.graph, source=data)
         return source.graph
 

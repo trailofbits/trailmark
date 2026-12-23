@@ -39,6 +39,13 @@ module std::test {
                 "parser:move",
                 location=SourceLocation(str(path), 4, 5, 8, 21),
             ),
+            Annotation(
+                AnnotationKind.EXCEPTIONAL_CONDITION,
+                "aborts_if x == 0;",
+                "parser:move",
+                location=SourceLocation(str(path), 6, 6, 8, 25),
+                keyword="aborts_if",
+            ),
         ]
     }
     engine = QueryEngine.from_graph(graph)
@@ -64,14 +71,14 @@ module std::test {
     }
 
 
-def test_move_excludes_inline_module_schema_and_ambiguous_specs(tmp_path: Path) -> None:
+def test_move_rejects_misplaced_clauses_schemas_and_ambiguous_specs(tmp_path: Path) -> None:
     path = tmp_path / "sample.move"
     path.write_text("""\
 module std::test {
     fun run() { spec { requires false; ensures true; }; }
     spec module { requires true; ensures true; }
     spec schema Ignored { requires true; ensures true; }
-    spec run { requires module true; assert true; assume true; aborts_if false; }
+    spec run { requires module true; assert true; assume true; decreases 1; aborts_if false; }
     spec fun aux(): bool { true }
     spec aux { ensures true; }
     struct Box {}
@@ -87,7 +94,9 @@ module std::test {
 """)
     graph = parse_file(str(path), "move", strict=True)
     assert "sample:std::test:run" in graph.nodes
-    assert not graph.annotations
+    assert {k: [a.description for a in v] for k, v in graph.annotations.items()} == {
+        "sample:std::test:run": ["aborts_if false;"]
+    }
 
 
 @pytest.mark.parametrize("declaration", ["struct run {}", "fun run() {}"])

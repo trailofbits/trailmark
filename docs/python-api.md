@@ -327,19 +327,26 @@ engine.annotations_of("handle_request")
 engine.nodes_with_annotation(AnnotationKind.FINDING)
 ```
 
-Annotation kinds are `assumption`, `precondition`, `postcondition`,
-`invariant`, `blast_radius`, `privilege_boundary`, `taint_propagation`,
-`finding`, `audit_note`, and the structured `constraint` kind. The import and preanalysis methods are described in
-[Findings and preanalysis](augmenting.md).
+Annotation kinds include `assumption`, `precondition`, `postcondition`,
+`invariant`, `assertion`, `frame`, `termination`, `exceptional_condition`,
+`recommendation`, `pledge`, `verification_boundary`, `contract_candidate`,
+`blast_radius`, `privilege_boundary`, `taint_propagation`, `finding`, `audit_note`,
+and the structured `constraint` kind. See [Findings and preanalysis](augmenting.md)
+for imports and preanalysis.
 
 ### Source contracts
 
-The Dafny, F*, WhyML, Verus and Move parsers attach explicit declaration
-clauses as `precondition` and `postcondition` annotations. Each description
-preserves the complete clause, including its keyword and original line breaks.
-The source identifies the parser, for example `parser:dafny`. The optional
-`location` field gives the file path, one-based lines and zero-based byte
-columns. The end position is exclusive.
+Each description preserves the complete clause as written, including comments
+inside it and original line breaks. A single Rust attribute can contain several
+Anodized fields, and a Python contract call can contain two predicates. Each
+field or predicate gets its own source slice. Repeated clauses keep their
+source order on each owner. The `source` identifies the parser or framework,
+for example `parser:dafny` or `parser:kani`. See the
+[coverage table](parser-coverage.md#verification-clauses) for supported forms.
+
+The `location` gives the file path, one-based lines and zero-based UTF-8 byte
+columns. The end position is exclusive. For a single line, slice the encoded
+line with `line[start_col:end_col]`. Decode the slice after selecting the bytes.
 
 ```python
 from trailmark.models import AnnotationKind
@@ -352,12 +359,33 @@ for node in engine.nodes_with_annotation(AnnotationKind.PRECONDITION):
             print(node["id"], clause["location"], clause["description"])
 ```
 
+A loop clause stays on its function. Use `scope` to distinguish it from a
+declaration clause and `enclosing_location` to find the loop. Other scopes
+are `body`, `type`, `field`, `parameter`, `result`, and `module`. Ordinary
+declaration clauses omit `scope`. The optional `keyword` identifies the
+syntax, such as `reads` or `writes`. The optional `guards` list preserves
+conditional predicates in outer-to-inner order. Trailmark does not evaluate
+Rust configuration.
+
+An unresolved `#[requires(...)]` or `@contract3(...)` produces a
+`contract_candidate` with `possible_kind` and `confidence="uncertain"`.
+Its source is `parser:rust` or `parser:python`. Unfiltered `annotations_of()`
+includes candidates. A precondition search excludes them. To inspect them
+separately, use the same API on a Rust or Python graph.
+
+```python
+kind = AnnotationKind.CONTRACT_CANDIDATE
+for node in engine.nodes_with_annotation(kind):
+    for candidate in engine.annotations_of(node["id"], kind):
+        print(candidate["possible_kind"], candidate["location"], candidate["description"])
+```
+
 Use `trailmark analyze --language dafny --snapshot ./src` to retain the
 annotations in `graph.annotations`. The lightweight JSON export omits them.
 Use the same Trailmark build to write and read contract snapshots.
-The current reader accepts format-2 annotations without a location.
-Older readers can reject the new `location` field or `specification` node
-even when a local build reports the same package version.
+The current reader accepts format-2 annotations without the optional clause
+fields. Older readers can reject new kinds or fields even when a local build
+reports the same package version.
 
 Each clause stays on the declaration that contains it. For an interface or
 a refinement, follow `corresponds_to` from the original declaration to its

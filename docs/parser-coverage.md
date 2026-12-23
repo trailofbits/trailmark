@@ -27,6 +27,45 @@ only the keyword and must parse the entire file cleanly. Swift also gives
 closures in computed properties their own positions, so URL callbacks
 can own calls in a view body.
 
+## Verification clauses
+
+The [annotation API](python-api.md#source-contracts) records explicit source
+syntax. The following table gives the suffix of each `parser:` source.
+Parsing runs no verifier and establishes no proof result.
+
+| Source | Coverage |
+| --- | --- |
+| `dafny` | Function, method, and iterator contracts, frames, termination, subset and newtype predicates, loop clauses, assertions and assumptions |
+| `fstar` | Computation contracts and decreases, direct argument and result refinements, refined types and fields, assertions, body assumptions, named assumptions and assumed signatures |
+| `whyml` | Named preconditions and postconditions, pattern alternatives, exception lists, frames and aliases, termination, type and loop invariants, assertions, checks and assumptions |
+| `verus` | Function and signature contracts, recommendations, termination, invariant frames, unwind conditions, type invariants, loop clauses and proof expressions |
+| `move` | Named function specs, abort and success conditions, frame and termination clauses, module, type and loop invariants, assertions and assumptions |
+| `kani` | `requires`, `ensures`, `modifies`, `panics_if`, `panics_only_if`, `loop_invariant`, `loop_modifies`, `loop_decreases`, and calls to `assume`, `assert` and `check` |
+| `hax` | `hax_lib` contracts, `ensures_ref`, `decreases`, `refinement_type`, field `refine`, loop macros, `assert!`, `assert_prop!` and `assume!` |
+| `hacspec_rust` | Verification boundaries such as `hacspec_unsafe(outside)` and the `assert_bytes_eq!`, `assert_secret_array_eq!` and `assert_secret_seq_eq!` macros |
+| `prusti` | `prusti_contracts` requirements, guarantees, invariants, `terminates`, expiry pledges, trust markers, body invariants and variants, assertions and assumptions |
+| `creusot` | `creusot_std` and `creusot_contracts` contracts, `maintains`, variants, loop invariants, local `Invariant` implementations, trust markers and `proof_assert!` |
+| `anodized` | One clause per top-level `requires`, `ensures`, `maintains` or `decreases` field of `spec`. The enclosing span includes `captures` bindings |
+| `hacspec_python` | Python speclib `contract` return annotations, `@contract3` decorators, and direct `refine` and `refine_t` predicates |
+
+Rust resolution uses qualified paths and visible imports, including aliases,
+groups and supported preludes. `#[hax_lib::attributes]` supplies context for
+bare Hax attributes inside the marked item. `cfg_attr` predicates stay with
+the guarded clauses. Trailmark leaves configuration, expansion and dependency
+resolution to the Rust toolchain. Ordinary assertion macros outside an
+identified framework or Kani proof harness supply no verification evidence.
+Creusot treats a [trusted proof assertion](https://github.com/creusot-rs/creusot/blob/1037e9c62cc1de57d4c3d8011b4b1591f606b390/creusot-std/src/macros.rs#L367-L368)
+as an assumption. Trailmark records `#[trusted] proof_assert!(p)` accordingly.
+
+Python resolution recognizes `speclib`, `lib.speclib` and `hacspec.speclib`,
+including aliases and a single direct wildcard import. Predicates keep
+their individual argument spans. Named module-level refinements get
+`#specification` owners. Unresolved refinements stay on the module as
+candidates. A decorator retains its definition-time call.
+Annotation calls follow the usual Python evaluation diagnostic below.
+Dynamic receivers, expanded argument lists and unrelated imports supply
+no confirmed clauses. Query `contract_candidate` for unresolved forms.
+
 ## Callable ownership and binding
 
 When the analysis root contains `__init__.py`, Python treats that root as a
@@ -521,6 +560,11 @@ context, rather than the entire file. Imports retain both dependency metadata an
 unsupported address-block syntax does not synthesize a logical module node.
 Move retains `requires` and `ensures` from named specification blocks as
 [source contracts](python-api.md#source-contracts) on a unique function in the same module.
+The same lookup applies to `aborts_if`, `aborts_with`, `succeeds_if` and
+`modifies`. Named invariants attach to the function, type or module.
+Only inline spec blocks supply `assert`, `assume` and `decreases` clauses.
+Their enclosing span identifies the inline block. Loop invariants and
+termination measures instead carry the span of the surrounding loop.
 Module requirements, schemas and ambiguous targets are excluded.
 Move excludes calls in inline `spec` blocks from executable bodies. Lambda
 calls remain with the enclosing function. Callback values and macro expansion

@@ -35,10 +35,19 @@ from trailmark.parsers._common import (
     node_text,
     parse_directory,
 )
-from trailmark.parsers._contracts import add_contract
+from trailmark.parsers._contracts import order_contracts
 from trailmark.parsers._evidence import collect_source_evidence
+from trailmark.parsers.rust._contracts import RustContracts
 from trailmark.parsers.rust._scopes import resolve_calls, verus_aliases
 from trailmark.parsers.rust._templates import extract_templates, finalize_templates
+from trailmark.parsers.rust._verus import (
+    PROOF_NODES,
+    body_contracts,
+    declaration_clauses,
+    record_clause,
+    type_invariant,
+    verus_item,
+)
 from trailmark.tree_sitter_custom.rust import language as rust_language
 
 _LOGGER = logging.getLogger(__name__)
@@ -129,8 +138,9 @@ class RustParser:
                 root, source, file_path, namespace, graph, owner=owner
             ),
         )
-        resolve_calls(graph, self._uses, module_id, self._declarations)
+        resolve_calls(graph, self._uses, module_id, self._declarations, source)
         finalize_templates(graph, templates)
+        order_contracts(graph)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
         return graph
 
@@ -149,8 +159,12 @@ class RustParser:
             (child, module_id, owner) for child in reversed(_declarations_in(root))
         ]
         has_verus = b"verus" in source
+        contracts = RustContracts(source, file_path, graph) if owner is None else None
         while stack:
             child, module_id, container_id = stack.pop()
+            if child.type in {"function_signature_item", "assume_specification_item"}:
+                _specification(child, file_path, module_id, container_id, graph, source, contracts)
+                continue
             if child.type == "macro_invocation" and has_verus and owner is None:
                 tree = self._parse_macro(source, child, file_path, graph)
                 declarations = _declarations_in(tree.root_node) if tree is not None else []
@@ -160,9 +174,13 @@ class RustParser:
                     child, file_path, module_id, container_id, graph, source=source
                 )
                 self._record_declaration(child, module_id, container_id)
+                if contracts is not None:
+                    contracts.observe(child, container_id)
                 if child.type == "function_item":
                     _warn_hidden_verus(child, file_path, "inside a function body", graph)
             stack.extend((nested, module_id, container_id) for nested in reversed(declarations))
+        if contracts is not None:
+            contracts.finish()
 
     def _record_use(
         self, node: Node, module_id: str, container_id: str | None, graph: CodeGraph
@@ -527,7 +545,7 @@ def _local_declarations(body: Node | None) -> list[Node]:
             "enum_item",
         }:
             declarations.append(child)
-        elif child.type not in {
+        elif child.type not in PROOF_NODES and child.type not in {
             "macro_invocation",
             "verus_block",
             "macro_definition",
@@ -547,13 +565,14 @@ def _visit_declaration(
 ) -> tuple[str, str | None, list[Node]]:
     body = node.child_by_field_name("body")
     if node.type in {"function_item", "closure_expression"}:
+        if type_invariant(node, source):
+            body = None
         function_id = _extract_function(
-            node, file_path, module_id, container_id, graph, source=source
+            node, file_path, module_id, container_id, graph, source=source, body=body
         )
         return module_id, function_id, _local_declarations(body)
-    if node.type in {"function_signature_item", "assume_specification_item"}:
-        _verus_specification(node, file_path, module_id, container_id, graph, source)
-        return module_id, None, []
+    if node.type == "foreign_mod_item":
+        return module_id, container_id, _declarations_in(body) if body is not None else []
     if node.type == "mod_item":
         name = node.child_by_field_name("name")
         if name is not None and body is not None:
@@ -635,6 +654,7 @@ def _extract_function(
     graph: CodeGraph,
     *,
     source: bytes,
+    body: Node | None,
 ) -> str | None:
     """Extract a function or method definition."""
     name_node = node.child_by_field_name("name")
@@ -652,8 +672,6 @@ def _extract_function(
     if owner_node is not None and owner_node.kind == NodeKind.MODULE:
         method = False
     kind = NodeKind.METHOD if method else NodeKind.FUNCTION
-
-    body = node.child_by_field_name("body")
 
     branches, exception_types, calls = _collect_func_body(
         body,
@@ -677,37 +695,28 @@ def _extract_function(
     graph.nodes[func_id] = unit
     add_contains_edge(graph, owner, func_id)
     if name_node is not None and name_node.type == "identifier":
-        for clause in _verus_contracts(node, source):
-            add_contract(graph, func_id, clause, file_path)
+        for clause in declaration_clauses(node, source):
+            record_clause(graph, func_id, clause, file_path)
+        if verus_item(node):
+            body_contracts(graph, func_id, body, file_path, source)
 
     _add_call_edges(calls, func_id, module_id, file_path, graph)
     return func_id
 
 
-def _verus_contracts(node: Node, source: bytes) -> list[Node]:
-    """Only a function's own qualifier describes its declaration."""
-    qualifier = next((n for n in node.named_children if n.type == "fn_qualifier"), None)
-    if qualifier is None or qualifier.text != source[qualifier.start_byte : qualifier.end_byte]:
-        return []
-    # A function_item has a required block. A bodyless declaration parses as a
-    # signature item, so a missing terminator still invalidates its header.
-    body = node.child_by_field_name("body")
-    if any(n.has_error for n in node.children if n != body):
-        return []
-    return [
-        clause
-        for clause in qualifier.named_children
-        if clause.type in {"requires_clause", "ensures_clause"}
-        and any(not child.is_extra for child in clause.named_children)
-    ]
-
-
-def _verus_specification(
-    node: Node, path: str, module: str, owner: str | None, graph: CodeGraph, source: bytes
+def _specification(
+    node: Node,
+    path: str,
+    module: str,
+    owner: str | None,
+    graph: CodeGraph,
+    source: bytes,
+    contracts: RustContracts | None,
 ) -> None:
     """Give a contract without a function body its own non-callable source owner."""
-    clauses = _verus_contracts(node, source)
-    if not clauses:
+    clauses = declaration_clauses(node, source)
+    attributes = list(contracts.declaration(node)) if contracts is not None else []
+    if not clauses and not attributes:
         return
     if node.type == "assume_specification_item":
         target = node.child_by_field_name("target")
@@ -739,7 +748,9 @@ def _verus_specification(
     )
     add_contains_edge(graph, owner or module, key)
     for clause in clauses:
-        add_contract(graph, key, clause, path)
+        record_clause(graph, key, clause, path)
+    if contracts is not None:
+        contracts.attach(key, attributes)
 
 
 def _collect_func_body(
@@ -761,7 +772,8 @@ def _collect_func_body(
             branches,
             exception_types,
             calls,
-            skip_types=frozenset(
+            skip_types=PROOF_NODES
+            | frozenset(
                 {
                     "verus_block",
                     "macro_invocation",

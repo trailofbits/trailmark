@@ -322,8 +322,8 @@ module.exports = grammar({
       'newtype', repeat($.attribute), field('name', $.identifier),
       optional($.generic_parameters), optional($.extends_clause),
       choice(
-        seq('=', $._type, optional(seq($._bar, $._expression, optional($.witness_clause))), optional($.witness_clause)),
-        seq('=', $.identifier, optional(seq(':', $._type)), $._bar, $._expression, optional($.witness_clause)),
+        seq('=', $._type, optional($.witness_clause)),
+        seq('=', field('binder', $.identifier), optional(seq(':', $._type)), $._bar, field('condition', $._expression), optional($.witness_clause)),
         '...',
       ),
       optional(seq('{', repeat($.class_member), '}')),
@@ -342,7 +342,7 @@ module.exports = grammar({
       optional($.generic_parameters), optional($.extends_clause),
       choice(
         seq('=', $._type),
-        seq('=', $.identifier, optional(seq(':', $._type)), $._bar, $._expression, optional($.witness_clause)),
+        seq('=', field('binder', $.identifier), optional(seq(':', $._type)), $._bar, field('condition', $._expression), optional($.witness_clause)),
         seq(),
       ),
       optional(seq('{', repeat($.class_member), '}')),

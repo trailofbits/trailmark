@@ -181,15 +181,15 @@
       "reason": "Equivalent in the parser workflow: this helper only recurses into itself or supplies _extract_import. A no-match result is propagated unchanged through recursion and tested for truthiness before appending a dependency. Both an empty string and None suppress that append. Nonempty identifier returns and import deduplication have behavioral regressions and are not exempted."
     },
     {
-      "fingerprint": "93f1ac705b0a71ef42091c4fa0b38f8c11217baf7acd46bfff828d35ee95bb82",
+      "fingerprint": "857b239d4e0d1fdaf55a4e3a77473d767452b907132e4f85a118a1711578ae50",
       "function": "<module>",
-      "line": 87,
+      "line": 88,
       "mutated": "False",
       "operator": "boolean",
       "original": "True",
       "path": "src/trailmark/parsers/rust/_scopes.py",
-      "source_hash": "16c5ba208a87663fc263a26c41e8da8ae03be7776cb152be906951ef0c5d8f3f",
-      "reason": "Equivalent private resolution-record mutability: _Resolution is constructed with graph, imports, locals, declarations and root; consumers read its fields or mutate the referenced graph. Updates use dataclasses.replace to construct another record, not field rebinding. It is neither returned by the parser nor hashed, serialized, or compared. Re-reviewed against current resolver callers; the frozen-field guard has no observable parser effect. Re-reviewed after macro template source navigation: the resolver changes admit private template owner scopes and exclude macro containers/dynamic names as runtime bindings. Record construction and consumers still use reads or dataclasses.replace; no private record fields are rebound or exposed. Only the whole-module fingerprint changes. The updated Verus resolver still reads _Resolution fields and constructs replacements with dataclasses.replace. It never rebinds fields or exposes the private record."
+      "source_hash": "ade527f2c75c7ff9a5d97248ac7a2bb9784af41363edf0e0092b997b5b17fc26",
+      "reason": "The private _Resolution record is initialized once. Callers read its fields, update the referenced graph or build a replacement with dataclasses.replace. No caller rebinds a field, hashes or compares the record, or exposes it outside the resolver. Linking Verus proof references uses the same read-only lookup and appends edges to the graph. Changing the frozen flag therefore has no observable effect on parsing. The fingerprint includes the entire module."
     },
     {
       "fingerprint": "a2bb79f1ae7b3acfd41c8887936f84d55e6596d958cdcaafb9535cbea4271fc6",
@@ -203,15 +203,15 @@
       "reason": "Equivalent for parser-produced call and trait locations: a location starts at an expression or trait token, never the opening-brace token of the declaration's enclosing block. Equality with that enclosing block's start_point cannot occur. Removing equality at the lower bound therefore changes no resolver decision. The closing bound and other comparisons remain gated; arbitrary manually fabricated locations passed to this private helper are outside this exception."
     },
     {
-      "fingerprint": "db93c7913cec708087b4fa8de106b2ad6402d9a5450cdb68a960b3c7972712bc",
-      "source_hash": "8e0cbffb3ed4ffbf45d5b7e00c756604708bd999d02b63eb531b55861a4b8298",
+      "fingerprint": "ec965c6199a9558de2c8e4e9b47fd5a8f7a29c5ef93bf577ee590fb32443fbbe",
+      "source_hash": "4ae2b869cbec7da6a232cf900d3d4ec7809fdac301e071c6c39824c4afaacf96",
       "path": "src/trailmark/models/snapshot.py",
       "function": "_decode",
-      "line": 108,
+      "line": 112,
       "operator": "boolean",
       "original": "True",
       "mutated": "False",
-      "reason": "Equivalent after the explicit fixed-tuple length check immediately above: both input and type lists have equal lengths before zip runs. strict=True and strict=False therefore visit the same pairs and raise the same item-validation errors for every supported snapshot input. Wrong tuple lengths remain rejected before this iterator; malformed tuples and element types are covered by snapshot regressions. No other decoder mutation is exempted. Origin-aware node-location validation leaves this equal-length precondition unchanged. Re-reviewed after adding recursive constraint aliases: fixed tuple lengths are still checked before zip; aliases do not bypass that guard. The optional annotation span changes dataclass decoding only. Fixed tuples still require an exact length match before zip runs."
+      "reason": "Equivalent after the explicit fixed-tuple length check immediately above: both input and type lists have equal lengths before zip runs. strict=True and strict=False therefore visit the same pairs and raise the same item-validation errors for every supported snapshot input. Wrong tuple lengths remain rejected before this iterator; malformed tuples and element types are covered by snapshot regressions. No other decoder mutation is exempted. Origin-aware node-location validation leaves this equal-length precondition unchanged. Re-reviewed after adding recursive constraint aliases: fixed tuple lengths are still checked before zip; aliases do not bypass that guard. Optional annotation spans and clause metadata change dataclass decoding only. Fixed tuples still require an exact length match before zip runs."
     },
     {
       "fingerprint": "9a661ba7c87dd2776bbe554476eb702662fd5f0b1ae5f7c6e70962226b6d3673",

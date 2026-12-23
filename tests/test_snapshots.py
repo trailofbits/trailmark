@@ -62,6 +62,65 @@ def _engine(tmp_path: Path) -> QueryEngine:
 
 
 @pytest.mark.mutation_fast
+def test_legacy_annotation_snapshot_shape_round_trips_without_new_keys(tmp_path: Path) -> None:
+    engine = _engine(tmp_path)
+    snapshot = json.loads(engine.to_snapshot())
+    assert snapshot["snapshot_version"] == 2
+    entry = snapshot["graph"]["annotations"]["app:action"][0]
+    assert entry == {
+        "kind": "audit_note",
+        "source": "manual",
+        "description": "preserve this evidence",
+        "constraint": None,
+        "requirement": None,
+    }
+    assert GraphStore.from_snapshot(snapshot).to_snapshot() == snapshot
+    entry["location"] = {
+        "file_path": str(tmp_path / "app.py"),
+        "start_line": 3,
+        "end_line": 3,
+        "start_col": 0,
+        "end_col": 10,
+    }
+    assert GraphStore.from_snapshot(snapshot).to_snapshot() == snapshot
+    del entry["requirement"]
+    with pytest.raises(ValueError, match="missing or unknown Annotation"):
+        GraphStore.from_snapshot(snapshot)
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"confidence": "inferred"},
+        {"confidence": None},
+        {"possible_kind": "contract_candidate"},
+        {"possible_kind": "finding"},
+        {"possible_kind": "missing"},
+        {"guards": "test"},
+        {"guards": [" "]},
+        {"guards": [False]},
+        {"scope": "invalid"},
+        {"keyword": ""},
+        {"kind": "precondition"},
+        {"unknown": False},
+        {"enclosing_location": {}},
+    ],
+)
+def test_strict_clause_snapshot_decoding(tmp_path: Path, change: dict[str, Any]) -> None:
+    (tmp_path / "clauses.rs").write_text("#[cfg_attr(test, requires(x > 0))] fn check(x:i32) {}")
+    engine = QueryEngine.from_directory(str(tmp_path), language="rust")
+    snapshot = json.loads(engine.to_snapshot())
+    entry = snapshot["graph"]["annotations"]["clauses:check"][0]
+    assert entry["kind"] == "contract_candidate"
+    assert entry["guards"] == ["test"]
+    assert GraphStore.from_snapshot(snapshot).to_snapshot() == snapshot
+    entry.update(change)
+    with pytest.raises(ValueError):
+        GraphStore.from_snapshot(snapshot)
+
+
+@pytest.mark.mutation_fast
 def test_snapshot_restores_complete_queries_without_source(tmp_path: Path) -> None:
     engine = _engine(tmp_path)
     snapshot = engine.to_snapshot(source_revision="source-revision", tool_revision="tool-revision")
@@ -177,7 +236,9 @@ def test_source_fingerprints_are_captured_before_export_and_can_be_verified(tmp_
         lambda s: s["graph"]["nodes"]["app:helper"].update(id="different"),
         lambda s: s["graph"]["nodes"]["app:helper"]["location"].update(start_line=-1),
         lambda s: s["graph"]["nodes"]["app:helper"]["location"].update(start_line=True),
+        lambda s: s["graph"]["edges"][-1].pop("location"),
         lambda s: s["graph"]["annotations"].update(absent=[]),
+        lambda s: s["graph"]["annotations"].update({"app:action": [None]}),
         lambda s: s["graph"]["subgraphs"].update(invalid=["absent"]),
         lambda s: s.update(unresolved_relationships=[]),
         lambda s: s["provenance"].update(source_sha256="a" * 64),

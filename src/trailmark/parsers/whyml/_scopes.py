@@ -86,7 +86,7 @@ def _quantifier(node: Node) -> list[Scope]:
 
 
 def _proof(node: Node) -> list[Scope]:
-    return [
+    result = [
         Scope(
             frozenset({"result"}),
             node.start_byte,
@@ -94,6 +94,13 @@ def _proof(node: Node) -> list[Scope]:
             context="contract" if node.type == "contract" else "proof",
         )
     ]
+    if node.children[0].type in {"raises", "returns"}:
+        for arm in node.children_by_field_name("body"):
+            parts = [c for c in arm.children if not c.is_extra]
+            if len(parts) == 3 and parts[1].type == "->":
+                names = frozenset(node_text(n) for n in walk(parts[0]) if n.type == "identifier")
+                result.append(Scope(names, arm.start_byte, arm.end_byte))
+    return result
 
 
 def _arguments(node: Node) -> list[Scope]:

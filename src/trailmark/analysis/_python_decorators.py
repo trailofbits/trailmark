@@ -19,7 +19,7 @@ Otherwise the receiver is ``ambiguous``. Writes from other files are not seen.
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cached_property, lru_cache
 from pathlib import Path
@@ -53,6 +53,7 @@ _IMPORTS: dict[str, ReceiverBinding] = {
     "import_module": "import_module",
     "import_name": "import_name",
 }
+type _StarExports = Mapping[int, set[str] | dict[str, str]]
 _KEYWORD_ARGUMENTS = frozenset({"keyword_argument", "dictionary_splat"})
 _STRINGS = frozenset({"string", "concatenated_string"})
 _NON_STRING_LITERALS = frozenset(
@@ -229,12 +230,14 @@ def expression_bindings(
     path: str,
     expressions: list[Node],
     *,
-    star_exports: dict[int, set[str]] | None = None,
+    star_exports: _StarExports | None = None,
 ) -> dict[Node, _Value]:
     """Resolve eager expressions through the same lexical bindings as decorators.
 
     The scope is selected by body ranges: bases and defaults belong to the
     enclosing scope, rather than the class or function being defined.
+    For a star import, a set records possible names. A mapping supplies the
+    qualified paths of known exports from a direct module-level import.
     """
     if not expressions:
         return {}
@@ -256,15 +259,13 @@ def _decorator_query() -> Query:
 
 
 class _Analyzer:
-    def __init__(
-        self, path: str, root: Node, star_exports: dict[int, set[str]] | None = None
-    ) -> None:
+    def __init__(self, path: str, root: Node, star_exports: _StarExports | None = None) -> None:
         self._path = path
         self._root = root
         self._scopes = _build_scopes(root)
         self._module = self._scopes[root.id]
-        # A literal __all__ limits which names a star import can hide. Keep
-        # the imported values opaque rather than guessing their provenance.
+        # A literal __all__ limits which names a star import can hide. Only
+        # explicitly supplied paths also establish the provenance of a name.
         if star_exports:
             self._module.star_imports = [
                 start for start in self._module.star_imports if start not in star_exports
@@ -272,7 +273,10 @@ class _Analyzer:
             for start, names in star_exports.items():
                 for name in names:
                     bindings = self._module.bindings.setdefault(name, [])
-                    bindings.append(_Binding("opaque", start, False))
+                    if isinstance(names, dict):
+                        bindings.append(_Binding("import_name", start, True, names[name]))
+                    else:
+                        bindings.append(_Binding("opaque", start, False))
                     bindings.sort(key=lambda item: item.start)
 
     @cached_property

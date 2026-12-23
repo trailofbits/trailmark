@@ -6,6 +6,7 @@ from dataclasses import replace
 
 from tree_sitter import Language, Node
 
+from trailmark.models.annotations import AnnotationKind, ContractScope
 from trailmark.models.nodes import Attribute, NodeKind, Parameter, TypeRef
 from trailmark.parsers._common import node_text
 from trailmark.parsers._contracts import add_contract
@@ -24,6 +25,15 @@ from trailmark.parsers.fstar._semantics import link_fstar, operator_name
 from trailmark.tree_sitter_custom._native import bundled_language
 
 _NAMES = APPLICATION_HEAD_TYPES
+_CLAUSES = {
+    "requires_expression": AnnotationKind.PRECONDITION,
+    "ensures_expression": AnnotationKind.POSTCONDITION,
+    "decreases_expression": AnnotationKind.TERMINATION,
+}
+_PROOF = {
+    "assert_expression": AnnotationKind.ASSERTION,
+    "assume_expression": AnnotationKind.ASSUMPTION,
+}
 
 
 def _spelling(node: Node) -> str | None:
@@ -84,14 +94,60 @@ def _unparenthesized(node: Node) -> Node:
     return node
 
 
+def _predicate(value: Node | None) -> bool:
+    return (
+        value is not None
+        and _unparenthesized(value).type != "wildcard"
+        and not any(part.type in OPAQUE or part.type in _CLAUSES for part in walk(value))
+    )
+
+
+def _assumption(node: Node, source: Source, owner: str) -> None:
+    add_contract(
+        source.graph, owner, node, source.path, AnnotationKind.ASSUMPTION, keyword="assume"
+    )
+
+
+def _refinement(
+    typed: Node | None, source: Source, owner: str, enclosing: Node, scope: ContractScope
+) -> None:
+    while typed is not None:
+        node = _unparenthesized(typed)
+        if node.type == "implicit_binder":
+            typed = node.child_by_field_name("value")
+            continue
+        if node.type not in {"refinement_type", "ascribed_pattern", "binder"}:
+            return
+        if (condition := node.child_by_field_name("condition")) is not None:
+            break
+        typed = node.child_by_field_name("type")
+    else:
+        return
+    if _predicate(condition):
+        kind = {"parameter": AnnotationKind.PRECONDITION, "result": AnnotationKind.POSTCONDITION}
+        add_contract(
+            source.graph,
+            owner,
+            node,
+            source.path,
+            kind.get(scope, AnnotationKind.INVARIANT),
+            keyword="refinement",
+            scope=scope,
+            enclosing=enclosing,
+        )
+
+
 def _add_contracts(node: Node, source: Source, owner: str) -> None:
     # Follow only the result type. Higher-order parameters can carry their own clauses.
+    signature = node
     node = _unparenthesized(node)
     while node.type == "arrow_type":
+        _refinement(node.child_by_field_name("left"), source, owner, signature, "parameter")
         right = node.child_by_field_name("right")
         if right is None:
             return
         node = _unparenthesized(right)
+    _refinement(node, source, owner, signature, "result")
     head = node.child_by_field_name("function")
     if node.type != "application_expression" or head is None:
         return
@@ -99,17 +155,59 @@ def _add_contracts(node: Node, source: Source, owner: str) -> None:
         head = head.named_children[-1]
     if head.type != "constructor_identifier":
         return
-    clauses = {"requires_expression", "ensures_expression"}
-    for argument in node.children_by_field_name("argument"):
+    arguments = node.children_by_field_name("argument")
+    if arguments and node_text(head) in {"Tot", "GTot", "Pure", "Ghost"}:
+        _refinement(arguments[0], source, owner, signature, "result")
+    for argument in arguments:
         clause = _unparenthesized(argument)
-        if clause.type not in clauses:
+        kind = _CLAUSES.get(clause.type)
+        if kind and _predicate(clause.child_by_field_name("value")):
+            add_contract(
+                source.graph,
+                owner,
+                clause,
+                source.path,
+                kind,
+                keyword="decreases" if kind == AnnotationKind.TERMINATION else None,
+            )
+
+
+def _body_contracts(body: Node, source: Source, owner: str) -> None:
+    pending = [body]
+    while pending:
+        node = pending.pop()
+        if (
+            node.type in SKIP
+            or node.type in _CLAUSES
+            or node.type in {"lambda_expression", "function_expression"}
+        ):
             continue
-        value = clause.child_by_field_name("value")
-        if value is None or _unparenthesized(value).type == "wildcard":
+        if node.type == "let_expression":
+            # A local function introduces a new owner. Its continuation still belongs here.
+            slots = groups(node)
+            if slots:
+                pending.extend(
+                    value for slot in slots if not slot.parameters for value in slot.values
+                )
+            else:
+                pending.extend(node.children_by_field_name("value"))
+            if (continuation := node.child_by_field_name("body")) is not None:
+                pending.append(continuation)
             continue
-        if any(part.type in OPAQUE or part.type in clauses for part in walk(value)):
+        if node.type in _PROOF:
+            if _predicate(node.child_by_field_name("value")):
+                add_contract(
+                    source.graph,
+                    owner,
+                    node,
+                    source.path,
+                    _PROOF[node.type],
+                    keyword=node.type.removesuffix("_expression"),
+                    scope="body",
+                    enclosing=body,
+                )
             continue
-        add_contract(source.graph, owner, clause, source.path)
+        pending.extend(reversed(node.named_children))
 
 
 class FStarParser(FormalParser):
@@ -145,6 +243,23 @@ class FStarParser(FormalParser):
             return self._import(node, env)
         if node.type in {"let_declaration", "val_declaration", "instance_declaration"}:
             self._binding(node, env)
+        elif node.type == "assume_declaration" and name is not None:
+            formula = node.child_by_field_name("type")
+            if formula is not None and not node.has_error and _predicate(formula):
+                owner = env.source.declare(
+                    node,
+                    node_text(name),
+                    "assumption",
+                    namespace=env.name,
+                    kind=NodeKind.SPECIFICATION,
+                    attributes=(
+                        ("assumed", True),
+                        ("executable", False),
+                        ("declaration_only", True),
+                    ),
+                )
+                _assumption(node, env.source, owner)
+                self._references(formula, owner, env, bindings_=scopes(formula), context="proof")
         elif node.type == "effect_abbreviation":
             self._effect_declaration(node, env)
         elif node.type in {"type_declaration", "class_declaration"}:
@@ -240,8 +355,14 @@ class FStarParser(FormalParser):
                 attributes=attrs,
             )
             if not node.has_error:
+                if "assume" in flags and node.type == "val_declaration":
+                    _assumption(node, env.source, owner)
+                for parameter in slot.parameters:
+                    _refinement(parameter, env.source, owner, node, "parameter")
                 for typed in slot.types:
                     _add_contracts(typed, env.source, owner)
+                for value in slot.values:
+                    _body_contracts(value, env.source, owner)
             local = bindings_
             if not any(child.type == "rec" for child in node.children):
                 local += tuple(
@@ -261,6 +382,8 @@ class FStarParser(FormalParser):
         for name in names:
             owner = env.source.declare(node, name, "value", namespace=env.name)
             for value in node.children_by_field_name("value"):
+                if len(names) == 1 and not node.has_error:
+                    _body_contracts(value, env.source, owner)
                 self._references(value, owner, env, bindings_=scopes(node), context="definition")
 
     def _types(self, node: Node, env: Namespace) -> None:
@@ -280,6 +403,9 @@ class FStarParser(FormalParser):
                 attributes=(("executable", False), ("private", private)),
             )
             local = scopes(definition)
+            _refinement(
+                definition.child_by_field_name("value"), env.source, owner, definition, "type"
+            )
             for region in definition.children_by_field_name(
                 "type"
             ) + definition.children_by_field_name("value"):
@@ -298,6 +424,8 @@ class FStarParser(FormalParser):
             if name is None:
                 continue
             role = "constructor" if child.type == "constructor_declaration" else "field"
+            if role == "field":
+                _refinement(child.child_by_field_name("type"), env.source, owner, child, "field")
             env.source.declare(
                 child,
                 node_text(name),

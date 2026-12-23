@@ -49,6 +49,13 @@ verus! {
                 "parser:verus",
                 location=SourceLocation(str(path), 7, 7, 8, 23),
             ),
+            Annotation(
+                AnnotationKind.TERMINATION,
+                "decreases x,",
+                "parser:verus",
+                location=SourceLocation(str(path), 8, 8, 8, 20),
+                keyword="decreases",
+            ),
         ]
     }
     engine = QueryEngine.from_graph(graph)
@@ -94,7 +101,13 @@ verus! {
 """)
     graph = parse_file(str(path), "rust", strict=True)
     assert {"sample:regular", "sample:body", "sample:empty"} <= graph.nodes.keys()
-    assert not graph.annotations
+    assert set(graph.annotations) == {"sample:body"}
+    (loop,) = graph.annotations["sample:body"]
+    assert (loop.scope, loop.kind, loop.description) == (
+        "loop",
+        AnnotationKind.POSTCONDITION,
+        "ensures true",
+    )
     assert all(n.kind != NodeKind.SPECIFICATION for n in graph.nodes.values())
 
 

@@ -50,6 +50,7 @@ from trailmark.parsers._declarations import add_callable, callable_scope, prepar
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._nesting import bounded_nesting
 from trailmark.parsers._walk import owned_syntax
+from trailmark.parsers.python._contracts import extract_contracts
 
 _BRANCH_NODE_TYPES = frozenset(
     {
@@ -119,6 +120,7 @@ class PythonParser:
             _bind_complete_calls(calls, graph, tree.root_node, module_id, file_path)
             _record_imports(tree.root_node, graph, module_id, module_id, file_path)
         _annotation_diagnostics(tree.root_node, file_path, graph)
+        extract_contracts(tree.root_node, source, file_path, module_id, graph)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
         return graph
 

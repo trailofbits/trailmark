@@ -570,6 +570,25 @@ class TestGraphStoreSubgraphConnections:
 
 class TestGraphStoreAnnotations:
     @pytest.mark.mutation_fast
+    def test_candidate_is_independent_of_the_possible_kind(self) -> None:
+        _, store = _build_graph()
+        clause = Annotation(
+            AnnotationKind.CONTRACT_CANDIDATE,
+            "#[requires(x)]",
+            "parser:rust",
+            possible_kind=AnnotationKind.PRECONDITION,
+            confidence="uncertain",
+        )
+        store.add_annotation("b", clause)
+        assert store.nodes_with_annotation(AnnotationKind.PRECONDITION) == []
+        assert [n.id for n in store.nodes_with_annotation(AnnotationKind.CONTRACT_CANDIDATE)] == [
+            "b"
+        ]
+        assert store.check_preconditions("b") == []
+        store.clear_annotations("b", AnnotationKind.PRECONDITION)
+        assert store.annotations_for("b") == [clause]
+
+    @pytest.mark.mutation_fast
     def test_nodes_with_annotation(self) -> None:
         graph, _ = _build_graph()
         graph.annotations["b"] = [

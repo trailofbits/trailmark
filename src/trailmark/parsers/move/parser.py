@@ -8,6 +8,7 @@ from pathlib import Path
 
 from tree_sitter import Language, Node, Parser
 
+from trailmark.models.annotations import AnnotationKind, ContractScope
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import (
@@ -29,13 +30,26 @@ from trailmark.parsers._common import (
     node_text,
     parse_directory,
 )
-from trailmark.parsers._contracts import add_contract
+from trailmark.parsers._contracts import add_contract, order_contracts
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._walk import walk_owned
 from trailmark.tree_sitter_custom.move import language
 
 _EXTENSIONS = (".move",)
 _FUNCTIONS = {"function_definition", "native_function_definition", "macro_function_definition"}
+_TYPES = {"struct_definition", "native_struct_definition", "enum_definition"}
+_CONDITIONS = {
+    "requires": AnnotationKind.PRECONDITION,
+    "ensures": AnnotationKind.POSTCONDITION,
+    "aborts_if": AnnotationKind.EXCEPTIONAL_CONDITION,
+    "aborts_with": AnnotationKind.EXCEPTIONAL_CONDITION,
+    "succeeds_if": AnnotationKind.EXCEPTIONAL_CONDITION,
+    "modifies": AnnotationKind.FRAME,
+    "decreases": AnnotationKind.TERMINATION,
+    "assert": AnnotationKind.ASSERTION,
+    "assume": AnnotationKind.ASSUMPTION,
+    "invariant": AnnotationKind.INVARIANT,
+}
 _SCOPES = frozenset({"function_definition", "block", "lambda_expression", "for_expression"})
 _BINDINGS = (
     ("let_statement", "binds"),
@@ -78,6 +92,7 @@ class MoveParser:
         )
         for declaration in modules:
             _module(declaration, module, file_path, graph, counts)
+        order_contracts(graph)
         _link_calls(graph)
         collect_source_evidence(root, file_path, graph)
         return graph
@@ -111,7 +126,7 @@ def _module(node: Node, module: str, path: str, graph: CodeGraph, counts: Counte
     for item in body.named_children:
         if item.type in _FUNCTIONS:
             _function(item, context)
-        elif item.type in {"struct_definition", "native_struct_definition", "enum_definition"}:
+        elif item.type in _TYPES:
             _type(item, context)
         elif item.type == "spec_block":
             specs.append(item)
@@ -130,13 +145,19 @@ def _module_contracts(body: Node, specs: list[Node], context: _Module) -> None:
     for spec in specs:
         target = spec.child_by_field_name("target")
         conditions = spec.child_by_field_name("body")
-        if spec.has_error or target is None or target.type != "identifier" or conditions is None:
+        if spec.has_error or target is None or conditions is None:
+            continue
+        if target.type == "spec_block_target_module":
+            _conditions(conditions, context.owner, context, "module")
+            continue
+        if target.type != "identifier":
             continue
         key = node_text(target)
         declaration = declarations.get(key)
         if (
             declaration is None
-            or declaration.type not in {"function_definition", "native_function_definition"}
+            or declaration.type
+            not in {"function_definition", "native_function_definition"} | _TYPES
             or declaration.has_error
         ):
             continue
@@ -144,9 +165,62 @@ def _module_contracts(body: Node, specs: list[Node], context: _Module) -> None:
         unit = context.graph.nodes.get(owner)
         if unit is None or unit.location != make_location(declaration, context.path):
             continue
-        for clause in conditions.named_children:
-            if clause.type == "spec_condition":
-                add_contract(context.graph, owner, clause, context.path)
+        _conditions(conditions, owner, context, "type" if declaration.type in _TYPES else None)
+
+
+def _conditions(
+    body: Node, owner: str, context: _Module, scope: ContractScope | None, loop: Node | None = None
+) -> None:
+    for clause in body.named_children:
+        if clause.type not in {"spec_condition", "spec_invariant"}:
+            continue
+        keyword = clause.child_by_field_name("kind")
+        if keyword is None or any(c.type == "module" for c in clause.children):
+            continue
+        name = node_text(keyword)
+        kind = _CONDITIONS.get(name)
+        if kind is None:
+            continue
+        target = scope
+        if scope in {"module", "type"}:
+            if name != "invariant":
+                continue
+        elif scope == "body":
+            if loop is not None and name in {"invariant", "decreases"}:
+                target = "loop"
+            elif name not in {"assert", "assume", "decreases"}:
+                continue
+        elif name in {"assert", "assume", "decreases"}:
+            continue
+        add_contract(
+            context.graph,
+            owner,
+            clause,
+            context.path,
+            kind,
+            keyword=None if name in {"requires", "ensures"} else name,
+            scope=target,
+            enclosing=loop if target == "loop" else body.parent if target else None,
+        )
+
+
+def _inline_spec(spec: Node, owner: str, context: _Module) -> None:
+    conditions = spec.child_by_field_name("body")
+    if spec.has_error or spec.child_by_field_name("target") or conditions is None:
+        return
+    loop = None
+    parent = spec.parent
+    while parent is not None and parent.type not in _FUNCTIONS:
+        if parent.type == "lambda_expression":
+            return
+        if loop is None and parent.type in {
+            "while_expression",
+            "loop_expression",
+            "for_expression",
+        }:
+            loop = parent
+        parent = parent.parent
+    _conditions(conditions, owner, context, "body", loop)
 
 
 def _imports(
@@ -252,7 +326,7 @@ def _function(node: Node, context: _Module) -> None:
     if ident in context.graph.nodes:
         ident += f"@{node.start_point.row + 1}_{node.start_point.column}"
     parameters = _parameters(node)
-    branches, calls = _body(node.child_by_field_name("body"), context.path)
+    branches, calls = _body(node.child_by_field_name("body"), ident, context)
     result = node.child_by_field_name("return_type")
     modifiers = [node_text(c) for c in node.named_children if c.type == "modifier"]
     context.graph.nodes[ident] = CodeUnit(
@@ -275,13 +349,17 @@ def _function(node: Node, context: _Module) -> None:
         context.graph.edges.append(_call(site, access, broken, ident, context))
 
 
-def _body(body: Node | None, path: str) -> tuple[list[BranchInfo], list[tuple[Node, Node, bool]]]:
+def _body(
+    body: Node | None, owner: str, context: _Module
+) -> tuple[list[BranchInfo], list[tuple[Node, Node, bool]]]:
     branches, calls = [], []
     pending = [(body, False)] if body is not None else []
     while pending:
         node, broken = pending.pop()
         # Inline specifications describe proof obligations, not runtime invocations.
         if node.type == "spec_block":
+            if not broken:
+                _inline_spec(node, owner, context)
             continue
         broken = broken or node.type == "ERROR"
         if node.type in {
@@ -291,7 +369,7 @@ def _body(body: Node | None, path: str) -> tuple[list[BranchInfo], list[tuple[No
             "for_expression",
             "match_arm",
         }:
-            branches.append(BranchInfo(make_location(node, path), node.type))
+            branches.append(BranchInfo(make_location(node, context.path), node.type))
         call = _body_call(node, broken)
         if call is not None:
             calls.append(call)
