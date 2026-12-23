@@ -6,6 +6,7 @@ import re
 from array import array
 from hashlib import sha256
 
+from trailmark._source_context import source_path_key
 from trailmark.models._replace import replace
 from trailmark.models.constraints import CallSite
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
@@ -31,8 +32,6 @@ def ensure_proxy_nodes(graph: CodeGraph) -> CodeGraph:
 
 def _connect_deferred_calls(graph: CodeGraph) -> None:
     """Expose nested callable bodies without claiming they execute eagerly."""
-    from trailmark.parsers._common import source_path_key
-
     nested = _deferred_callables(graph)
     if not nested:
         return

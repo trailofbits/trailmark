@@ -9,11 +9,12 @@ from typing import Literal, NamedTuple
 
 from tree_sitter import Node
 
+from trailmark._source_context import source_path_key
 from trailmark.models.constraints import CallArgument, CallSite
 from trailmark.models.edges import CodeEdge, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import CodeUnit, NodeKind, SourceLocation
-from trailmark.parsers._common import make_location, source_path_key
+from trailmark.parsers._common import make_location
 from trailmark.parsers._signatures import binding_profile, supports_binding
 from trailmark.parsers._solidity_syntax import call_receiver, callee_start
 from trailmark.parsers._swift_syntax import (

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.parse_work import count_work
 from trailmark.query import QueryEngine
 
 pytestmark = pytest.mark.mutation_fast
@@ -207,10 +208,7 @@ fn mint(a,b,c) { True }
 
 
 def test_cairo_component_syntax_recovery(tmp_path: Path) -> None:
-    engine = _engine(
-        tmp_path,
-        "app.cairo",
-        """#[starknet::contract]
+    source = """#[starknet::contract]
 mod App {
     component!(path: Part, storage: part, event: Event);
     #[abi(embed_v0)]
@@ -224,8 +222,9 @@ mod App {
     fn constructor(ref self: ContractState) {}
     fn helper(ref self: ContractState) {}
 }
-""",
-    )
+"""
+    # Bound the backward attribute scan even if it runs past the start of the file.
+    engine, _ = count_work(lambda: _engine(tmp_path, "app.cairo", source), max_work=100_000)
     assert [e["node_id"].split(".")[-1] for e in engine.attack_surface()] == ["constructor"]
     assert engine.parse_diagnostics()
     assert (

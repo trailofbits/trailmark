@@ -388,7 +388,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/installation.md", "VB.NET also uses a bundled grammar"),
     ("docs/parser-coverage.md", "arrows inherit lexical `this`"),
     ("docs/parser-coverage.md", "`{owner}.{name}@ambiguous`"),
-    ("docs/skills-compatibility.md", "current query facade has no confidence"),
+    ("docs/skills-compatibility.md", "Path queries have no confidence filter"),
+    ("docs/skills-compatibility.md", "It excludes uncertain edges, including deferred"),
     ("docs/skills-compatibility.md", "SARIF description-only bases"),
     ("docs/entrypoint-patterns.md", "`pub proc foo` declarations"),
     (
@@ -951,6 +952,7 @@ def test_analyze_defaults_match_docs() -> None:
     complexity = _find_option(analyze, "--complexity")
     assert complexity.default is None
     assert "-c" in complexity.option_strings
+    assert _find_option(analyze, "--call-structure").default is False
     assert "The default is `python`" in _flat("docs/cli.md")
     assert _find_option(analyze, "--no-progress").default is False
     cli_doc = _flat("docs/cli.md")
@@ -1247,6 +1249,20 @@ def test_framework_registration_examples(
     assert entry["description"] == description
     if fence == "ruby":
         assert entry["attributes"]["ruby_sinatra_path"] == "/v1/status"
+
+
+@pytest.mark.mutation_fast
+def test_call_structure_example(tmp_path: Path) -> None:
+    source = _code_block_after("docs/python-api.md", "as `src/parity.py`", "python")
+    (tmp_path / "parity.py").write_text(source)
+    report = QueryEngine.from_directory(str(tmp_path)).call_structure()
+    assert report["resolved_call_pairs"] == 2
+    assert report["recursive_groups"][0]["members"] == ["parity:even", "parity:odd"]
+    assert report["module_cycles"] == []
+    assert "The two counts exclude the function itself" in _flat("docs/python-api.md")
+    assert "Repeated calls count once" in _flat("docs/cli.md")
+    assert "`GraphStore.call_structure()`" in _flat("docs/graph-model.md")
+    assert "trailmark analyze --call-structure src" in _flat("README.md")
 
 
 def test_call_resolution_example(tmp_path: Path) -> None:

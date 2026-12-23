@@ -171,6 +171,42 @@ helper()
 
 
 @pytest.mark.mutation_fast
+def test_assignment_visits_each_function_and_index_once(tmp_path: Path) -> None:
+    path = _source(
+        tmp_path,
+        """local function leaf() end
+local function key() end
+local f, methods = function() leaf() end, {
+  run = function() leaf() end, value = leaf(), nested = { function() leaf() end }
+}
+local out = {}
+out[key()] = f()
+""",
+    )
+    graph = parse_file(str(path))
+    (nested,) = [unit.id for unit in graph.nodes.values() if unit.name.startswith("<lambda>")]
+    for caller in ("sample:f", "sample:methods.run", nested):
+        assert _calls(graph, caller) == [("sample:leaf", EdgeConfidence.CERTAIN)]
+    assert _calls(graph, "sample:<chunk>") == [
+        ("sample:leaf", EdgeConfidence.CERTAIN),
+        ("sample:f", EdgeConfidence.CERTAIN),
+        ("sample:key", EdgeConfidence.CERTAIN),
+    ]
+
+
+@pytest.mark.mutation_fast
+def test_deep_blocks_preserve_the_enclosing_binding(tmp_path: Path) -> None:
+    depth = 1_200
+    path = _source(
+        tmp_path,
+        "local function leaf() end\n" + "do\n" * depth + "leaf()\n" + "end\n" * depth,
+    )
+    assert _calls(parse_file(str(path)), "sample:<chunk>") == [
+        ("sample:leaf", EdgeConfidence.CERTAIN)
+    ]
+
+
+@pytest.mark.mutation_fast
 def test_require_literals_and_shadowing(tmp_path: Path) -> None:
     path = _source(
         tmp_path,

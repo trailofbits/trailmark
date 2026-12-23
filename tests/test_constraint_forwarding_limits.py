@@ -8,7 +8,7 @@ import pytest
 
 from tests.parse_work import count_work
 from tests.test_constraint_forwarding import _assumptions, _chain, _query, _save
-from trailmark.analysis.constraints import _predicate_limit
+from trailmark.analysis._constraint_sites import _predicate_limit
 from trailmark.models import (
     ArgumentRef,
     ConstraintBoolean,

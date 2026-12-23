@@ -169,6 +169,46 @@ end
 
 
 @pytest.mark.mutation_fast
+def test_default_calls_and_branches_belong_to_their_declared_scope(tmp_path: Path) -> None:
+    path = _source(
+        tmp_path,
+        """module Demo
+leaf() = 1
+struct Handle end
+(h::Handle)(x=leaf()) = x == 0 ? leaf() : x
+function outer(x=leaf())
+    inner() = leaf()
+    inner()
+end
+outer()
+end
+""",
+    )
+    graph = parse_file(str(path))
+    method = "sample:Demo.Handle.__call__"
+    leaf = ("sample:Demo.leaf", EdgeConfidence.INFERRED)
+    assert _calls(graph, method) == [leaf, leaf]
+    assert graph.nodes[method].cyclomatic_complexity == 2
+    assert _calls(graph, "sample:Demo.outer.inner") == [leaf]
+    assert _calls(graph, "sample:Demo.outer") == [
+        leaf,
+        ("sample:Demo.outer.inner", EdgeConfidence.INFERRED),
+    ]
+    assert _calls(graph, "sample:Demo.<script>") == [("sample:Demo.outer", EdgeConfidence.INFERRED)]
+
+
+def test_deep_function_scopes_resolve_the_innermost_call(tmp_path: Path) -> None:
+    depth = 1_050
+    path = _source(
+        tmp_path,
+        "leaf() = 1\n" + "function f()\n" * depth + "leaf()\n" + "end\n" * depth,
+    )
+    graph = parse_file(str(path))
+    innermost = "sample:" + ".".join(["f"] * depth)
+    assert _calls(graph, innermost) == [("sample:leaf", EdgeConfidence.INFERRED)]
+
+
+@pytest.mark.mutation_fast
 def test_shadowing_aliases_qualified_and_cross_file_calls_stay_unresolved(tmp_path: Path) -> None:
     _source(
         tmp_path,

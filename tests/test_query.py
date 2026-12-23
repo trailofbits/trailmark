@@ -557,6 +557,60 @@ class TestQueryEngineAttackSurface:
         assert engine.attack_surface() == []
 
 
+@pytest.mark.mutation_fast
+def test_call_structure_queries_preserve_graph_and_return_independent_json() -> None:
+    ids = ("a:f", "b:g")
+    graph = CodeGraph(
+        nodes={key: _make_node(key, key[-1], complexity=4) for key in ids},
+        edges=[CodeEdge(s, t, EdgeKind.CALLS) for s, t in [ids, ids[::-1]]],
+    )
+    engine = QueryEngine.from_graph(graph)
+    original = engine.to_json()
+    report = engine.call_structure()
+    assert json.loads(json.dumps(report)) == report
+    calls = [{"source": "a:f", "target": "b:g"}, {"source": "b:g", "target": "a:f"}]
+    assert (
+        report["recursive_groups"]
+        == engine.recursive_groups()
+        == [{"members": ["a:f", "b:g"], "calls": calls}]
+    )
+    assert (
+        report["module_cycles"]
+        == engine.module_cycles()
+        == [{"members": ["a", "b"], "calls": calls}]
+    )
+    assert report["resolved_call_pairs"] == 2
+    assert report["functions"] == engine.call_metrics()
+    assert [row["node_id"] for row in report["functions"]] == list(ids)
+    assert report["functions"][0] == {
+        "node_id": "a:f",
+        "module_id": "a",
+        "location": vars(_LOC),
+        "cyclomatic_complexity": 4,
+        "caller_count": 1,
+        "callee_count": 1,
+        "self_recursive": False,
+    }
+    report["functions"][0]["location"]["start_line"] = 999
+    report["module_cycles"][0]["members"].pop()
+    report["recursive_groups"][0]["calls"].clear()
+    assert engine.to_json() == original
+    assert engine.call_structure() != report
+    assert engine.call_metrics()[0]["location"]["start_line"] == 1
+    assert engine.module_cycles()[0]["members"] == ["a", "b"]
+    assert engine.recursive_groups()[0]["calls"] == calls
+
+
+@pytest.mark.mutation_fast
+def test_empty_call_structure() -> None:
+    assert QueryEngine.from_graph(CodeGraph()).call_structure() == {
+        "resolved_call_pairs": 0,
+        "functions": [],
+        "recursive_groups": [],
+        "module_cycles": [],
+    }
+
+
 class TestQueryEngineComplexity:
     @pytest.mark.mutation_fast
     def test_complexity_hotspots(self) -> None:

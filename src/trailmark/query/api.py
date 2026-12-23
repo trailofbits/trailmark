@@ -19,6 +19,7 @@ from trailmark.analysis.preanalysis import run_preanalysis
 from trailmark.analysis.proxies import ensure_proxy_nodes, unit_type_refs
 from trailmark.models.annotations import Annotation, AnnotationKind
 from trailmark.models.binary import BinaryImportOptions
+from trailmark.models.call_structure import CallGroup
 from trailmark.models.constraints import (
     ConstraintClaim,
     ConstraintEntailment,
@@ -341,6 +342,27 @@ class QueryEngine:
                 item["attributes"] = dict(unit.attributes)
             result.append(item)
         return result
+
+    def call_metrics(self) -> list[dict[str, Any]]:
+        """Rank source functions and methods by complexity with distinct call counts."""
+        return [asdict(row) for row in self._store.call_structure().functions]
+
+    def recursive_groups(self) -> list[dict[str, Any]]:
+        """Return mutually recursive functions and the calls within each group."""
+        return [_group_to_dict(group) for group in self._store.call_structure().recursive_groups]
+
+    def module_cycles(self) -> list[dict[str, Any]]:
+        """Return cyclic groups of modules with their cross-module function calls."""
+        return [_group_to_dict(group) for group in self._store.call_structure().module_cycles]
+
+    def call_structure(self) -> dict[str, Any]:
+        """Report resolved source calls, function metrics and both kinds of cycles."""
+        return {
+            "resolved_call_pairs": self._store.call_structure().resolved_call_pairs,
+            "functions": self.call_metrics(),
+            "recursive_groups": self.recursive_groups(),
+            "module_cycles": self.module_cycles(),
+        }
 
     def complexity_hotspots(
         self,
@@ -928,6 +950,13 @@ def _precondition_to_dict(result: PreconditionCheck) -> dict[str, Any]:
         "gaps": result.gaps,
         "summary_status": result.entailment.summary.status if result.entailment else "unknown",
         "sites": _entailment_to_dict(result.entailment)["sites"] if result.entailment else [],
+    }
+
+
+def _group_to_dict(group: CallGroup) -> dict[str, Any]:
+    return {
+        "members": list(group.members),
+        "calls": [{"source": source, "target": target} for source, target in group.calls],
     }
 
 

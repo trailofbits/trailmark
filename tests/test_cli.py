@@ -265,6 +265,32 @@ def test_rust_diff_rejects_python_default_and_auto_detects_changes(
     assert "app:extra" in {node["id"] for node in diff["nodes"]["added"]}
 
 
+@pytest.mark.mutation_fast
+def test_analyze_call_structure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "app.py").write_text("def left(): return right()\ndef right(): return left()\n")
+    monkeypatch.setattr(sys, "argv", ["trailmark", "analyze", "--call-structure", str(tmp_path)])
+    main()
+    output = capsys.readouterr()
+    assert output.err == ""
+    report = json.loads(output.out)
+    engine = QueryEngine.from_directory(str(tmp_path))
+    assert report == engine.call_structure()
+    assert report["recursive_groups"][0]["members"] == ["app:left", "app:right"]
+    assert QueryEngine.from_snapshot(engine.to_snapshot()).call_structure() == report
+
+
+@pytest.mark.parametrize("flag", ["--summary", "--complexity=1", "--snapshot", "--resolution"])
+def test_call_structure_rejects_conflicting_formats(
+    flag: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["trailmark", "analyze", ".", "--call-structure", flag])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 2
+
+
 class TestResolutionReport:
     def test_cli_reports_call_resolution_as_json(self, tmp_path: Path) -> None:
         (tmp_path / "app.rs").write_text(

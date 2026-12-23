@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections import Counter, defaultdict
 from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from tree_sitter import Node, Parser
@@ -25,8 +25,12 @@ from trailmark.parsers._common import (
 )
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._simple import first_child_type
+from trailmark.parsers._walk import walk_owned
 
 _LOG = logging.getLogger(__name__)
+_DYNAMIC_CALLS = frozenset(
+    {"include", "Base.include", "include_string", "eval", "Base.eval", "Core.eval"}
+)
 _CONTAINERS = {
     "module_definition": NodeKind.NAMESPACE,
     "struct_definition": NodeKind.STRUCT,
@@ -126,52 +130,54 @@ def _unwrap_signature(signature: Node) -> tuple[Node, TypeRef | None]:
 
 
 def _definition(node: Node) -> _Function | None:
-    name = ""
-    signature = None
-    body = None
     if node.type == "function_definition":
-        wrapper = first_child_type(node, {"signature"})
-        signature = (
-            wrapper.named_children[0] if wrapper is not None and wrapper.named_children else None
-        )
-        body = first_child_type(node, {"block"})
-        if signature is not None and signature.type == "argument_list":
-            params, defaults, bindings = _parameters(signature.named_children)
-            return _Function(
-                f"<lambda>@{node.start_byte}", params, body, defaults, binding_names=bindings
-            )
-    elif node.type == "assignment" and len(node.named_children) >= 2:
-        signature = node.named_children[0]
-        body = node.named_children[-1]
-        if signature.type == "identifier" and body.type == "function_definition":
-            definition = _definition(body)
-            return replace(definition, name=node_text(signature)) if definition else None
-        if signature.type == "identifier" and body.type == "arrow_function_expression":
-            name = node_text(signature)
-            signature = body
-    elif node.type == "do_clause":
+        return _long_definition(node)
+    if node.type == "do_clause":
         body = first_child_type(node, {"block"})
         params, defaults, bindings = _parameters([c for c in node.named_children if c != body])
         return _Function(
             f"<lambda>@{node.start_byte}", params, body, defaults, binding_names=bindings
         )
-    elif node.type == "arrow_function_expression":
-        signature = node
-    else:
+    if node.type == "arrow_function_expression":
+        return _arrow(node, f"<lambda>@{node.start_byte}")
+    if node.type != "assignment" or len(node.named_children) < 2:
         return None
-    if signature is None:
+    signature, body = node.named_children[0], node.named_children[-1]
+    if signature.type == "identifier":
+        if body.type == "function_definition":
+            definition = _long_definition(body)
+            return replace(definition, name=node_text(signature)) if definition else None
+        if body.type == "arrow_function_expression":
+            return _arrow(body, node_text(signature))
+    return _method(signature, body, node.start_byte)
+
+
+def _long_definition(node: Node) -> _Function | None:
+    wrapper = first_child_type(node, {"signature"})
+    if wrapper is None or not wrapper.named_children:
         return None
-    if signature.type == "arrow_function_expression":
-        arguments = signature.named_children[0]
-        items = arguments.named_children if arguments.type == "argument_list" else [arguments]
-        params, defaults, bindings = _parameters(items)
+    signature = wrapper.named_children[0]
+    body = first_child_type(node, {"block"})
+    if signature.type == "argument_list":
+        params, defaults, bindings = _parameters(signature.named_children)
         return _Function(
-            name or f"<lambda>@{node.start_byte}",
-            params,
-            signature.named_children[-1],
-            defaults,
-            binding_names=bindings,
+            f"<lambda>@{node.start_byte}", params, body, defaults, binding_names=bindings
         )
+    return _method(signature, body, node.start_byte)
+
+
+def _arrow(node: Node, name: str) -> _Function | None:
+    if not node.named_children:
+        return None
+    arguments = node.named_children[0]
+    items = arguments.named_children if arguments.type == "argument_list" else [arguments]
+    params, defaults, bindings = _parameters(items)
+    return _Function(name, params, node.named_children[-1], defaults, binding_names=bindings)
+
+
+def _method(signature: Node, body: Node | None, start: int) -> _Function | None:
+    if signature.type == "arrow_function_expression":
+        return _arrow(signature, f"<lambda>@{start}")
     signature, return_type = _unwrap_signature(signature)
     if signature.type != "call_expression" or not signature.named_children:
         return None
@@ -210,6 +216,72 @@ def _definition(node: Node) -> _Function | None:
     )
 
 
+def _macro_name(node: Node) -> str | None:
+    signature = first_child_type(node, {"signature"})
+    if signature is None or not signature.named_children:
+        return None
+    head, _ = _unwrap_signature(signature.named_children[0])
+    if head.type == "call_expression" and head.named_children:
+        head = head.named_children[0]
+    return "@" + node_text(head)
+
+
+def _import_blocks_macros(node: Node, shadowed: set[str]) -> bool:
+    """Record selected names. A broad non-Base using may introduce any macro."""
+    for imported in node.named_children:
+        if imported.type == "selected_import" and imported.named_children:
+            base = node_text(imported.named_children[0]) == "Base"
+            for child in imported.named_children[1:]:
+                if child.type == "import_alias" and child.named_children:
+                    child = child.named_children[-1]
+                elif base:
+                    continue
+                if child.type == "macro_identifier":
+                    shadowed.add(node_text(child))
+        elif node.type == "using_statement" and node_text(imported) != "Base":
+            return True
+    return False
+
+
+def _macro_barrier(node: Node) -> bool:
+    # Missing separators can split a quoted import into two apparently
+    # unrelated expressions. These tokens do not appear in named_children.
+    if node.is_error or (node.has_error and any(c.is_missing for c in node.children)):
+        return True
+    if node.type == "module_definition":
+        return bool(node.children) and node.children[0].type == "baremodule"
+    if node.type == "assignment" and node.named_children:
+        return any(
+            name.type == "prefixed_string_literal" and node_text(name).startswith('var"')
+            for name in walk_owned(node.named_children[0])
+        )
+    return (
+        node.type == "call_expression"
+        and bool(node.named_children)
+        and node_text(node.named_children[0]) in _DYNAMIC_CALLS
+    )
+
+
+def _standard_wrapper(node: Node) -> str | None:
+    macro = first_child_type(node, {"macro_identifier"})
+    if macro is None:
+        return None
+    name = node_text(macro)
+    if name == "@inbounds":
+        return name
+    args = first_child_type(node, {"macro_argument_list"})
+    if (
+        name == "@static"
+        and args is not None
+        and args.named_child_count == 1
+        and args.named_children[0].type == "if_statement"
+    ):
+        # Keep both conditional branches. _definite prevents either version
+        # from becoming an unconditional local target.
+        return name
+    return None
+
+
 def _standard_macro_sites(root: Node) -> frozenset[int]:
     """Admit standard wrappers only without inspected macro-binding barriers."""
     sites: dict[int, list[tuple[int, str]]] = defaultdict(list)
@@ -227,68 +299,18 @@ def _standard_macro_sites(root: Node) -> frozenset[int]:
             continue
         if node.type == "module_definition":
             scope = node.id
-            if node.children and node.children[0].type == "baremodule":
-                blocked.add(scope)
-        # Missing separators can split a quoted import into two apparently
-        # unrelated expressions. These tokens do not appear in named_children.
-        if node.is_error or (node.has_error and any(c.is_missing for c in node.children)):
+        if _macro_barrier(node):
             blocked.add(scope)
-        if node.type == "assignment" and node.named_children:
-            names = [node.named_children[0]]
-            while names:
-                name = names.pop()
-                if name.type == "prefixed_string_literal" and node_text(name).startswith('var"'):
-                    blocked.add(scope)
-                names.extend(name.named_children)
         if node.type == "macro_definition":
-            signature = first_child_type(node, {"signature"})
-            if signature is not None and signature.named_children:
-                head, _ = _unwrap_signature(signature.named_children[0])
-                if head.type == "call_expression" and head.named_children:
-                    head = head.named_children[0]
-                shadowed[scope].add("@" + node_text(head))
+            if name := _macro_name(node):
+                shadowed[scope].add(name)
             continue
-        if node.type in {"using_statement", "import_statement"}:
-            for imported in node.named_children:
-                if imported.type == "selected_import" and imported.named_children:
-                    base = node_text(imported.named_children[0]) == "Base"
-                    for child in imported.named_children[1:]:
-                        if child.type == "import_alias" and child.named_children:
-                            child = child.named_children[-1]
-                        elif base:
-                            continue
-                        if child.type == "macro_identifier":
-                            shadowed[scope].add(node_text(child))
-                elif node.type == "using_statement" and node_text(imported) != "Base":
-                    blocked.add(scope)
-        if (
-            node.type == "call_expression"
-            and node.named_children
-            and node_text(node.named_children[0])
-            in {
-                "include",
-                "Base.include",
-                "include_string",
-                "eval",
-                "Base.eval",
-                "Core.eval",
-            }
+        if node.type in {"using_statement", "import_statement"} and _import_blocks_macros(
+            node, shadowed[scope]
         ):
             blocked.add(scope)
-        if node.type == "macrocall_expression":
-            macro = first_child_type(node, {"macro_identifier"})
-            if macro is not None:
-                name = node_text(macro)
-                args = first_child_type(node, {"macro_argument_list"})
-                if name == "@inbounds" or (
-                    name == "@static"
-                    and args
-                    and args.named_child_count == 1
-                    and args.named_children[0].type == "if_statement"
-                ):
-                    # Keep both conditional branches. _definite prevents either
-                    # version from becoming an unconditional local target.
-                    sites[scope].append((node.id, name))
+        if node.type == "macrocall_expression" and (name := _standard_wrapper(node)):
+            sites[scope].append((node.id, name))
         pending.extend((child, scope, depth) for child in node.named_children)
     return frozenset(
         site
@@ -312,34 +334,38 @@ def _transparent(node: Node, macro_sites: frozenset[int]) -> bool:
     )
 
 
-def _owned(roots: list[Node], macro_sites: frozenset[int]) -> Iterator[Node]:
-    stack = list(reversed(roots))
+@dataclass
+class _ScopeItems:
+    containers: list[Node] = field(default_factory=list)
+    definitions: list[tuple[Node, _Function]] = field(default_factory=list)
+    expressions: list[Node] = field(default_factory=list)
+
+
+def _scope_items(roots: list[Node], macro_sites: frozenset[int]) -> _ScopeItems:
+    """Classify each owned node once, stopping at nested declarations."""
+    items = _ScopeItems()
+    stack = [(root, 0) for root in reversed(roots)]
     while stack:
-        node = stack.pop()
+        node, depth = stack.pop()
         if node.type in {"quote_expression", "quote_statement"}:
-            # Only interpolation at this quotation level runs while constructing Expr data.
-            pending = [(child, 1) for child in reversed(node.named_children)]
-            while pending:
-                quoted, depth = pending.pop()
-                if quoted.type in {"quote_expression", "quote_statement"}:
-                    depth += 1
-                elif quoted.type == "interpolation_expression":
-                    depth -= 1
-                    if depth == 0:
-                        yield from _owned(quoted.named_children, macro_sites)
-                        continue
-                pending.extend((child, depth) for child in reversed(quoted.named_children))
+            depth += 1
+        if depth:
+            # Only interpolation reaching the outermost quotation runs here.
+            if node.type == "interpolation_expression":
+                depth -= 1
+            stack.extend((child, depth) for child in reversed(node.named_children))
             continue
-        yield node
-        if (
-            node.type in _CONTAINERS
-            or node.type == "macro_definition"
-            or _definition(node) is not None
-        ):
+        if node.type in _CONTAINERS:
+            items.containers.append(node)
+        elif node.type == "macro_definition":
             continue
-        if node.type == "macrocall_expression" and not _transparent(node, macro_sites):
-            continue
-        stack.extend(reversed(node.named_children))
+        elif (definition := _definition(node)) is not None:
+            items.definitions.append((node, definition))
+        else:
+            items.expressions.append(node)
+            if node.type != "macrocall_expression" or _transparent(node, macro_sites):
+                stack.extend((child, 0) for child in reversed(node.named_children))
+    return items
 
 
 def _definite(node: Node, roots: list[Node], macro_sites: frozenset[int]) -> bool:
@@ -373,13 +399,56 @@ def _module_level(node: Node) -> bool:
 
 
 def _bound_names(node: Node) -> Iterator[str]:
-    if node.type == "identifier":
-        yield node_text(node)
-    elif node.type in {"typed_expression", "splat_expression"} and node.named_children:
+    pending = [node]
+    while pending:
+        name = pending.pop()
+        if name.type == "identifier":
+            yield node_text(name)
+        elif name.type in {"typed_expression", "splat_expression"} and name.named_children:
+            pending.append(name.named_children[0])
+        elif name.type in {"open_tuple", "tuple_expression", "argument_list"}:
+            pending.extend(reversed(name.named_children))
+
+
+def _container_name(node: Node) -> Node | None:
+    name = node.child_by_field_name("name")
+    if name is not None:
+        return name
+    head = first_child_type(node, {"type_head"})
+    if head is None or not head.named_children:
+        return None
+    name = head.named_children[0]
+    if name.type == "parametrized_type_expression":
+        return name.named_child(0)
+    return name
+
+
+def _local_names(node: Node) -> Iterator[str]:
+    if node.type in {"assignment", "compound_assignment_expression"}:
+        # Keyword arguments do not introduce local bindings.
+        if node.named_children and (node.parent is None or node.parent.type != "argument_list"):
+            yield from _bound_names(node.named_children[0])
+    elif node.type in {"for_binding", "let_binding"} and node.named_children:
         yield from _bound_names(node.named_children[0])
-    elif node.type in {"open_tuple", "tuple_expression", "argument_list"}:
+    elif node.type == "local_statement":
         for child in node.named_children:
             yield from _bound_names(child)
+    elif node.type in {"catch_clause", "let_statement"}:
+        for child in node.named_children:
+            if child.type == "identifier":
+                yield node_text(child)
+
+
+def _include_path(call: Node) -> str | None:
+    arguments = first_child_type(call, {"argument_list"})
+    if arguments is None or not arguments.named_children:
+        return None
+    path = arguments.named_children[-1]
+    if path.type != "string_literal" or any(
+        child.type != "content" or child.named_children for child in path.named_children
+    ):
+        return None
+    return "".join(node_text(child) for child in path.named_children)
 
 
 class JuliaParser:
@@ -403,294 +472,267 @@ class JuliaParser:
         module = module_id_from_path(file_path)
         graph = CodeGraph(language=self.language, root_path=file_path)
         add_module_node(root, file_path, module, graph)
-        bindings: dict[tuple[str, str], list[str | None]] = defaultdict(list)
-        parents: dict[str, str] = {}
-        definition_ends: dict[str, int] = {}
-        method_arities: dict[str, range] = {}
-        calls: list[tuple[str, str, Node]] = []
-        includes: list[tuple[str, str, str, Node]] = []
-        writes: list[tuple[str, str]] = []
-        mutated = False
+        _Extractor(graph, module, macro_sites).extract(root)
+        collect_source_evidence(root, file_path, graph)
+        return graph
 
-        def child_id(owner: str, name: str) -> str:
-            return f"{owner}:{name}" if owner == module else f"{owner}.{name}"
 
-        def dependency(name: str, site: Node) -> None:
-            if name and name not in graph.dependencies:
-                graph.dependencies.append(name)
-                graph.edges.append(
-                    CodeEdge(
-                        module, name, EdgeKind.IMPORTS, location=make_location(site, file_path)
-                    )
-                )
+type _Scope = tuple[list[Node], str, str | None]
 
-        def scope(roots: list[Node], owner: str, caller: str | None) -> None:
-            nonlocal mutated
-            nodes = list(_owned(roots, macro_sites))
-            definitions = [
-                (node, definition)
-                for node in nodes
-                if (definition := _definition(node)) is not None
-            ]
-            counts = Counter(definition.name for _, definition in definitions)
-            for node in nodes:
-                if node.type not in _CONTAINERS:
-                    continue
-                name_node = node.child_by_field_name("name")
-                if name_node is None:
-                    head = first_child_type(node, {"type_head"})
-                    if head is not None and head.named_children:
-                        name_node = head.named_children[0]
-                        if name_node.type == "parametrized_type_expression":
-                            name_node = name_node.named_children[0]
-                if name_node is None:
-                    continue
-                name = node_text(name_node)
-                ident = child_id(owner, name)
-                if ident in graph.nodes:
-                    ident += f"@{node.start_byte}"
-                graph.nodes[ident] = CodeUnit(
-                    id=ident,
-                    name=name,
-                    kind=_CONTAINERS[node.type],
-                    location=make_location(node, file_path),
-                )
-                add_contains_edge(graph, owner, ident)
-                # Julia modules do not inherit the enclosing module's bindings.
-                parents[ident] = "" if node.type == "module_definition" else owner
-                bindings[owner, name].append(None)
-                block = first_child_type(node, {"block"})
-                if node.type == "module_definition":
-                    script = child_id(ident, "<script>")
-                    graph.nodes[script] = CodeUnit(
-                        id=script,
-                        name="<script>",
-                        kind=NodeKind.FUNCTION,
-                        location=make_location(node, file_path),
-                    )
-                    add_contains_edge(graph, ident, script)
-                    if block is not None:
-                        scope([block], ident, script)
-                elif block is not None:
-                    scope([block], ident, None)
-            for node, definition in definitions:
-                ident = child_id(owner, definition.name)
-                if counts[definition.name] > 1 or ident in graph.nodes:
-                    ident += f"@{node.start_point.row + 1}_{node.start_point.column}"
-                attributes: tuple[Attribute, ...] = ()
-                if definition.receiver is not None and definition.receiver.type_ref is not None:
-                    attributes = (("julia_receiver_type", definition.receiver.type_ref.name),)
-                elif definition.name == "main" and _module_level(node):
-                    attributes = (("julia_main", True),)
-                graph.nodes[ident] = CodeUnit(
-                    id=ident,
-                    name=definition.name.rsplit(".", 1)[-1],
-                    kind=NodeKind.METHOD if definition.receiver is not None else NodeKind.FUNCTION,
-                    location=make_location(node, file_path),
-                    attributes=attributes,
-                    parameters=definition.parameters,
-                    return_type=definition.return_type,
-                )
-                receiver_owner = owner
-                if definition.receiver is not None and definition.receiver.type_ref is not None:
-                    candidate = child_id(owner, definition.receiver.type_ref.name)
-                    if candidate in graph.nodes:
-                        receiver_owner = candidate
-                add_contains_edge(graph, receiver_owner, ident)
-                parents[ident] = owner
-                definition_ends[ident] = node.end_byte
-                if definition.arities is not None:
-                    method_arities[ident] = definition.arities
-                if definition.receiver is None and not definition.name.startswith("<lambda>"):
-                    bindings[owner, definition.name].append(ident)
-                    if not _definite(node, roots, macro_sites):
-                        bindings[owner, definition.name].append(None)
-                for bound_name in definition.binding_names:
-                    bindings[ident, bound_name].append(None)
-                bodies = list(definition.defaults)
-                if definition.body is not None:
-                    bodies.append(definition.body)
-                scope(bodies, ident, ident)
-            branches = []
-            for node in nodes:
-                if (
-                    _definition(node) is not None
-                    or node.type in _CONTAINERS
-                    or node.type == "macro_definition"
-                ):
-                    continue
-                if node.type == "macrocall_expression" and not _transparent(node, macro_sites):
-                    mutated = True
-                    graph.parse_diagnostics.append(
-                        ParseDiagnostic(
-                            "julia",
-                            "julia",
-                            make_location(node, file_path),
-                            "unsupported_syntax",
-                            "Julia macro expansion skipped",
-                        )
-                    )
-                    _LOG.warning(
-                        "Julia macro expansion skipped in %s at line %s",
-                        file_path,
-                        node.start_point.row + 1,
-                    )
-                if node.type in _BRANCHES:
-                    condition = node.child_by_field_name("condition")
-                    branches.append(
-                        BranchInfo(
-                            make_location(node, file_path),
-                            node_text(condition) if condition else node.type,
-                        )
-                    )
-                if (
-                    node.type in {"assignment", "compound_assignment_expression"}
-                    and node.named_children
-                    and (node.parent is None or node.parent.type != "argument_list")
-                ):
-                    for name in _bound_names(node.named_children[0]):
-                        bindings[owner, name].append(None)
-                        writes.append((owner, name))
-                if node.type in {"for_binding", "let_binding"} and node.named_children:
-                    for name in _bound_names(node.named_children[0]):
-                        bindings[owner, name].append(None)
-                if node.type == "local_statement":
-                    for child in node.named_children:
-                        for name in _bound_names(child):
-                            bindings[owner, name].append(None)
-                if node.type in {"catch_clause", "let_statement"}:
-                    for child in node.named_children:
-                        if child.type == "identifier":
-                            bindings[owner, node_text(child)].append(None)
-                if node.type in {"global_statement", "global_declaration"}:
-                    mutated = True
-                if node.type in {"using_statement", "import_statement"}:
-                    for imported in node.named_children:
-                        if imported.type == "selected_import" and imported.named_children:
-                            dependency(node_text(imported.named_children[0]), node)
-                            for name_node in imported.named_children[1:]:
-                                if name_node.type == "import_alias":
-                                    name_node = name_node.named_children[-1]
-                                bindings[owner, node_text(name_node)].append(None)
-                        elif imported.type == "import_alias" and imported.named_children:
-                            dependency(node_text(imported.named_children[0]), node)
-                            bindings[owner, node_text(imported.named_children[-1])].append(None)
-                        else:
-                            dependency(node_text(imported), node)
-                if (
-                    node.type in {"call_expression", "broadcast_call_expression"}
-                    and node.named_children
-                ):
-                    callee = node.named_children[0]
-                    raw = node_text(callee)
-                    if raw in {
-                        "include",
-                        "include_string",
-                        "eval",
-                        "Core.eval",
-                        "Base.eval",
-                        "Base.include",
-                    }:
-                        mutated = True
-                    if raw in {"include", "Base.include"}:
-                        args = first_child_type(node, {"argument_list"})
-                        string = (
-                            args.named_children[-1]
-                            if args is not None and args.named_children
-                            else None
-                        )
-                        if (
-                            string is not None
-                            and string.type == "string_literal"
-                            and all(
-                                c.type == "content" and not c.named_children
-                                for c in string.named_children
-                            )
-                        ):
-                            includes.append(
-                                (
-                                    owner,
-                                    raw,
-                                    "".join(node_text(c) for c in string.named_children),
-                                    node,
-                                )
-                            )
-                    if caller is not None:
-                        calls.append((caller, owner, node))
-            if caller is not None:
-                graph.nodes[caller] = replace(
-                    graph.nodes[caller],
-                    branches=tuple(branches),
-                    cyclomatic_complexity=1 + len(branches),
-                )
 
-        script = f"{module}:<script>"
-        graph.nodes[script] = CodeUnit(
+class _Extractor:
+    """Collect a file's declarations and bindings before resolving its calls."""
+
+    def __init__(self, graph: CodeGraph, module: str, macro_sites: frozenset[int]) -> None:
+        self.graph = graph
+        self.path = graph.root_path
+        self.module = module
+        self.macro_sites = macro_sites
+        self.bindings: dict[tuple[str, str], list[str | None]] = defaultdict(list)
+        self.parents: dict[str, str] = {}
+        self.definition_ends: dict[str, int] = {}
+        self.method_arities: dict[str, range] = {}
+        self.calls: list[tuple[str, str, Node]] = []
+        self.includes: list[tuple[str, str, str, Node]] = []
+        self.writes: list[tuple[str, str]] = []
+        self.mutated = False
+
+    def extract(self, root: Node) -> None:
+        script = self._script(self.module, root)
+        # Finish each nested scope before registering its next sibling.
+        stack = [self._scope([root], self.module, script)]
+        while stack:
+            child = next(stack[-1], None)
+            if child is None:
+                stack.pop()
+            else:
+                stack.append(self._scope(*child))
+        for owner, raw, path, node in self.includes:
+            if not self._lookup(owner, raw.split(".", 1)[0]):
+                self._dependency(path, node)
+        self._apply_closure_writes()
+        self._resolve_calls(root.has_error)
+
+    def _child_id(self, owner: str, name: str) -> str:
+        return f"{owner}:{name}" if owner == self.module else f"{owner}.{name}"
+
+    def _script(self, owner: str, node: Node) -> str:
+        script = self._child_id(owner, "<script>")
+        self.graph.nodes[script] = CodeUnit(
             id=script,
             name="<script>",
             kind=NodeKind.FUNCTION,
-            location=make_location(root, file_path),
+            location=make_location(node, self.path),
         )
-        add_contains_edge(graph, module, script)
-        scope([root], module, script)
-        for owner, raw, path, node in includes:
-            current = owner
-            shadowed = False
-            while current:
-                if bindings.get((current, raw.split(".", 1)[0])):
-                    shadowed = True
-                    break
-                current = parents.get(current, "")
-            if not shadowed:
-                dependency(path, node)
-        # Assignment in a closure can replace an enclosing function's local binding.
-        for owner, name in writes:
-            current = parents.get(owner, "")
-            while current and graph.nodes[current].kind == NodeKind.FUNCTION:
-                if bindings.get((current, name)):
-                    bindings[current, name].append(None)
-                current = parents.get(current, "")
-        for caller, owner, call in calls:
-            callee = call.named_children[0]
-            raw = node_text(callee)
-            candidates: list[str | None] = []
-            if callee.type in {"identifier", "operator"}:
-                current = owner
-                while current:
-                    candidates = bindings.get((current, raw), [])
-                    if candidates:
-                        break
-                    current = parents.get(current, "")
-            # Filter incompatible arities without guessing between type overloads.
-            # Shadowing, conditional declarations and unknown signatures block this.
-            if candidates and all(c in method_arities for c in candidates):
-                count = _positional_count(call)
-                if count is not None:
-                    candidates = [
-                        c for c in candidates if c is not None and count in method_arities[c]
-                    ]
-            target = (
-                candidates[0]
-                if not mutated
-                and not root.has_error
-                and call.type == "call_expression"
-                and len(candidates) == 1
-                else None
-            )
-            if (
-                target
-                and graph.nodes[caller].name == "<script>"
-                and definition_ends[target] > call.start_byte
+        add_contains_edge(self.graph, owner, script)
+        return script
+
+    def _scope(self, roots: list[Node], owner: str, caller: str | None) -> Iterator[_Scope]:
+        items = _scope_items(roots, self.macro_sites)
+        for node in items.containers:
+            child = self._container(node, owner)
+            if child is not None:
+                yield child
+        counts = Counter(definition.name for _, definition in items.definitions)
+        for node, definition in items.definitions:
+            ident = self._function(node, definition, owner, roots, counts[definition.name] > 1)
+            bodies = list(definition.defaults)
+            if definition.body is not None:
+                bodies.append(definition.body)
+            yield bodies, ident, ident
+        self._expressions(items.expressions, owner, caller)
+
+    def _container(self, node: Node, owner: str) -> _Scope | None:
+        name_node = _container_name(node)
+        if name_node is None:
+            return None
+        name = node_text(name_node)
+        ident = self._child_id(owner, name)
+        if ident in self.graph.nodes:
+            ident += f"@{node.start_byte}"
+        self.graph.nodes[ident] = CodeUnit(
+            id=ident,
+            name=name,
+            kind=_CONTAINERS[node.type],
+            location=make_location(node, self.path),
+        )
+        add_contains_edge(self.graph, owner, ident)
+        # Julia modules do not inherit the enclosing module's bindings.
+        is_module = node.type == "module_definition"
+        self.parents[ident] = "" if is_module else owner
+        self.bindings[owner, name].append(None)
+        caller = self._script(ident, node) if is_module else None
+        block = first_child_type(node, {"block"})
+        return ([block], ident, caller) if block is not None else None
+
+    def _function(
+        self, node: Node, definition: _Function, owner: str, roots: list[Node], overloaded: bool
+    ) -> str:
+        ident = self._child_id(owner, definition.name)
+        if overloaded or ident in self.graph.nodes:
+            ident += f"@{node.start_point.row + 1}_{node.start_point.column}"
+        attributes: tuple[Attribute, ...] = ()
+        receiver_owner = owner
+        if definition.receiver is not None and definition.receiver.type_ref is not None:
+            receiver_type = definition.receiver.type_ref.name
+            attributes = (("julia_receiver_type", receiver_type),)
+            candidate = self._child_id(owner, receiver_type)
+            if candidate in self.graph.nodes:
+                receiver_owner = candidate
+        elif definition.name == "main" and _module_level(node):
+            attributes = (("julia_main", True),)
+        self.graph.nodes[ident] = CodeUnit(
+            id=ident,
+            name=definition.name.rsplit(".", 1)[-1],
+            kind=NodeKind.METHOD if definition.receiver is not None else NodeKind.FUNCTION,
+            location=make_location(node, self.path),
+            attributes=attributes,
+            parameters=definition.parameters,
+            return_type=definition.return_type,
+        )
+        add_contains_edge(self.graph, receiver_owner, ident)
+        self.parents[ident] = owner
+        self.definition_ends[ident] = node.end_byte
+        if definition.arities is not None:
+            self.method_arities[ident] = definition.arities
+        if definition.receiver is None and not definition.name.startswith("<lambda>"):
+            self.bindings[owner, definition.name].append(ident)
+            if not _definite(node, roots, self.macro_sites):
+                self.bindings[owner, definition.name].append(None)
+        for name in definition.binding_names:
+            self.bindings[ident, name].append(None)
+        return ident
+
+    def _expressions(self, nodes: list[Node], owner: str, caller: str | None) -> None:
+        branches = []
+        for node in nodes:
+            if node.type == "macrocall_expression" and not _transparent(node, self.macro_sites):
+                self._skipped_macro(node)
+            elif node.type in {"global_statement", "global_declaration"}:
+                self.mutated = True
+            elif node.type in {"using_statement", "import_statement"}:
+                self._imports(node, owner)
+            elif (
+                node.type in {"call_expression", "broadcast_call_expression"}
+                and node.named_children
             ):
-                target = None
-            graph.edges.append(
+                self._call(node, owner, caller)
+            if node.type in _BRANCHES:
+                condition = node.child_by_field_name("condition")
+                branches.append(
+                    BranchInfo(
+                        make_location(node, self.path),
+                        node_text(condition) if condition else node.type,
+                    )
+                )
+            for name in _local_names(node):
+                self.bindings[owner, name].append(None)
+                if node.type in {"assignment", "compound_assignment_expression"}:
+                    self.writes.append((owner, name))
+        if caller is not None:
+            self.graph.nodes[caller] = replace(
+                self.graph.nodes[caller],
+                branches=tuple(branches),
+                cyclomatic_complexity=1 + len(branches),
+            )
+
+    def _skipped_macro(self, node: Node) -> None:
+        self.mutated = True
+        self.graph.parse_diagnostics.append(
+            ParseDiagnostic(
+                "julia",
+                "julia",
+                make_location(node, self.path),
+                "unsupported_syntax",
+                "Julia macro expansion skipped",
+            )
+        )
+        _LOG.warning(
+            "Julia macro expansion skipped in %s at line %s", self.path, node.start_point.row + 1
+        )
+
+    def _dependency(self, name: str, site: Node) -> None:
+        if name and name not in self.graph.dependencies:
+            self.graph.dependencies.append(name)
+            self.graph.edges.append(
+                CodeEdge(
+                    self.module, name, EdgeKind.IMPORTS, location=make_location(site, self.path)
+                )
+            )
+
+    def _imports(self, node: Node, owner: str) -> None:
+        for imported in node.named_children:
+            if imported.type == "selected_import" and imported.named_children:
+                self._dependency(node_text(imported.named_children[0]), node)
+                for name in imported.named_children[1:]:
+                    if name.type == "import_alias":
+                        name = name.named_children[-1]
+                    self.bindings[owner, node_text(name)].append(None)
+            elif imported.type == "import_alias" and imported.named_children:
+                self._dependency(node_text(imported.named_children[0]), node)
+                self.bindings[owner, node_text(imported.named_children[-1])].append(None)
+            else:
+                self._dependency(node_text(imported), node)
+
+    def _call(self, node: Node, owner: str, caller: str | None) -> None:
+        raw = node_text(node.named_children[0])
+        if raw in _DYNAMIC_CALLS:
+            self.mutated = True
+        if raw in {"include", "Base.include"} and (path := _include_path(node)) is not None:
+            self.includes.append((owner, raw, path, node))
+        if caller is not None:
+            self.calls.append((caller, owner, node))
+
+    def _lookup(self, owner: str, name: str) -> list[str | None]:
+        while owner:
+            if candidates := self.bindings.get((owner, name)):
+                return candidates
+            owner = self.parents.get(owner, "")
+        return []
+
+    def _apply_closure_writes(self) -> None:
+        # Assignment in a closure can replace an enclosing function's local binding.
+        for owner, name in self.writes:
+            current = self.parents.get(owner, "")
+            while current and self.graph.nodes[current].kind == NodeKind.FUNCTION:
+                if self.bindings.get((current, name)):
+                    self.bindings[current, name].append(None)
+                current = self.parents.get(current, "")
+
+    def _target(self, caller: str, owner: str, call: Node, name: str) -> str | None:
+        if call.type != "call_expression" or call.named_children[0].type not in {
+            "identifier",
+            "operator",
+        }:
+            return None
+        candidates = self._lookup(owner, name)
+        # Filter incompatible arities without guessing between type overloads.
+        # Shadowing, conditional declarations and unknown signatures block this.
+        if candidates and all(c in self.method_arities for c in candidates):
+            count = _positional_count(call)
+            if count is not None:
+                candidates = [
+                    c for c in candidates if c is not None and count in self.method_arities[c]
+                ]
+        if len(candidates) != 1 or (target := candidates[0]) is None:
+            return None
+        if (
+            self.graph.nodes[caller].name == "<script>"
+            and self.definition_ends[target] > call.start_byte
+        ):
+            return None
+        return target
+
+    def _resolve_calls(self, has_errors: bool) -> None:
+        for caller, owner, call in self.calls:
+            raw = node_text(call.named_children[0])
+            target = None if self.mutated or has_errors else self._target(caller, owner, call, raw)
+            self.graph.edges.append(
                 CodeEdge(
                     caller,
                     target or f"{caller}.<dynamic>.{raw}",
                     EdgeKind.CALLS,
                     confidence=EdgeConfidence.INFERRED if target else EdgeConfidence.UNCERTAIN,
-                    location=make_location(call, file_path),
+                    location=make_location(call, self.path),
                 )
             )
-        collect_source_evidence(root, file_path, graph)
-        return graph

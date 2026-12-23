@@ -65,10 +65,14 @@ Selected dependency roots and effective exclusions are exposed by
   self-path lists must not classify a directly callable entrypoint as unreachable;
   include the entrypoint itself in the reachability set. Nested callable bodies
   have uncertain owner-to-body call edges with `deferred: true`. Reachability
-  includes these possible callback paths. The current query facade has no confidence
-  filter and does not expose the `deferred` flag in path results. `callers_of` lists
+  includes these possible callback paths. Path queries have no confidence
+  filter and do not expose the `deferred` flag in path results. `callers_of` lists
   the owner as a caller and `summary()["call_edges"]` counts deferred edges. Consumers
   needing to exclude them must inspect raw graph edges before traversal.
+- Feature-detect [`call_structure()`](python-api.md#call-structure) for
+  complexity, direct caller and callee counts, recursive groups and module
+  cycles. It excludes uncertain edges, including deferred owner-to-body calls.
+  Compare reports built with the same version, roots and parser selection.
 
 ## Constraint annotations (v0.10.0)
 

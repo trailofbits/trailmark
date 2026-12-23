@@ -9,7 +9,7 @@ from pathlib import Path
 
 from tree_sitter import Node, Parser
 
-from trailmark.parsers._bindings import lexical_declaration
+from trailmark.parsers._binding_index import lexical_declaration
 from trailmark.parsers._c_headers import function_prototype_name
 from trailmark.parsers._common import node_text
 from trailmark.parsers._walk import walk_owned

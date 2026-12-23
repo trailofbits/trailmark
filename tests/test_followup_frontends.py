@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.parse_work import parse_work
 from trailmark.models import CodeEdge, CodeGraph, EdgeConfidence, EdgeKind
 from trailmark.parse import parse_directory, parse_file
 
@@ -195,7 +196,8 @@ def test_deep_declarations_report_limit_without_crashing(
 ) -> None:
     path = tmp_path / f"deep.{extension}"
     path.write_text(opening * depth + closing * depth)
-    graph = parse_file(str(path))
+    # A parent walk for every nested declaration can exhaust the run before diagnostics.
+    graph, _ = parse_work(path, max_work=500_000)
     assert any(
         d.kind == "unsupported_syntax" and "nesting" in d.message for d in graph.parse_diagnostics
     )

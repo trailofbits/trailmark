@@ -437,21 +437,3 @@ def _blocked(edge: CodeEdge, name: str) -> CodeEdge:
         confidence=EdgeConfidence.UNCERTAIN,
         attributes=tuple(attributes.items()),
     )
-
-
-def lexical_declaration(
-    occurrence: Node,
-    name: str,
-    *,
-    scopes: frozenset[str],
-    declarations: tuple[tuple[str, str], ...],
-    declaration_order: bool = True,
-) -> Node | None:
-    """Find a visible declaration using one parse-local index per scope policy.
-
-    Rust, Go and Kotlin bind after the declaration; C-family names are visible
-    after the declarator, including within their own initializer.
-    """
-    return scope_index(occurrence, scopes, declarations).declaration(
-        occurrence, name, declaration_order
-    )

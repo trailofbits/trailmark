@@ -7,8 +7,7 @@ from tree_sitter import Node
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import NodeKind
-from trailmark.parsers._binding_index import child_syntax_nodes
-from trailmark.parsers._bindings import lexical_declaration
+from trailmark.parsers._binding_index import child_syntax_nodes, lexical_declaration
 from trailmark.parsers._c_headers import function_prototype_name
 from trailmark.parsers._common import make_location, node_text
 

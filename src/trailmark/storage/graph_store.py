@@ -14,6 +14,7 @@ from trailmark.models.annotations import (
     EntrypointTag,
 )
 from trailmark.models.binary import BinaryArtifact, BinaryRange, BinarySourceMapping
+from trailmark.models.call_structure import CallStructure
 from trailmark.models.caller_inventory import CallerInventory
 from trailmark.models.claim_files import ClaimImportReport, ConstraintClaims
 from trailmark.models.constraint_support import (
@@ -251,6 +252,7 @@ class GraphStore:
 
     def rebuild_index(self) -> None:
         """Rebuild all rustworkx indexes after graph nodes or edges change."""
+        self._call_structure: CallStructure | None = None
         self._index_call_site_edges()
         self._digraph: rx.PyDiGraph[str, CodeEdge] = rx.PyDiGraph()
         self._id_to_idx: dict[str, int] = {}
@@ -501,6 +503,12 @@ class GraphStore:
     def unit(self, node_id: str) -> CodeUnit | None:
         """Return the graph unit for ``node_id`` if it exists."""
         return self._node(node_id)
+
+    def call_structure(self) -> CallStructure:
+        """Share an immutable report across queries until the next topology change."""
+        if self._call_structure is None:
+            self._call_structure = self._graph.call_structure()
+        return self._call_structure
 
     def call_edges(self) -> list[CodeEdge]:
         """Return calls with endpoints present in the indexed graph."""

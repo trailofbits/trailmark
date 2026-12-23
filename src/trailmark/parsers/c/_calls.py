@@ -2,8 +2,7 @@
 
 from tree_sitter import Node
 
-from trailmark.parsers._binding_index import inside_error
-from trailmark.parsers._bindings import lexical_declaration
+from trailmark.parsers._binding_index import inside_error, lexical_declaration
 
 _ORDINARY_SCOPES = frozenset(
     {"translation_unit", "function_definition", "compound_statement", "for_statement"}

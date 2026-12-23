@@ -88,6 +88,23 @@ def _build_graph() -> tuple[CodeGraph, GraphStore]:
     return graph, GraphStore(graph)
 
 
+@pytest.mark.mutation_fast
+def test_call_structure_refreshes_with_the_index() -> None:
+    graph, store = _build_graph()
+    first = store.call_structure()
+    assert first.resolved_call_pairs == 3
+    assert not first.recursive_groups
+    assert store.call_structure() is first
+    graph.edges.append(CodeEdge("c", "a", EdgeKind.CALLS))
+    store.rebuild_index()
+    second = store.call_structure()
+    assert second == graph.call_structure()
+    assert second.resolved_call_pairs == 4
+    assert [g.members for g in second.recursive_groups] == [("a", "b", "c")]
+    assert not second.module_cycles
+    assert first.resolved_call_pairs == 3
+
+
 def _build_contains_bridge_graph() -> tuple[CodeGraph, GraphStore]:
     """Build a graph where CONTAINS would be a false call bridge."""
     nodes = {

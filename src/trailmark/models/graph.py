@@ -8,6 +8,7 @@ from dataclasses import dataclass, field, replace
 from trailmark.models._parsing import ParseState
 from trailmark.models.annotations import Annotation, AnnotationKind, EntrypointTag
 from trailmark.models.binary import BinaryArtifact, BinaryRange, BinarySourceMapping
+from trailmark.models.call_structure import CallStructure
 from trailmark.models.caller_inventory import CallerInventory
 from trailmark.models.claim_files import ClaimImportReport, ConstraintClaims
 from trailmark.models.constraints import CallSite, ClaimDependencies, ParameterBinding
@@ -47,6 +48,12 @@ class CodeGraph:
     binary_source_mappings: dict[str, BinarySourceMapping] = field(default_factory=dict)
     _parse_state: ParseState = field(default_factory=ParseState, repr=False, compare=False)
     _snapshot_provenance: dict[str, object] = field(default_factory=dict, repr=False, compare=False)
+
+    def call_structure(self) -> CallStructure:
+        """Measure the current source call graph without changing its edges."""
+        from trailmark.analysis.call_structure import call_structure
+
+        return call_structure(self)
 
     def caller_inventory(self, node_id: str) -> CallerInventory | None:
         """Read observed and unresolved caller evidence without claiming completeness."""

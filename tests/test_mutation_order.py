@@ -25,6 +25,7 @@ pytestmark = pytest.mark.mutation_infrastructure
         ("parsers/rego/parser.py", "test_rego_rule_references.py"),
         ("parsers/python/parser.py", "test_python_parser.py"),
         ("parsers/_common.py", "test_common_parser.py"),
+        ("_source_context.py", "test_source_context.py"),
         ("models/nodes.py", "test_models.py"),
         ("models/_fast_init.py", "test_fast_init.py"),
         ("models/snapshot.py", "test_snapshots.py"),

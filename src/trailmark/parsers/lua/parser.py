@@ -27,8 +27,10 @@ from trailmark.parsers._common import (
 )
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._simple import first_child_type
+from trailmark.parsers._walk import walk_owned
 
 _LOG = logging.getLogger(__name__)
+_FUNCTIONS = frozenset({"function_declaration", "function_definition"})
 _BRANCHES = frozenset(
     {"if_statement", "elseif_statement", "while_statement", "for_statement", "repeat_statement"}
 )
@@ -139,13 +141,9 @@ class LuaParser:
 
 
 def _owned_nodes(root: Node) -> Iterator[Node]:
-    stack = list(reversed(root.named_children))
-    while stack:
-        node = stack.pop()
-        if node.type in {"function_declaration", "function_definition"}:
-            continue
-        yield node
-        stack.extend(reversed(node.named_children))
+    for node in walk_owned(root, include_root=False, boundaries=_FUNCTIONS):
+        if node.type not in _FUNCTIONS:
+            yield node
 
 
 def _unparenthesized(node: Node) -> Node:
@@ -183,18 +181,144 @@ def _loader_write(node: Node, top_level: bool) -> bool:
 
 def _value_names(node: Node) -> Iterator[str]:
     """Names whose values can escape through an expression or container."""
-    node = _unparenthesized(node)
-    if node.type == "identifier":
-        yield node_text(node)
-    elif node.type not in {
-        "function_call",
-        "dot_index_expression",
-        "method_index_expression",
-        "bracket_index_expression",
-        "function_definition",
-    }:
-        for child in node.named_children:
-            yield from _value_names(child)
+    pending = [node]
+    while pending:
+        value = _unparenthesized(pending.pop())
+        if value.type == "identifier":
+            yield node_text(value)
+        elif value.type not in {
+            "function_call",
+            "dot_index_expression",
+            "method_index_expression",
+            "bracket_index_expression",
+            "function_definition",
+        }:
+            pending.extend(reversed(value.named_children))
+
+
+def _escape_tables(value: Node, scope: _Scope, position: int) -> None:
+    for name in _value_names(value):
+        binding = scope.lookup(name, position)
+        if binding is not None and binding.table is not None:
+            binding.table.escaped = True
+
+
+type _Visit = tuple[Node, _Scope, str]
+
+
+def _children(node: Node, scope: _Scope, owner: str) -> Iterator[_Visit]:
+    for child in node.named_children:
+        yield child, scope, owner
+
+
+def _loop_children(node: Node, scope: _Scope, owner: str) -> Iterator[_Visit]:
+    nested = _Scope(scope)
+    body = node.child_by_field_name("body")
+    clause = node.child_by_field_name("clause")
+    if clause is not None:
+        # Iterator and range expressions see the outer scope.
+        yield clause, scope, owner
+        variables = first_child_type(clause, {"variable_list"}) or clause
+        for name in variables.children_by_field_name("name"):
+            nested.add(node_text(name), _Binding(body.start_byte if body else node.start_byte))
+    if body is not None:
+        yield from _children(body, nested, owner)
+    # A repeat condition sees the locals declared in the loop body.
+    condition = node.child_by_field_name("condition")
+    if condition is not None:
+        yield condition, nested, owner
+
+
+def _table_functions(value: Node) -> Iterator[tuple[str, Node]]:
+    if value.type != "table_constructor":
+        return
+    for item in value.named_children:
+        key = item.child_by_field_name("name")
+        function = item.child_by_field_name("value")
+        if (
+            key is not None
+            and key.type == "identifier"
+            and function is not None
+            and function.type == "function_definition"
+        ):
+            yield node_text(key), function
+
+
+def _remaining_values(expressions: Node, handled: set[int]) -> Iterator[Node]:
+    """Skip function bodies already visited under their assigned names."""
+    pending = list(reversed(expressions.named_children))
+    while pending:
+        child = pending.pop()
+        if child.id in handled:
+            continue
+        if child.type in {"table_constructor", "field"}:
+            pending.extend(reversed(child.named_children))
+        else:
+            yield child
+
+
+def _parameters(node: Node, name: Node | None) -> list[Parameter]:
+    params = []
+    if name is not None and name.type == "method_index_expression":
+        params.append(Parameter("self"))
+    parameters = node.child_by_field_name("parameters")
+    if parameters is not None:
+        params.extend(
+            Parameter(node_text(p))
+            for p in parameters.named_children
+            if p.type in {"identifier", "vararg_expression"}
+        )
+    return params
+
+
+def _readonly_metatable(arguments: Node) -> bool:
+    if len(arguments.named_children) != 2:
+        return False
+    metatable = arguments.named_children[1]
+    return metatable.type == "table_constructor" and all(
+        (name := field.child_by_field_name("name")) is not None
+        and name.type == "identifier"
+        and not any(child.type == "[" for child in field.children)
+        and node_text(name) in {"__call", "__metatable"}
+        for field in metatable.named_children
+        if field.type == "field"
+    )
+
+
+def _captured_in_closure(body: Node, name: str) -> bool:
+    """Nested functions can hand a captured parameter to a writer at any time."""
+    return any(
+        child.type == "identifier" and node_text(child) == name
+        for nested in walk_owned(body, include_root=False, boundaries=_FUNCTIONS)
+        if nested.type in _FUNCTIONS
+        for child in walk_owned(nested, include_root=False)
+    )
+
+
+def _exposes_parameter(node: Node, name: str) -> bool:
+    """Recognize direct writes and aliases. Check calls separately."""
+    if node.type == "identifier" and node_text(node) == name:
+        value = node
+        while value.parent is not None and value.parent.type == "parenthesized_expression":
+            value = value.parent
+        parent = value.parent
+        # Only a direct argument or a field read can preserve a read-only table.
+        return parent is None or not (
+            parent.type == "arguments"
+            or parent.type in {"dot_index_expression", "bracket_index_expression"}
+            and parent.child_by_field_name("table") == value
+        )
+    if node.type == "assignment_statement":
+        variables = first_child_type(node, {"variable_list"})
+        if variables is not None and any(
+            target.type != "identifier" and node_text(_receiver_root(target)) == name
+            for target in variables.children_by_field_name("name")
+        ):
+            return True
+    if node.type in {"assignment_statement", "return_statement"}:
+        values = first_child_type(node, {"expression_list"})
+        return values is not None and any(name in _value_names(v) for v in values.named_children)
+    return False
 
 
 class _Extractor:
@@ -227,16 +351,13 @@ class _Extractor:
         self.unit(root, ident, "<chunk>", NodeKind.FUNCTION, (), root)
         add_contains_edge(self.graph, self.module, ident)
         scope = _Scope()
-        for child in root.named_children:
-            self.scan(child, scope, self.module)
-        global_writes: set[str] = set()
+        self.scan(root, scope)
         for name, position, write_scope in self.writes:
             binding = write_scope.lookup(name, position)
-            if binding is not None:
-                binding.reassigned = True
+            if binding is None:
+                self.global_writes.add(name)
             else:
-                global_writes.add(name)
-        self.global_writes = global_writes
+                binding.reassigned = True
         self.table_escapes()
         self.export_table(root, scope)
         for owner, node, call_scope in self.pending:
@@ -244,64 +365,80 @@ class _Extractor:
             if callee is None:
                 continue
             raw = node_text(callee)
-            target = None
-            confidence = EdgeConfidence.UNCERTAIN
-            if callee.type == "identifier":
-                binding = call_scope.lookup(raw, node.start_byte)
-                if binding is not None:
-                    if not binding.reassigned:
-                        target = binding.target
-                        if target:
-                            confidence = EdgeConfidence.CERTAIN
-                        elif (
-                            raw == "require"
-                            and binding.initializer is not None
-                            and binding.initializer.type == "identifier"
-                            and node_text(binding.initializer) == raw
-                            and self.unshadowed(raw, call_scope, binding.initializer.start_byte)
-                        ):
-                            self.import_node(node)
-                elif (
-                    call_scope.lookup("_ENV", node.start_byte) is None
-                    and "_ENV" not in global_writes
-                    and raw not in global_writes
-                    and len(self.globals.get(raw, [])) == 1
-                ):
-                    target = self.globals[raw][0]
-                    confidence = EdgeConfidence.INFERRED
-                elif (
-                    call_scope.lookup("_ENV", node.start_byte) is None
-                    and "_ENV" not in global_writes
-                    and raw == "require"
-                    and raw not in global_writes
-                    and raw not in self.globals
-                ):
-                    self.import_node(node)
-            elif callee.type in {"dot_index_expression", "method_index_expression"}:
-                member = self.table_member(raw, call_scope, node.start_byte)
-                if member is not None:
-                    table, name = member
-                    definitions = table.methods.get(name, [])
-                    if table.require_id is not None:
-                        provider = self.import_targets.get(table.require_id)
-                        if provider is not None and self.imports is not None:
-                            self.imports.calls[make_location(node, self.path)] = (provider, name)
-                    elif not table.escaped and name not in table.writes and len(definitions) == 1:
-                        ident, available, _ = definitions[0]
-                        if owner != f"{self.module}:<chunk>" or available <= node.start_byte:
-                            target, confidence = ident, EdgeConfidence.INFERRED
-            # Always qualify unresolved Lua calls: a unique function in another
-            # file is insufficient evidence about Lua globals or receiver tables.
-            unresolved = f"{owner}.<dynamic>.{raw}"
+            target, confidence = self._resolve_call(owner, node, callee, raw, call_scope)
+            # A unique function in another file says nothing about globals or receiver tables.
             self.graph.edges.append(
                 CodeEdge(
                     owner,
-                    target or unresolved,
+                    target or f"{owner}.<dynamic>.{raw}",
                     EdgeKind.CALLS,
                     confidence=confidence,
                     location=make_location(node, self.path),
                 )
             )
+
+    def _resolve_call(
+        self, owner: str, call: Node, callee: Node, raw: str, scope: _Scope
+    ) -> tuple[str | None, EdgeConfidence]:
+        if callee.type == "identifier":
+            target = self._identifier_target(raw, scope, call.start_byte)
+            if target is not None:
+                return target
+            if raw == "require" and self._uses_loader(scope, call.start_byte):
+                self.import_node(call)
+        elif callee.type in {"dot_index_expression", "method_index_expression"}:
+            member = self.table_member(raw, scope, call.start_byte)
+            if member is not None:
+                target_id = self._method_target(owner, call, *member)
+                if target_id is not None:
+                    return target_id, EdgeConfidence.INFERRED
+        return None, EdgeConfidence.UNCERTAIN
+
+    def _identifier_target(
+        self, name: str, scope: _Scope, position: int
+    ) -> tuple[str, EdgeConfidence] | None:
+        binding = scope.lookup(name, position)
+        if binding is not None:
+            if binding.target and not binding.reassigned:
+                return binding.target, EdgeConfidence.CERTAIN
+            return None
+        targets = self.globals.get(name, [])
+        if (
+            len(targets) == 1
+            and name not in self.global_writes
+            and "_ENV" not in self.global_writes
+            and scope.lookup("_ENV", position) is None
+        ):
+            return targets[0], EdgeConfidence.INFERRED
+        return None
+
+    def _uses_loader(self, scope: _Scope, position: int) -> bool:
+        binding = scope.lookup("require", position)
+        if binding is None:
+            return self.unshadowed("require", scope, position)
+        # A local copy of the original loader is common in Lua modules.
+        value = binding.initializer
+        return (
+            not binding.reassigned
+            and value is not None
+            and value.type == "identifier"
+            and node_text(value) == "require"
+            and self.unshadowed("require", scope, value.start_byte)
+        )
+
+    def _method_target(self, owner: str, call: Node, table: _Table, name: str) -> str | None:
+        if table.require_id is not None:
+            provider = self.import_targets.get(table.require_id)
+            if provider is not None and self.imports is not None:
+                self.imports.calls[make_location(call, self.path)] = (provider, name)
+            return None
+        definitions = table.methods.get(name, [])
+        if table.escaped or name in table.writes or len(definitions) != 1:
+            return None
+        ident, available, _ = definitions[0]
+        if owner == f"{self.module}:<chunk>" and available > call.start_byte:
+            return None
+        return ident
 
     def export_table(self, root: Node, scope: _Scope) -> None:
         if self.imports is None:
@@ -353,48 +490,47 @@ class _Extractor:
             arguments = node.child_by_field_name("arguments")
             if callee is None or arguments is None:
                 continue
-            callable_binding = scope.lookup(node_text(_unparenthesized(callee)), node.start_byte)
-            if callable_binding is not None and callable_binding.table is not None:
-                # A permitted __call metatable may mutate the receiver when used.
-                callable_binding.table.escaped = True
-            raw = node_text(callee)
-            member = self.table_member(raw, scope, node.start_byte)
-            for index, argument in enumerate(arguments.named_children):
-                argument = _unparenthesized(argument)
-                if argument.type != "identifier":
-                    for name in _value_names(argument):
-                        binding = scope.lookup(name, node.start_byte)
-                        if binding is not None and binding.table is not None:
-                            binding.table.escaped = True
-                    continue
-                binding = scope.lookup(node_text(argument), node.start_byte)
-                if binding is None or binding.table is None:
-                    continue
-                unshadowed = self.unshadowed(raw, scope, node.start_byte)
-                if self.readonly_builtin(raw, scope, node.start_byte):
-                    continue
-                if unshadowed and raw == "setmetatable" and len(arguments.named_children) == 2:
-                    metatable = arguments.named_children[1]
-                    if metatable.type == "table_constructor" and all(
-                        (name := field.child_by_field_name("name")) is not None
-                        and name.type == "identifier"
-                        and not any(child.type == "[" for child in field.children)
-                        and node_text(name) in {"__call", "__metatable"}
-                        for field in metatable.named_children
-                        if field.type == "field"
+            self._call_escapes(callee, arguments, scope, node.start_byte)
+
+    def _call_escapes(self, callee: Node, arguments: Node, scope: _Scope, position: int) -> None:
+        callable_binding = scope.lookup(node_text(_unparenthesized(callee)), position)
+        if callable_binding is not None and callable_binding.table is not None:
+            # A permitted __call metatable may mutate the receiver when used.
+            callable_binding.table.escaped = True
+        raw = node_text(callee)
+        member = self.table_member(raw, scope, position)
+        for index, argument in enumerate(arguments.named_children):
+            argument = _unparenthesized(argument)
+            if argument.type != "identifier":
+                _escape_tables(argument, scope, position)
+                continue
+            binding = scope.lookup(node_text(argument), position)
+            if binding is None or binding.table is None:
+                continue
+            if self.readonly_builtin(raw, scope, position):
+                continue
+            if (
+                raw == "setmetatable"
+                and self.unshadowed(raw, scope, position)
+                and _readonly_metatable(arguments)
+            ):
+                continue
+            if member is not None and member[0] is binding.table:
+                definitions = binding.table.methods.get(member[1], [])
+                if len(definitions) == 1:
+                    function = definitions[0][2]
+                    name = self._parameter_at(function, callee, index)
+                    if name is not None and not self.parameter_written(
+                        function, name, binding.table
                     ):
                         continue
-                if member is not None and member[0] is binding.table:
-                    definitions = member[0].methods.get(member[1], [])
-                    if len(definitions) == 1:
-                        function = definitions[0][2]
-                        names = self.function_parameters[function.id]
-                        offset = 1 if callee.type == "method_index_expression" else 0
-                        if index + offset < len(names) and not self.parameter_written(
-                            function, names[index + offset], binding.table
-                        ):
-                            continue
-                binding.table.escaped = True
+            binding.table.escaped = True
+
+    def _parameter_at(self, function: Node, callee: Node, index: int) -> str | None:
+        names = self.function_parameters[function.id]
+        if callee.type == "method_index_expression":
+            index += 1  # Implicit self.
+        return names[index] if index < len(names) else None
 
     def unshadowed(self, name: str, scope: _Scope, position: int) -> bool:
         return (
@@ -438,17 +574,9 @@ class _Extractor:
         raw = node_text(callee)
         target = None
         if callee.type == "identifier":
-            binding = scope.lookup(raw, callee.start_byte)
-            if binding is not None and not binding.reassigned:
-                target = binding.target
-            elif (
-                binding is None
-                and scope.lookup("_ENV", callee.start_byte) is None
-                and "_ENV" not in self.global_writes
-                and raw not in self.global_writes
-                and len(self.globals.get(raw, [])) == 1
-            ):
-                target = self.globals[raw][0]
+            resolved = self._identifier_target(raw, scope, callee.start_byte)
+            if resolved is not None:
+                target = resolved[0]
         elif callee.type in {"dot_index_expression", "method_index_expression"}:
             member = self.table_member(raw, scope, callee.start_byte)
             if member is not None and member[0] is table and member[1] not in table.writes:
@@ -506,81 +634,37 @@ class _Extractor:
         body = function.child_by_field_name("body")
         if body is None:
             return False
-        scope = self.function_scopes[function.id]
-        # Captured parameters can be handed to a writer from a nested closure.
-        # Do not attempt closure effects or prove whether that closure executes.
-        stack = list(body.named_children)
-        while stack:
-            nested = stack.pop()
-            if nested.type in {"function_declaration", "function_definition"}:
-                descendants = list(nested.named_children)
-                while descendants:
-                    child = descendants.pop()
-                    if child.type == "identifier" and node_text(child) == name:
-                        return True
-                    descendants.extend(child.named_children)
-                continue
-            stack.extend(nested.named_children)
+        if _captured_in_closure(body, name):
+            return True
         for node in _owned_nodes(body):
-            scope = self.node_scopes.get(node.id, self.function_scopes[function.id])
-            if node.type == "identifier" and node_text(node) == name:
-                value = node
-                while value.parent is not None and value.parent.type == "parenthesized_expression":
-                    value = value.parent
-                parent = value.parent
-                if parent is None or not (
-                    parent.type == "arguments"
-                    or parent.type in {"dot_index_expression", "bracket_index_expression"}
-                    and parent.child_by_field_name("table") == value
-                ):
-                    # All other value uses require unmodeled alias/metamethod
-                    # semantics. Calls and field reads are checked separately.
-                    return True
-            if node.type == "function_call":
-                callee = node.child_by_field_name("name")
-                arguments = node.child_by_field_name("arguments")
-                if callee is None or arguments is None:
-                    continue
-                raw = node_text(_unparenthesized(callee))
-                if node_text(_receiver_root(callee)) == name:
-                    return True
-                for index, argument in enumerate(arguments.named_children):
-                    if name not in _value_names(argument):
-                        continue
-                    if node_text(_unparenthesized(argument)) != name:
-                        return True
-                    if self.readonly_builtin(raw, scope, node.start_byte):
-                        continue
-                    target = self.bound_function(callee, scope, table)
-                    if target is not None:
-                        names = self.function_parameters[target.id]
-                        offset = 1 if callee.type == "method_index_expression" else 0
-                        if index + offset < len(names) and not self.parameter_written(
-                            target, names[index + offset], table, seen
-                        ):
-                            continue
-                    if self.readonly_iterator(callee, scope, table):
-                        continue
-                    return True
-            if node.type == "return_statement":
-                values = first_child_type(node, {"expression_list"})
-                if values is not None and any(
-                    name in _value_names(v) for v in values.named_children
-                ):
-                    return True
-            if node.type != "assignment_statement":
+            if _exposes_parameter(node, name):
+                return True
+            if node.type != "function_call":
                 continue
-            variables = first_child_type(node, {"variable_list"})
-            if variables is not None and any(
-                target.type != "identifier" and node_text(_receiver_root(target)) == name
-                for target in variables.children_by_field_name("name")
-            ):
+            callee = node.child_by_field_name("name")
+            arguments = node.child_by_field_name("arguments")
+            if callee is None or arguments is None:
+                continue
+            if node_text(_receiver_root(callee)) == name:
                 return True
-            values = first_child_type(node, {"expression_list"})
-            if values is not None and any(
-                name in _value_names(value) for value in values.named_children
-            ):
-                return True
+            raw = node_text(_unparenthesized(callee))
+            scope = self.node_scopes.get(node.id, self.function_scopes[function.id])
+            for index, argument in enumerate(arguments.named_children):
+                if name not in _value_names(argument):
+                    continue
+                if node_text(_unparenthesized(argument)) != name:
+                    return True
+                if self.readonly_builtin(raw, scope, node.start_byte):
+                    continue
+                target = self.bound_function(callee, scope, table)
+                if target is not None:
+                    parameter = self._parameter_at(target, callee, index)
+                    if parameter is not None and not self.parameter_written(
+                        target, parameter, table, seen
+                    ):
+                        continue
+                if not self.readonly_iterator(callee, scope, table):
+                    return True
         return False
 
     def unit(
@@ -621,23 +705,12 @@ class _Extractor:
         raw_name: str | None = None,
         local: bool = False,
         available: int | None = None,
-    ) -> str:
+    ) -> Iterator[_Visit]:
         name_node = node.child_by_field_name("name")
         raw = raw_name or (node_text(name_node) if name_node else f"<lambda>@{node.start_byte}")
         normalized = raw.replace(":", ".")
         ident = self.child_id(owner, normalized, node)
-        params_node = node.child_by_field_name("parameters")
-        params = (
-            [
-                Parameter(node_text(p))
-                for p in params_node.named_children
-                if p.type in {"identifier", "vararg_expression"}
-            ]
-            if params_node
-            else []
-        )
-        if name_node is not None and name_node.type == "method_index_expression":
-            params.insert(0, Parameter("self"))
+        params = _parameters(node, name_node)
         body = node.child_by_field_name("body")
         self.unit(
             node,
@@ -650,17 +723,7 @@ class _Extractor:
         add_contains_edge(self.graph, owner, ident)
         member = self.table_member(raw, scope, node.start_byte)
         if member is not None:
-            table, name = member
-            self.method_tables[node.id] = table
-            parent = node.parent
-            conditional = owner != self.module
-            while parent is not None:
-                conditional = conditional or parent.type in _BRANCHES
-                parent = parent.parent
-            if conditional:
-                table.writes.add(name)
-            else:
-                table.methods.setdefault(name, []).append((ident, node.end_byte, node))
+            self._record_method(node, owner, ident, *member)
         if local:
             scope.add(raw, _Binding(node.start_byte if available is None else available, ident))
         elif name_node is not None and name_node.type == "identifier":
@@ -682,161 +745,126 @@ class _Extractor:
         self.function_scopes[node.id] = child_scope
         self.function_parameters[node.id] = [parameter.name for parameter in params]
         if body is not None:
-            for child in body.named_children:
-                self.scan(child, child_scope, ident)
-        return ident
+            yield from _children(body, child_scope, ident)
 
-    def scan(self, node: Node, scope: _Scope, owner: str) -> None:
+    def _record_method(self, node: Node, owner: str, ident: str, table: _Table, name: str) -> None:
+        self.method_tables[node.id] = table
+        # Only an unconditional definition at chunk scope establishes a method.
+        if owner == self.module:
+            parent = node.parent
+            while parent is not None and parent.type not in _BRANCHES:
+                parent = parent.parent
+            if parent is None:
+                table.methods.setdefault(name, []).append((ident, node.end_byte, node))
+                return
+        table.writes.add(name)
+
+    def scan(self, root: Node, scope: _Scope) -> None:
+        """Finish each child before its siblings can change the enclosing scope."""
+        stack = [_children(root, scope, self.module)]
+        while stack:
+            visit = next(stack[-1], None)
+            if visit is None:
+                stack.pop()
+            else:
+                stack.append(self._visit(*visit))
+
+    def _visit(self, node: Node, scope: _Scope, owner: str) -> Iterator[_Visit]:
         self.node_scopes[node.id] = scope
         if node.type == "return_statement" and owner != self.module:
-            # Ordinary chunk return exports a module. A nested getter can expose
-            # an alias that writes the table before another method is invoked.
+            # A chunk return exports a module. A nested getter can expose a writable alias.
             values = first_child_type(node, {"expression_list"})
             if values is not None:
                 for value in values.named_children:
-                    for name in _value_names(value):
-                        binding = scope.lookup(name, value.start_byte)
-                        if binding is not None and binding.table is not None:
-                            binding.table.escaped = True
+                    _escape_tables(value, scope, value.start_byte)
         if node.type == "function_declaration":
             local = any(c.type == "local" for c in node.children)
             name = node.child_by_field_name("name")
             if name is not None and _loader_write(name, owner == self.module):
                 self.loader_changed = True
-            self.function(node, scope, owner, local=local)
-            return
+            return self.function(node, scope, owner, local=local)
         if node.type == "function_definition":
-            self.function(node, scope, owner)
-            return
+            return self.function(node, scope, owner)
         if node.type in {"variable_declaration", "assignment_statement"}:
-            self.assignment(node, scope, owner)
-            return
+            return self.assignment(node, scope, owner)
         if node.type == "block":
-            nested = _Scope(scope)
-            for child in node.named_children:
-                self.scan(child, nested, owner)
-            return
+            return _children(node, _Scope(scope), owner)
         if node.type in {"for_statement", "repeat_statement"}:
-            nested = _Scope(scope)
-            body = node.child_by_field_name("body")
-            clause = node.child_by_field_name("clause")
-            if clause is not None:
-                # Iterator/range expressions see the outer scope.
-                self.scan(clause, scope, owner)
-                names = clause.children_by_field_name("name")
-                variables = first_child_type(clause, {"variable_list"})
-                if variables is not None:
-                    names = variables.children_by_field_name("name")
-                for name in names:
-                    nested.add(
-                        node_text(name), _Binding(body.start_byte if body else node.start_byte)
-                    )
-            if body is not None:
-                for child in body.named_children:
-                    self.scan(child, nested, owner)
-            condition = node.child_by_field_name("condition")
-            if condition is not None:
-                self.scan(condition, nested, owner)
-            return
+            return _loop_children(node, scope, owner)
         if node.type == "function_call":
             caller = f"{self.module}:<chunk>" if owner == self.module else owner
             self.pending.append((caller, node, scope))
-        for child in node.named_children:
-            self.scan(child, scope, owner)
+        return _children(node, scope, owner)
 
-    def assignment(self, node: Node, scope: _Scope, owner: str) -> None:
+    def _local_binding(self, value: Node | None, available: int) -> _Binding:
+        table = None
+        if value is not None and value.type == "table_constructor":
+            table = _Table()
+        elif (
+            self.imports is not None
+            and value is not None
+            and value.type == "function_call"
+            and (callee := value.child_by_field_name("name")) is not None
+            and node_text(callee) == "require"
+        ):
+            table = self.import_tables[value.id] = _Table(require_id=value.id)
+        return _Binding(available, table=table, initializer=value)
+
+    def _record_write(
+        self, name: Node, scope: _Scope, owner: str, position: int, *, is_function: bool
+    ) -> None:
+        if _loader_write(name, owner == self.module):
+            self.loader_changed = True
+        raw = node_text(name)
+        if name.type == "identifier":
+            self.writes.append((raw, position, scope))
+            return
+        member = self.table_member(raw, scope, position)
+        if member is not None:
+            # Function definitions are recorded with their bodies and conditionality.
+            if not is_function:
+                member[0].writes.add(member[1])
+            return
+        binding = scope.lookup(node_text(_receiver_root(name)), position)
+        if binding is not None and binding.table is not None:
+            binding.table.escaped = True
+
+    def assignment(self, node: Node, scope: _Scope, owner: str) -> Iterator[_Visit]:
         local = node.type == "variable_declaration"
-        assignment = first_child_type(node, {"assignment_statement"}) if local else node
-        if assignment is None:
-            # A local declaration without an initializer is still a binding.
-            assignment = node
+        # Locals without initializers still introduce bindings.
+        assignment = (first_child_type(node, {"assignment_statement"}) or node) if local else node
         variables = first_child_type(assignment, {"variable_list"})
         expressions = first_child_type(assignment, {"expression_list"})
         names = variables.children_by_field_name("name") if variables else []
         values = expressions.named_children if expressions else []
         handled: set[int] = set()
-        for index, name_node in enumerate(names):
-            raw = node_text(name_node)
+        for index, name in enumerate(names):
+            raw = node_text(name)
             value = values[index] if index < len(values) else None
-            if local and name_node.type == "identifier":
-                if value is not None and value.type == "function_definition":
-                    self.function(value, scope, owner, raw, local=True, available=node.end_byte)
-                    handled.add(value.id)
-                else:
-                    table = (
-                        _Table()
-                        if value is not None and value.type == "table_constructor"
-                        else None
-                    )
-                    if (
-                        self.imports is not None
-                        and value is not None
-                        and value.type == "function_call"
-                        and (callee := value.child_by_field_name("name")) is not None
-                        and node_text(callee) == "require"
-                    ):
-                        table = self.import_tables[value.id] = _Table(require_id=value.id)
-                    scope.add(
-                        raw,
-                        _Binding(
-                            node.end_byte,
-                            table=table,
-                            initializer=value,
-                        ),
-                    )
-            else:
-                if _loader_write(name_node, owner == self.module):
-                    self.loader_changed = True
-                if name_node.type == "identifier":
-                    self.writes.append((raw, node.start_byte, scope))
-                elif (
-                    value is None
-                    or value.type != "function_definition"
-                    or self.table_member(raw, scope, node.start_byte) is None
-                ):
-                    member = self.table_member(raw, scope, node.start_byte)
-                    if member is not None:
-                        member[0].writes.add(member[1])
-                    else:
-                        root = _receiver_root(name_node)
-                        binding = scope.lookup(node_text(root), node.start_byte)
-                        if binding is not None and binding.table is not None:
-                            binding.table.escaped = True
-                if value is not None and value.type == "function_definition":
-                    self.function(value, scope, owner, raw)
-                    handled.add(value.id)
-            if value is not None:
-                for value_name in _value_names(value):
-                    alias = scope.lookup(value_name, node.start_byte)
-                    if alias is not None and alias.table is not None:
-                        alias.table.escaped = True
-            if value is not None and value.type == "table_constructor":
-                for item in value.named_children:
-                    key = item.child_by_field_name("name")
-                    function = item.child_by_field_name("value")
-                    if (
-                        key is not None
-                        and key.type == "identifier"
-                        and function is not None
-                        and function.type == "function_definition"
-                    ):
-                        self.function(function, scope, owner, f"{raw}.{node_text(key)}")
-                        handled.add(function.id)
+            is_function = value is not None and value.type == "function_definition"
+            is_local = local and name.type == "identifier"
+            if not is_local:
+                self._record_write(name, scope, owner, node.start_byte, is_function=is_function)
+            elif not is_function:
+                scope.add(raw, self._local_binding(value, node.end_byte))
+            if value is None:
+                continue
+            if is_function:
+                yield from self.function(
+                    value, scope, owner, raw, local=is_local, available=node.end_byte
+                )
+                handled.add(value.id)
+                continue
+            _escape_tables(value, scope, node.start_byte)
+            for key, function in _table_functions(value):
+                yield from self.function(function, scope, owner, f"{raw}.{key}")
+                handled.add(function.id)
         if expressions is not None:
-            self.scan_values(expressions, scope, owner, handled)
+            for value in _remaining_values(expressions, handled):
+                yield value, scope, owner
         # Index expressions on assignment targets can themselves call functions.
         for name in names:
-            for child in name.named_children:
-                self.scan(child, scope, owner)
-
-    def scan_values(self, node: Node, scope: _Scope, owner: str, handled: set[int]) -> None:
-        for child in node.named_children:
-            if child.id in handled:
-                continue
-            if child.type in {"table_constructor", "field"}:
-                self.scan_values(child, scope, owner, handled)
-            else:
-                self.scan(child, scope, owner)
+            yield from _children(name, scope, owner)
 
     def import_node(self, node: Node) -> None:
         if self.loader_changed:

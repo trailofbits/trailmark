@@ -25,6 +25,7 @@
     "src/trailmark/tree_sitter_custom/verus/__init__.py": "*",
     "src/trailmark/tree_sitter_custom/rust/__init__.py": "*",
     "src/trailmark/parsers/_common.py": "*",
+    "src/trailmark/_source_context.py": "*",
     "src/trailmark/parsers/rust/_scopes.py": "*",
     "src/trailmark/tree_sitter_custom/_native.py": "*",
     "src/trailmark/tree_sitter_custom/circom/__init__.py": "*",
@@ -37,6 +38,7 @@
     "src/trailmark/models/constraints.py": "*",
     "src/trailmark/models/constraint_support.py": "*",
     "src/trailmark/analysis/constraints.py": "*",
+    "src/trailmark/analysis/_constraint_sites.py": "*",
     "src/trailmark/parsers/_call_sites.py": "*",
     "src/trailmark/parsers/_evidence.py": "*",
     "src/trailmark/models/graph.py": "*",
@@ -74,6 +76,8 @@
     "src/trailmark/analysis/_constraint_forwarding.py": "*",
     "src/trailmark/analysis/caller_inventory.py": "*",
     "src/trailmark/models/caller_inventory.py": "*",
+    "src/trailmark/analysis/call_structure.py": "*",
+    "src/trailmark/models/call_structure.py": "*",
     "src/trailmark/parsers/php/parser.py": [
       "_function_unit",
       "_visibility_attributes"
@@ -208,28 +212,6 @@
       "original": "True",
       "mutated": "False",
       "reason": "Equivalent after the explicit fixed-tuple length check immediately above: both input and type lists have equal lengths before zip runs. strict=True and strict=False therefore visit the same pairs and raise the same item-validation errors for every supported snapshot input. Wrong tuple lengths remain rejected before this iterator; malformed tuples and element types are covered by snapshot regressions. No other decoder mutation is exempted. Origin-aware node-location validation leaves this equal-length precondition unchanged. Re-reviewed after adding recursive constraint aliases: fixed tuple lengths are still checked before zip; aliases do not bypass that guard. The optional annotation span changes dataclass decoding only. Fixed tuples still require an exact length match before zip runs."
-    },
-    {
-      "fingerprint": "4a5cf8eb3deece1944ce91bbf6c9108d8f50b7021f9534fdb850cd7d0e81880b",
-      "source_hash": "c5ee3e59fa243dda0a21ae5ba0b3e6739516f993883ce5b89a2b85fabcacb334",
-      "path": "src/trailmark/models/graph.py",
-      "function": "<module>",
-      "line": 48,
-      "operator": "boolean",
-      "original": "False",
-      "mutated": "True",
-      "reason": "Representation-only private-field change: this mutation adds _parse_state to the generated CodeGraph debug repr. Queries, equality, graph fingerprints, snapshots and JSON serializers read explicit data fields and never consume that repr. Private debug display has no published contract. Equality exclusion remains separately tested and is not exempted. Re-reviewed after parser plugins (#270): the field declaration and its consumers are unchanged; the new exception-support logic changes only the enclosing module fingerprint. The new caller error prints the missing ID and source coordinates directly. It never formats the graph or its private parse state."
-    },
-    {
-      "fingerprint": "825b3ba32eb6953d2b6b7762ec58965dfe9eedd7cb9c288f130d4b9e75d7a00b",
-      "source_hash": "c5ee3e59fa243dda0a21ae5ba0b3e6739516f993883ce5b89a2b85fabcacb334",
-      "path": "src/trailmark/models/graph.py",
-      "function": "<module>",
-      "line": 49,
-      "operator": "boolean",
-      "original": "False",
-      "mutated": "True",
-      "reason": "Representation-only private-field change: this mutation adds _snapshot_provenance to the generated CodeGraph debug repr. Queries, equality, graph fingerprints, snapshots and JSON serializers read explicit data fields and never consume that repr. Private debug display has no published contract. Equality exclusion remains separately tested and is not exempted. Re-reviewed after parser plugins (#270): the field declaration and its consumers are unchanged; the new exception-support logic changes only the enclosing module fingerprint. The new caller error reads the call site directly and never formats the graph or its snapshot provenance."
     },
     {
       "fingerprint": "9a661ba7c87dd2776bbe554476eb702662fd5f0b1ae5f7c6e70962226b6d3673",

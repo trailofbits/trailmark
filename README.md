@@ -72,6 +72,7 @@ from trailmark.query.api import QueryEngine
 engine = QueryEngine.from_directory("path/to/project", language="auto")
 print(engine.callers_of("verify_signature"))
 print(engine.entrypoint_paths_to("verify_signature"))
+print(engine.module_cycles())
 ```
 
 ## Features
@@ -79,6 +80,10 @@ print(engine.entrypoint_paths_to("verify_signature"))
 - [**Explore code**](https://github.com/trailofbits/trailmark/blob/main/docs/python-api.md).
   Query callers, callees, reachability, inheritance, type use,
   and Solidity storage access. Generate Mermaid diagrams.
+- [**Find tangled calls**](https://github.com/trailofbits/trailmark/blob/main/docs/python-api.md#call-structure).
+  Run `trailmark analyze --call-structure src` to find mutually recursive
+  functions, see which calls create module cycles, and compare cyclomatic
+  complexity with caller and callee counts.
 - [**Review attack surface**](https://github.com/trailofbits/trailmark/blob/main/docs/entrypoints.md).
   Find registered handlers, script entrypoints, and public APIs. Inspect
   their trust levels, source evidence, and unresolved candidates.

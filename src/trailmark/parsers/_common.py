@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import dataclasses
 import os
 import re
 import sys
 from collections.abc import Callable, Generator
-from contextlib import contextmanager, suppress
+from contextlib import AbstractContextManager, closing, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from operator import attrgetter
 from pathlib import Path
@@ -17,6 +16,7 @@ from tree_sitter import Parser
 from tree_sitter_language_pack import get_language
 
 from trailmark._progress import report_progress
+from trailmark._source_context import _DIRECTORY_SOURCES, _absolute_lexical_path, _DirectorySources
 from trailmark.analysis.proxies import ensure_proxy_nodes
 from trailmark.models._parsing import CHeaderFacts
 from trailmark.models._replace import replace
@@ -62,19 +62,6 @@ def make_location(node: Node, file_path: str) -> SourceLocation:
     )
 
 
-@dataclasses.dataclass(frozen=True)
-class _DirectorySources:
-    root: Path
-    owners: dict[Path, str]
-    module_ids: dict[Path, str]
-    defer_proxies: bool
-
-
-_DIRECTORY_SOURCES: ContextVar[_DirectorySources | None] = ContextVar(
-    "_DIRECTORY_SOURCES", default=None
-)
-
-
 def _relative_module_id(path: Path, root: Path, *, include_extension: bool) -> str:
     relative = path.relative_to(root)
     if include_extension:
@@ -91,7 +78,7 @@ def _relative_module_id(path: Path, root: Path, *, include_extension: bool) -> s
 @contextmanager
 def directory_sources(
     dir_path: str, owners: dict[str, str], *, defer_proxies: bool = False
-) -> Generator[None]:
+) -> Generator[_DirectorySources]:
     """Plan source ownership and module identities before any graph is merged.
 
     C-family identities always retain the extension. Other unique module IDs retain
@@ -123,11 +110,10 @@ def directory_sources(
                 )
     else:
         raise ValueError("Unable to assign distinct source module IDs")
-    token = _DIRECTORY_SOURCES.set(
-        _DirectorySources(root, absolute_owners, module_ids, defer_proxies)
-    )
+    sources = _DirectorySources(root, absolute_owners, module_ids, defer_proxies)
+    token = _DIRECTORY_SOURCES.set(sources)
     try:
-        yield
+        yield sources
     finally:
         _DIRECTORY_SOURCES.reset(token)
 
@@ -158,20 +144,6 @@ def planned_source(file_path: str) -> tuple[str, str] | None:
     owner = sources.owners.get(path)
     # directory_sources creates both maps from the same selected path keys.
     return (sources.module_ids[path], owner) if owner is not None else None
-
-
-def source_path_key(file_path: str, root_path: str) -> tuple[str, str]:
-    """Identify a file independently of its checkout's absolute location."""
-    path = _absolute_lexical_path(Path(file_path))
-    sources = _DIRECTORY_SOURCES.get()
-    root = sources.root if sources is not None else _absolute_lexical_path(Path(root_path))
-    relative = path.name if path == root else path.relative_to(root).as_posix()
-    return "root", relative
-
-
-def _absolute_lexical_path(path: Path) -> Path:
-    """Return an absolute path without resolving symlink targets."""
-    return Path(os.path.abspath(path))
 
 
 def _escape_module_path_part(part: str) -> str:
@@ -205,6 +177,19 @@ def should_skip_dir(dirname: str) -> bool:
     return dirname in _EXCLUDED_DIRS or dirname.startswith(".")
 
 
+def _sources_for_root(dir_path: str) -> _DirectorySources | None:
+    sources = _DIRECTORY_SOURCES.get()
+    if sources is not None and sources.root == _absolute_lexical_path(Path(dir_path)):
+        return sources
+    return None
+
+
+def _planned_paths(sources: _DirectorySources, extensions: tuple[str, ...]) -> Iterator[Path]:
+    for path in sorted(sources.owners):
+        if str(path).lower().endswith(extensions):
+            yield path
+
+
 def walk_source_files(
     dir_path: str,
     extensions: tuple[str, ...],
@@ -214,11 +199,8 @@ def walk_source_files(
     Skips common non-source directories (VCS, caches, vendored deps)
     and does not traverse directory symlinks.
     """
-    selected = _DIRECTORY_SOURCES.get()
-    if selected is not None and selected.root == _absolute_lexical_path(Path(dir_path)):
-        for path in sorted(selected.owners):
-            if str(path).lower().endswith(extensions):
-                yield str(path)
+    if (selected := _sources_for_root(dir_path)) is not None:
+        yield from map(str, _planned_paths(selected, extensions))
         return
     for root, dirs, files in os.walk(dir_path, followlinks=False):
         dirs[:] = [d for d in dirs if not should_skip_dir(d)]
@@ -226,6 +208,33 @@ def walk_source_files(
         for fname in sorted(files):
             if fname.lower().endswith(extensions):
                 yield os.path.join(root, fname)
+
+
+def _directory_plan(
+    dir_path: str, language: str, extensions: tuple[str, ...]
+) -> AbstractContextManager[_DirectorySources]:
+    """Reuse the caller's selection or plan a standalone language parse."""
+    if (sources := _sources_for_root(dir_path)) is not None:
+        return nullcontext(sources)
+    owners = dict.fromkeys(walk_source_files(dir_path, extensions), language)
+    return directory_sources(dir_path, owners)
+
+
+def _file_graphs(
+    parse_file_fn: Callable[[str], CodeGraph],
+    parser_factory: Callable[[], LanguageParser] | None,
+    language: str,
+    sources: _DirectorySources,
+    paths: list[str],
+) -> Generator[CodeGraph]:
+    """Yield one graph per path in merge order, regardless of worker scheduling."""
+    if parser_factory is not None:
+        jobs = min(parse_jobs(), len(paths))
+        if jobs > 1:
+            yield from _parse_in_processes(parser_factory, language, sources, paths, jobs)
+            return
+    for path in paths:
+        yield _parse_with_diagnostics(parse_file_fn, path, language)
 
 
 def parse_directory(
@@ -249,51 +258,28 @@ def parse_directory(
             the file and the planned directory sources. Such frontends may
             parse files in worker processes when ``TRAILMARK_JOBS`` asks for it.
     """
-    sources = _DIRECTORY_SOURCES.get()
-    if sources is None or sources.root != _absolute_lexical_path(Path(dir_path)):
-        owners = dict.fromkeys(walk_source_files(dir_path, extensions), language)
-        with directory_sources(dir_path, owners):
-            return parse_directory(
-                parse_file_fn,
-                language,
-                dir_path,
-                extensions,
-                link_calls=link_calls,
-                parser_factory=parser_factory,
-            )
-
-    merged = CodeGraph(language=language, root_path=dir_path)
-    paths = [
-        fpath
-        for fpath in walk_source_files(dir_path, extensions)
-        if sources.owners.get(_absolute_lexical_path(Path(fpath))) == language
-    ]
-    jobs = min(parse_jobs(), len(paths)) if parser_factory is not None else 1
-    inspected = 0
-    total = len(paths)
-    if parser_factory is not None and jobs > 1:
-        if paths:
-            relative = os.path.relpath(paths[0], dir_path)
-            report_progress(f"Parsing {language} [0/{total} files]: {relative}")
-        for file_graph in _parse_in_processes(parser_factory, language, sources, paths, jobs):
-            merged.merge(file_graph)
-            inspected += 1
-            if inspected < total:
-                relative = os.path.relpath(paths[inspected], dir_path)
+    with _directory_plan(dir_path, language, extensions) as sources:
+        paths = [
+            str(path)
+            for path in _planned_paths(sources, extensions)
+            if sources.owners[path] == language
+        ]
+        total = len(paths)
+        merged = CodeGraph(language=language, root_path=dir_path)
+        # Report before waiting for each result, and release workers before linking.
+        graphs = _file_graphs(parse_file_fn, parser_factory, language, sources, paths)
+        with closing(graphs):
+            for inspected, path in enumerate(paths):
+                relative = os.path.relpath(path, dir_path)
                 report_progress(f"Parsing {language} [{inspected}/{total} files]: {relative}")
-    else:
-        for fpath in paths:
-            relative = os.path.relpath(fpath, dir_path)
-            report_progress(f"Parsing {language} [{inspected}/{total} files]: {relative}")
-            merged.merge(_parse_with_diagnostics(parse_file_fn, fpath, language))
-            inspected += 1
-    report_progress(f"Linking {language} graph [{inspected}/{total} files parsed]: {dir_path}")
-    coverage_language = "c_sharp" if language == "csharp" else language
-    merged.source_file_counts = {coverage_language: inspected}
-    link_type_relationships(merged)
-    resolve_inherited_method_calls(merged)
-    (link_calls or link_cross_file_calls)(merged)
-    return merged if sources.defer_proxies else ensure_proxy_nodes(merged)
+                merged.merge(next(graphs))
+        report_progress(f"Linking {language} graph [{total}/{total} files parsed]: {dir_path}")
+        coverage_language = "c_sharp" if language == "csharp" else language
+        merged.source_file_counts = {coverage_language: total}
+        link_type_relationships(merged)
+        resolve_inherited_method_calls(merged)
+        (link_calls or link_cross_file_calls)(merged)
+        return merged if sources.defer_proxies else ensure_proxy_nodes(merged)
 
 
 def parse_jobs() -> int:
