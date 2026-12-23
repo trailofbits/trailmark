@@ -170,12 +170,22 @@ def detect_ecmascript_routes(
             if unit.kind in {NodeKind.FUNCTION, NodeKind.METHOD}:
                 units[(unit.location.start_line, unit.location.start_col)] = unit
 
+    def selected_module(path: str, specifier: str) -> str | None:
+        # Only consult selected files. A TypeScript import can spell the emitted
+        # .js path when no exact file and just one matching source are selected.
+        target = os.path.normpath(os.path.join(os.path.dirname(path), specifier))
+        if target in files:
+            return target
+        if path.endswith((".ts", ".tsx")) and target.endswith(".js"):
+            candidates = [
+                target[:-3] + ext for ext in (".ts", ".tsx") if target[:-3] + ext in files
+            ]
+            if len(candidates) == 1:
+                return candidates[0]
+        return None
+
     @cache
     def direct_exports(target_path: str) -> dict[str, CodeUnit | None]:
-        # Consult only exact paths in the selected graph. Never open an import
-        # specifier or guess a module based on its basename.
-        if target_path not in files:
-            return {}
         return _direct_exports(target_path, files[target_path].values(), declarations)
 
     @cache
@@ -184,18 +194,10 @@ def detect_ecmascript_routes(
         return _route_exports(root) if root is not None else {}
 
     def imported_route(path: str, value: _Value) -> _Route | None:
-        # Only named exports with at most one named re-export. A TypeScript
-        # import can spell the emitted .js path when just one source matches.
+        # Only named exports with at most one named re-export.
         for _ in range(2):
-            target = os.path.normpath(os.path.join(os.path.dirname(path), value.package))
-            if target not in files and path.endswith((".ts", ".tsx")) and target.endswith(".js"):
-                candidates = [
-                    target[:-3] + ext for ext in (".ts", ".tsx") if target[:-3] + ext in files
-                ]
-                if len(candidates) != 1:
-                    return None
-                target = candidates[0]
-            if target not in files:
+            target = selected_module(path, value.package)
+            if target is None:
                 return None
             value = route_exports(target).get(value.exported, _UNKNOWN)
             if value.kind == "object" and value.node is not None:
@@ -228,8 +230,8 @@ def detect_ecmascript_routes(
             for handler in route.handlers:
                 value = _UNKNOWN if route.unresolved else analyzer.value(handler)
                 if value.kind == "imported":
-                    module = os.path.normpath(os.path.join(os.path.dirname(path), value.package))
-                    unit = direct_exports(module).get(value.exported)
+                    module = selected_module(path, value.package)
+                    unit = direct_exports(module).get(value.exported) if module else None
                 elif value.kind == "handler" and value.node is not None:
                     position = value.node.start_point
                     unit = files[route.handler_file or path].get(

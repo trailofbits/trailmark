@@ -137,6 +137,88 @@ func register() {{
 
 
 @pytest.mark.mutation_fast
+def test_go_router_assignment_preserves_explicit_receiver_types(tmp_path: Path) -> None:
+    (tmp_path / "app.go").write_text("""
+package main
+import (
+    "github.com/gin-gonic/gin"
+    web "net/http"
+)
+var r *gin.Engine
+func handler(c *gin.Context) {}
+func index(w web.ResponseWriter, req *web.Request) {}
+func view(w web.ResponseWriter, req *web.Request) {}
+func main() {
+    r = gin.Default()
+    r.GET("/x", handler)
+    var mux *web.ServeMux
+    mux = web.NewServeMux()
+    mux.HandleFunc("/", index)
+}
+func routes(mux *web.ServeMux) {
+    mux, r = web.NewServeMux(), gin.New()
+    mux.HandleFunc("/view", view)
+}
+""")
+    engine = QueryEngine.from_directory(str(tmp_path), language="go")
+    assert {
+        (e["node_id"], e["details"]["framework"])
+        for e in engine.entrypoint_evidence()
+        if e["rule"] == "go.route"
+    } == {("app:handler", "gin"), ("app:index", "net/http"), ("app:view", "net/http")}
+
+
+@pytest.mark.mutation_fast
+def test_go_package_router_declarations_can_follow_registration(tmp_path: Path) -> None:
+    (tmp_path / "app.go").write_text("""
+package app
+import web "net/http"
+func index(w web.ResponseWriter, req *web.Request) {}
+func view(w web.ResponseWriter, req *web.Request) {}
+func install() {
+    mux, other = web.NewServeMux(), web.NewServeMux()
+    mux.HandleFunc("/", index)
+}
+func register() { other.HandleFunc("/other", view) }
+var ( mux, other *web.ServeMux )
+""")
+    engine = QueryEngine.from_directory(str(tmp_path), language="go")
+    assert {e["node_id"] for e in engine.attack_surface()} == {"app:index", "app:view"}
+
+
+@pytest.mark.mutation_fast
+def test_go_assignment_preserves_shadowing_and_callback_uncertainty(tmp_path: Path) -> None:
+    (tmp_path / "app.go").write_text("""
+package app
+import "github.com/gin-gonic/gin"
+var r *gin.Engine
+func ignored(c *gin.Context) {}
+func other(c *gin.Context) {}
+func callback(c *gin.Context) {}
+func install(r Client, replacement Client) {
+    r = replacement
+    r.GET("/client", ignored)
+}
+func register(client Client) {
+    {
+        r := client
+        r = client
+        r.GET("/shadow", ignored)
+    }
+    r = gin.Default()
+    callback := ignored
+    callback = other
+    r.GET("/dynamic", callback)
+}
+""")
+    engine = QueryEngine.from_directory(str(tmp_path), language="go")
+    assert not engine.attack_surface()
+    assert [
+        (e["symbol"], e["binding"]) for e in engine.entrypoint_evidence() if e["rule"] == "go.route"
+    ] == [("callback", "unresolved")]
+
+
+@pytest.mark.mutation_fast
 def test_cobra_commands_require_the_imported_type_and_named_fields(tmp_path: Path) -> None:
     (tmp_path / "app.go").write_text("""
 package cli
@@ -392,6 +474,70 @@ def test_rust_nonstandard_module_does_not_bind_conventional_file(
     assert fact["symbol"] == handler
     assert fact["binding"] == "unresolved" and fact["node_id"] is None
     assert "handler_binding" in fact["unresolved"]
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("folder", ["src/bin", "examples", "tests", "benches"])
+def test_rust_cargo_targets_do_not_import_the_library_handler(tmp_path: Path, folder: str) -> None:
+    target = tmp_path / folder
+    target.mkdir(parents=True)
+    (tmp_path / "src").mkdir(exist_ok=True)
+    (tmp_path / "src/handlers.rs").write_text("pub async fn show() {}")
+    (target / "handlers.rs").write_text("pub async fn show() {}")
+    (target / "server").mkdir()
+    (target / "server/handlers.rs").write_text("pub async fn show() {}")
+    (target / "server.rs").write_text("""
+mod handlers;
+use axum::routing::get;
+fn setup() {
+    routes.route("/root", get(crate::handlers::show));
+    routes.route("/local", get(self::handlers::show));
+    routes.route("/mod", get(handlers::show));
+    routes.route("/parent", get(super::handlers::show));
+}
+""")
+    engine = QueryEngine.from_directory(str(tmp_path), language="rust")
+    expected = folder.replace("/", ".") + ".handlers:show"
+    assert [item["node_id"] for item in engine.attack_surface()] == [expected]
+    assert {
+        e["symbol"] for e in engine.entrypoint_evidence(expected) if e["rule"] == "axum.route"
+    } == {"crate::handlers::show", "self::handlers::show", "handlers::show"}
+    assert {e["symbol"] for e in engine.entrypoint_candidates() if e["rule"] == "axum.route"} == {
+        "super::handlers::show"
+    }
+
+
+@pytest.mark.mutation_fast
+def test_axum_nested_binary_and_library_have_separate_crate_roots(tmp_path: Path) -> None:
+    binary = tmp_path / "src/bin/server"
+    binary.mkdir(parents=True)
+    (tmp_path / "src/lib.rs").write_text("mod handlers;")
+    (tmp_path / "src/handlers.rs").write_text("pub async fn show() {}")
+    (binary / "main.rs").write_text("mod handlers; mod routes; fn main() {}")
+    (binary / "handlers.rs").write_text("pub async fn show() {}")
+    (binary / "routes.rs").write_text("""
+use axum::routing::get;
+use crate::handlers::show;
+fn setup() { routes.route("/", get(show)); }
+""")
+    engine = QueryEngine.from_directory(str(tmp_path), language="rust")
+    (fact,) = [f for f in engine.entrypoint_evidence() if f["rule"] == "axum.route"]
+    assert fact["node_id"] == "src.bin.server.handlers:show"
+
+
+@pytest.mark.mutation_fast
+def test_binary_path_override_blocks_a_sibling_handler(tmp_path: Path) -> None:
+    target = tmp_path / "src/bin"
+    target.mkdir(parents=True)
+    (target / "handlers.rs").write_text("pub async fn show() {}")
+    (target / "server.rs").write_text("""
+#[path = "other.rs"] mod handlers;
+use axum::routing::get;
+fn setup() { routes.route("/", get(crate::handlers::show)); }
+""")
+    engine = QueryEngine.from_directory(str(tmp_path), language="rust")
+    assert not engine.attack_surface()
+    assert any(f["rule"] == "axum.route" for f in engine.entrypoint_candidates())
 
 
 @pytest.mark.mutation_fast

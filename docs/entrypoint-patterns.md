@@ -228,6 +228,10 @@ local target only when its binding is unique.
 For registrations, first identify the receiver, then resolve each handler.
 See [JavaScript and TypeScript](entrypoints.md#javascript-and-typescript)
 for shared binding rules, including explicit relative ES imports.
+In TypeScript, `import { status } from "./checks.js"` can bind a handler
+in `checks.ts` when `checks.js` is outside the selection. If both `checks.ts`
+and `checks.tsx` are selected, the fallback is ambiguous and the handler
+remains unresolved.
 
 ### Elysia
 
@@ -985,9 +989,11 @@ http.HandleFunc("/auth", authHandler)
 Gin and Echo use uppercase verbs such as `GET`. Chi and Fiber use names
 such as `Get`. Gorilla mux supports `Handle` and `HandleFunc`. Trailmark
 checks the router import and follows local constructors, typed parameters,
-simple typed fields and embedded routers. A direct inline callback binds by
-its source position. A bare function name resolves in the same package and
-directory.
+simple typed fields and embedded routers. A variable or parameter with
+an explicit router type in the same file keeps that type across a plain
+assignment such as `r = gin.Default()`.
+A direct inline callback binds by its source position. A bare function
+name resolves in the same package and directory.
 
 For an exported function such as `pages.Show`, Trailmark checks the import
 path against the inspected package's directory and module name. It honors
@@ -1123,6 +1129,12 @@ iterator's `.map(handler)` is insufficient.
 - Search for `\.(map|then|and_then)\s*\(\s*([\w:]+)\s*\)`.
 - For warp, axum and actix-web, named handlers can resolve locally or
   through `crate`, `self` or `super` module paths in inspected files.
+  Trailmark treats single-file Cargo targets under `src/bin`, `examples`,
+  `tests` and `benches` as independent crate roots. For example,
+  `crate::handlers::show` in `src/bin/server.rs` looks for the handler
+  under `src/bin`. A multi-file target such as `src/bin/server/main.rs`
+  uses its own directory. Custom target paths in Cargo manifests are
+  outside this rule.
   Direct closures inside functions bind by source position.
 - **Source:** <https://docs.rs/warp/latest/warp/>
 

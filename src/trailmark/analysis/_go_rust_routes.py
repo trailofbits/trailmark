@@ -425,6 +425,7 @@ class _GoRoutes:
         self.imports = imports
         self.targets = package.targets
         self.wrappers = package.wrappers
+        self.root = root
         self.dependencies = dependencies
         self.scope = ScopeIndex(
             root,
@@ -459,8 +460,22 @@ class _GoRoutes:
             "" if self.scope.declaration(node, name, ordered=True) else self.imports.get(name, "")
         )
 
-    def declared_value(self, node: Node) -> Node | None:
-        decl = self.scope.declaration(node, node_text(node), ordered=True)
+    def declared_value(self, node: Node, *, router: bool = False) -> Node | None:
+        name = node_text(node)
+        decl = self.scope.declaration(node, name, ordered=True)
+        if router and (decl is None or decl.type == "assignment_statement"):
+            # An assignment invalidates a value, but cannot change an explicit
+            # receiver type. Respect local shadows before checking file scope.
+            for _ in range(32):
+                if decl is None:
+                    decl = self.scope.declaration(self.root, name, ordered=False)
+                    break
+                if decl.type != "assignment_statement":
+                    break
+                decl = self.scope.declaration(decl, name, ordered=True)
+            if decl and decl.type in {"var_spec", "parameter_declaration"}:
+                return decl.child_by_field_name("type")
+            return None
         if decl is None:
             return None
         if typ := decl.child_by_field_name("type"):
@@ -480,7 +495,7 @@ class _GoRoutes:
         if node is None or depth >= 32:
             return ""
         if node.type == "identifier":
-            return self.router(self.declared_value(node), depth + 1)
+            return self.router(self.declared_value(node, router=True), depth + 1)
         if node.type == "pointer_type":
             return self.router(node.named_child(0), depth + 1)
         if node.type == "qualified_type":
@@ -610,11 +625,28 @@ def _rust_module(node: Node) -> Node:
     return node
 
 
+def _rust_target_directory(directory: Path) -> bool:
+    """Identify Cargo's conventional directories of independent targets."""
+    return directory.parts[-2:] == ("src", "bin") or (
+        directory.name in {"examples", "tests", "benches"} and directory.parent.name != "src"
+    )
+
+
+def _rust_crate_root(file: Path) -> bool:
+    return file.name in {"main.rs", "lib.rs"} or (
+        file.name != "mod.rs" and _rust_target_directory(file.parent)
+    )
+
+
+def _rust_module_directory(file: Path) -> Path:
+    if file.name == "mod.rs" or _rust_crate_root(file):
+        return file.parent
+    return file.with_suffix("")
+
+
 def _rust_nonstandard_modules(root: Node, file: Path) -> Iterator[Path]:
     """Block conventional file lookup for inline modules and path overrides."""
-    directory = (
-        file.parent if file.name in {"main.rs", "lib.rs", "mod.rs"} else file.with_suffix("")
-    )
+    directory = _rust_module_directory(file)
     override = False
     for item in _named(root):
         if item.type == "attribute_item":
@@ -793,17 +825,21 @@ class _RustModule:
             path = self.imports.get("*", ()) + path
         if len(path) < 3 or path[0] not in {"crate", "self", "super"}:
             return []
-        directory = self.file.parent
+        directory = _rust_module_directory(self.file)
         if path[0] == "super":
-            if self.file.name in {"main.rs", "lib.rs"}:
+            if _rust_crate_root(self.file):
                 return []
-            if self.file.name == "mod.rs":
-                directory = directory.parent
-        elif self.file.name not in {"main.rs", "lib.rs"}:
-            if path[0] == "self" and self.file.name != "mod.rs":
-                directory /= self.file.stem
-            elif path[0] == "crate":
-                directory = next((p for p in self.file.parents if p.name == "src"), directory)
+            directory = directory.parent
+        elif path[0] == "crate" and not _rust_crate_root(self.file):
+            # A multi-file Cargo target lives under e.g. src/bin/server/.
+            directory = next(
+                (
+                    p
+                    for p in self.file.parents
+                    if p.name == "src" or _rust_target_directory(p.parent)
+                ),
+                self.file.parent,
+            )
         if not all(part.isidentifier() for part in path):
             return []
         module = directory

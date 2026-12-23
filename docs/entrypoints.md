@@ -324,11 +324,13 @@ Route registrations can bind inline callbacks, local named functions and
 by a local synchronous factory. The return must be an inline function or
 arrow with no alternate return path. The callback receives the tag.
 
-For an imported function such as `import { status } from "./checks.ts"`,
-the relative path must exactly name an inspected file that directly exports
-the function or callable `const`. Wrapped imports, dynamic member dispatch
-and imported router instances remain unresolved. Fastify route options
-have a separate rule for imported objects.
+For a relative ES import such as `import { status } from "./checks.js"`,
+the exact inspected file takes precedence. If the `.js` file is absent from
+the selection, a TypeScript importer can match a single inspected `.ts` or `.tsx`
+file with the same stem. The file must directly export the handler as a
+function or callable `const`. Type-only imports, re-exported handlers,
+wrapped imports, dynamic member dispatch and imported router instances
+remain unresolved.
 
 - **Routers.** Express supports verb calls, `.route(path).get(handler)`
   chains and `.use` middleware. Express factories and routers may use `let`
@@ -340,8 +342,7 @@ have a separate rule for imported objects.
   shorthand methods, `.route({method, url, handler})` and the first parameter
   of an inline `.register` callback. A named import of a `const` options
   object with an inline handler can pass through one named re-export.
-  When the referenced `.js` file is absent from the selection, TypeScript
-  can match a single inspected `.ts` or `.tsx` file with the same stem.
+  The same TypeScript path rule applies to these imports.
 - **[Custom routers](entrypoint-patterns.md#custom-routers).** Trailmark
   recognizes the `new Router(RouteType.Api)` convention on a default-exported
   router. A setup function that receives both the router and a collection

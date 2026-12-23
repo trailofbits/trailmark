@@ -138,6 +138,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
         "An explicitly imported verb can also appear in `with(server)`",
     ),
     ("docs/entrypoints.md", "Inline modules and path overrides block conventional file lookup"),
+    ("docs/entrypoint-patterns.md", "single-file Cargo targets under `src/bin`"),
+    ("docs/entrypoint-patterns.md", "keeps that type across a plain assignment"),
     ("docs/entrypoints.md", "a known local factory return takes precedence"),
     ("docs/entrypoints.md", "a function declaration or a callable `const`"),
     ("docs/entrypoints.md", "Script and module functions named `main` qualify for startup"),
@@ -330,7 +332,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/entrypoints.md", "group/guard callback receivers"),
     ("docs/entrypoint-patterns.md", "### Elysia"),
     ("docs/entrypoints.md", "Elysia HTTP registrations"),
-    ("docs/entrypoints.md", "relative path must exactly name an inspected file"),
+    ("docs/entrypoints.md", "the exact inspected file takes precedence"),
     ("docs/entrypoints.md", "`export const GET = wrap(localHandler)`"),
     ("docs/entrypoints.md", "Legacy Deno standard library `serve` imports"),
     ("docs/entrypoints.md", "`@MessagePattern` and `@EventPattern` mark `third_party`"),
@@ -1845,8 +1847,9 @@ def test_parser_plugin_contract_and_example(tmp_path: Path) -> None:
 def test_javascript_and_typescript_handler_binding_limits() -> None:
     guide = _flat("docs/entrypoints.md")
     patterns = _flat("docs/entrypoint-patterns.md")
-    assert "the relative path must exactly name an inspected file" in guide
+    assert "The file must directly export the handler" in guide
     assert "a single inspected `.ts` or `.tsx` file with the same stem" in guide
+    assert "the fallback is ambiguous and the handler remains unresolved" in patterns
     assert "at most one explicit named re-export" in patterns
     assert "Multiple return paths and async factories stay unresolved" in patterns
     assert "Both forms retain `export_value` uncertainty" in guide

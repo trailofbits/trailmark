@@ -414,9 +414,11 @@ Trailmark's snapshot tool digests were
 `64daa1c3fb4f873f21a0838f5b2f5837bf49ab72717a521e00134669da0a9613`
 before sampling,
 `d5062227afee77f30abe15ab8a376c3645b611155bbd0f3639b9e673c545a442`
-after the first round and
+after the first round,
 `93c72fa59bb938ad422ab7185b082381196ccf4809d21d8167f1b955d0aa44c8`
-after follow-up.
+after follow-up and
+`0996fe82731ff9d2dae4fc18f7cbcd3d64f08151abb94643cb53c57e2824786e`
+after review. The last run reproduced the follow-up scores.
 
 To compare directly with the committed version, use a temporary export of
 that commit with the current evaluator. These revisions share the same
@@ -441,7 +443,9 @@ For a small performance check, we copied the files from zero-based component
 indices 57, 110, 121, 183, 209, 276, 299 and 329 under separate directories
 named by index. We ran `python -m tests.benchmark_analysis DIR --repeat 7`
 with auto language selection on the same nine files, using Python 3.15.3
-on arm64 macOS. Warm median analysis took 152 ms before sampling and 162 ms after follow-up.
+on arm64 macOS. Warm median analysis took 152 ms before sampling and
+162 ms after follow-up. Repeating the comparison after review gave 169 ms
+for the same baseline and 177 ms for the revised branch.
 The graph fingerprint was stable within each run and changed across versions.
 This small mixed sample gives a rough timing comparison. It does not measure
 large-project performance.

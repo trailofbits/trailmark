@@ -316,8 +316,11 @@ def test_modified_bindings_and_lookalike_imports(tmp_path: Path, source: str) ->
     assert not _engine(tmp_path, source + " function h() {}").attack_surface()
 
 
-def test_direct_relative_imports_use_the_selected_module(tmp_path: Path) -> None:
-    (tmp_path / "handlers.ts").write_text(
+@pytest.mark.parametrize(("source", "specifier"), [("ts", "ts"), ("ts", "js"), ("tsx", "js")])
+def test_direct_relative_imports_use_the_selected_module(
+    tmp_path: Path, source: str, specifier: str
+) -> None:
+    (tmp_path / f"handlers.{source}").write_text(
         "export default async (request) => 'ok'; export function status() {}"
     )
     engine = _engine(
@@ -330,7 +333,7 @@ function status() {}
 function requestLocal() {}
 listen(request, { onListen: requestLocal });
 web().get('/', show);
-""",
+""".replace("handlers.ts", f"handlers.{specifier}"),
     )
     assert {e["node_id"] for e in engine.attack_surface()} == {
         "handlers:default",
@@ -341,6 +344,40 @@ web().get('/', show);
         for e in engine.entrypoint_evidence()
         if e["rule"].endswith(".route")
     } == {("deno.route", "handlers:default", 7), ("express.route", "handlers:status", 8)}
+
+
+def test_exact_js_handler_module_takes_precedence_even_for_missing_exports(tmp_path: Path) -> None:
+    (tmp_path / "handlers.js").write_text("export function exact() {}")
+    (tmp_path / "handlers.ts").write_text("export function other() {}")
+    engine = _engine(
+        tmp_path,
+        "import {exact, other} from './handlers.js'; Deno.serve(exact); Deno.serve(other);",
+    )
+    assert [e["node_id"] for e in engine.attack_surface()] == [r"handlers\.js:exact"]
+    assert [e["symbol"] for e in engine.entrypoint_candidates() if e["rule"] == "deno.route"] == [
+        "other"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("suffix", "clause", "target", "ambiguous"),
+    [
+        (".js", "{worker}", "export function worker() {}", False),
+        (".ts", "type {worker}", "export function worker() {}", False),
+        (".ts", "{worker}", "export {worker} from './other.js';", False),
+        (".ts", "{worker}", "export function worker() {}", True),
+    ],
+)
+def test_emitted_path_requires_a_unique_direct_runtime_import(
+    tmp_path: Path, suffix: str, clause: str, target: str, ambiguous: bool
+) -> None:
+    (tmp_path / "handlers.ts").write_text(target)
+    (tmp_path / "other.ts").write_text("export function worker() {}")
+    if ambiguous:
+        (tmp_path / "handlers.tsx").write_text("export function alternate() {}")
+    engine = _engine(tmp_path, f"import {clause} from './handlers.js'; Deno.serve(worker);", suffix)
+    assert not engine.attack_surface()
+    assert any(e["rule"] == "deno.route" for e in engine.entrypoint_candidates())
 
 
 @pytest.mark.parametrize(
