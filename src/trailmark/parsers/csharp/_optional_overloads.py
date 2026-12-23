@@ -10,7 +10,7 @@ from tree_sitter import Node
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import Attribute, CodeUnit, NodeKind
-from trailmark.parsers._bindings import lexical_declaration
+from trailmark.parsers._binding_index import lexical_declaration
 from trailmark.parsers._common import node_text
 from trailmark.parsers.csharp._static_calls import complex_value_binding, link_static_calls
 

@@ -19,8 +19,7 @@ from trailmark.models.nodes import (
     SourceLocation,
     TypeRef,
 )
-from trailmark.parsers._binding_index import binding_scope
-from trailmark.parsers._bindings import lexical_declaration
+from trailmark.parsers._binding_index import binding_scope, lexical_declaration
 from trailmark.parsers._common import (
     add_contains_edge,
     add_module_node,

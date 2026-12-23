@@ -9,7 +9,7 @@ from tree_sitter import Node
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import NodeKind, Parameter
-from trailmark.parsers._bindings import lexical_declaration
+from trailmark.parsers._binding_index import lexical_declaration
 from trailmark.parsers._common import node_text
 from trailmark.parsers._walk import walk_owned
 from trailmark.parsers.c._calls import syntax_error_context
