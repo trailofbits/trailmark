@@ -25,6 +25,7 @@
     "src/trailmark/tree_sitter_custom/verus/__init__.py": "*",
     "src/trailmark/tree_sitter_custom/rust/__init__.py": "*",
     "src/trailmark/parsers/_common.py": "*",
+    "src/trailmark/_source_context.py": "*",
     "src/trailmark/parsers/rust/_scopes.py": "*",
     "src/trailmark/tree_sitter_custom/_native.py": "*",
     "src/trailmark/tree_sitter_custom/circom/__init__.py": "*",

@@ -27,7 +27,9 @@ def prioritize_tests(source: str, node_ids: list[str]) -> list[str]:
         if path.name not in {"parser.py", "_scopes.py"}:
             preferred.insert(0, f"test_{language}_{path.stem.removeprefix('_')}.py")
     elif path.name == "_common.py":
-        preferred = ["test_common_parser.py", "test_directory_linking.py"]
+        preferred = ["test_common_parser.py", "test_source_context.py", "test_directory_linking.py"]
+    elif path.name == "_source_context.py":
+        preferred = ["test_source_context.py", "test_common_parser.py", "test_directory_linking.py"]
     elif path.name == "_declarations.py":
         preferred = ["test_declaration_identity.py"]
     elif "models" in parts:

@@ -12,6 +12,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 from tree_sitter_language_pack import get_language
 
+from trailmark._source_context import source_path_key
 from trailmark.analysis._python_decorators import (
     ImportEvidence,
     expression_bindings,
@@ -44,7 +45,6 @@ from trailmark.parsers._common import (
     parse_directory,
     planned_root,
     planned_source,
-    source_path_key,
 )
 from trailmark.parsers._declarations import add_callable, callable_scope, prepare_call_bindings
 from trailmark.parsers._evidence import collect_source_evidence
