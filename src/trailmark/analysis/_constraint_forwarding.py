@@ -6,7 +6,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
-from trailmark.analysis.constraints import (
+from trailmark.analysis._constraint_sites import (
     _bound_argument,
     _site_summary,
     _summary_from_sites,

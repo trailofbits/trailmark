@@ -38,6 +38,7 @@
     "src/trailmark/models/constraints.py": "*",
     "src/trailmark/models/constraint_support.py": "*",
     "src/trailmark/analysis/constraints.py": "*",
+    "src/trailmark/analysis/_constraint_sites.py": "*",
     "src/trailmark/parsers/_call_sites.py": "*",
     "src/trailmark/parsers/_evidence.py": "*",
     "src/trailmark/models/graph.py": "*",

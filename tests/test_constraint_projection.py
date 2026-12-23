@@ -8,7 +8,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from trailmark.analysis.constraints import _project
+from trailmark.analysis._constraint_sites import _project
 from trailmark.models.constraints import (
     ArgumentRef,
     ConstraintBoolean,
