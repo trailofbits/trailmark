@@ -66,7 +66,7 @@ def test_call_resolution_preserves_other_unresolved_relationships(
             functions[f"sample:{text.decode()}"] = node
     relationship = CodeEdge("sample:source", "target", kind)
     graph.edges.append(relationship)
-    resolve_calls(graph, [], "sample", functions)
+    resolve_calls(graph, [], "sample", functions, source)
     assert graph.edges[-1] == relationship
 
 

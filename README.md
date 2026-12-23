@@ -94,9 +94,12 @@ print(engine.module_cycles())
   Import SARIF or weAudit results, add annotations, and run
   preanalysis for blast radius, privilege boundaries, and coarse taint.
 - [**Read source contracts**](https://github.com/trailofbits/trailmark/blob/main/docs/python-api.md#source-contracts).
-  Inspect explicit preconditions and postconditions with source spans in
-  Dafny, F*, WhyML, Verus and Move. Verus specifications without bodies
-  have distinct, non-callable owners.
+  Inspect explicit preconditions and postconditions with source spans,
+  frames, termination measures, exceptional behavior, invariants, assertions,
+  and assumptions. Coverage includes Dafny, F*, WhyML, Verus, Move, Kani,
+  Hax, Prusti, Creusot, Anodized, and Rust and Python hacspec. Verus
+  specifications without bodies have distinct, non-callable owners.
+  Query unresolved contract candidates separately.
 - [**Review input constraints**](https://github.com/trailofbits/trailmark/blob/main/docs/constraints.md).
   Save portable claims and typed preconditions;
   summarize callers and wrappers under explicit assumptions.

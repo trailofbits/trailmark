@@ -97,6 +97,73 @@ def test_standalone_specification_snapshot_preserves_clause_position() -> None:
 
 @pytest.mark.mutation_fast
 @pytest.mark.parametrize(
+    "fields",
+    [
+        {"kind": AnnotationKind.CONTRACT_CANDIDATE},
+        {"kind": AnnotationKind.CONTRACT_CANDIDATE, "possible_kind": AnnotationKind.ASSERTION},
+        {
+            "kind": AnnotationKind.CONTRACT_CANDIDATE,
+            "possible_kind": AnnotationKind.FINDING,
+            "confidence": "uncertain",
+        },
+        {
+            "kind": AnnotationKind.CONTRACT_CANDIDATE,
+            "possible_kind": ["precondition"],
+            "confidence": "uncertain",
+        },
+        {
+            "kind": AnnotationKind.CONTRACT_CANDIDATE,
+            "possible_kind": AnnotationKind.PRECONDITION,
+            "confidence": "certain",
+        },
+        {"possible_kind": AnnotationKind.ASSUMPTION},
+        {"confidence": "uncertain"},
+        {"keyword": "  "},
+        {"keyword": 1},
+        {"scope": "unknown"},
+        {"guards": ["cfg"]},
+        {"guards": ("cfg", " ")},
+        {"guards": (True,)},
+        {"enclosing_location": "loop"},
+        {"location": None, "enclosing_location": SourceLocation("a.rs", 2, 3)},
+        {"enclosing_location": SourceLocation("b.rs", 2, 3)},
+        {"enclosing_location": SourceLocation("a.rs", 2, 3, 4, 9)},
+        {"enclosing_location": SourceLocation("a.rs", 3, 4)},
+        {"enclosing_location": SourceLocation("a.rs", 1, 2)},
+        {"enclosing_location": SourceLocation("a.rs", 2, 3, 0, 7)},
+        {
+            "location": SourceLocation("a.rs", 2, 3),
+            "enclosing_location": SourceLocation("a.rs", 2, 3, 0, 8),
+        },
+    ],
+)
+def test_rejects_inconsistent_verification_metadata(fields: dict[str, Any]) -> None:
+    clause = Annotation(
+        AnnotationKind.INVARIANT,
+        "invariant x",
+        "parser:verus",
+        location=SourceLocation("a.rs", 2, 3, 3, 8),
+    )
+    with pytest.raises(ValueError):
+        replace(clause, **fields)
+
+
+@pytest.mark.mutation_fast
+def test_enclosing_spans_allow_equal_boundaries_and_multiline_ranges() -> None:
+    inner = SourceLocation("a.rs", 2, 3, 3, 8)
+    clause = Annotation(
+        AnnotationKind.INVARIANT,
+        "invariant x",
+        "parser:verus",
+        location=inner,
+        enclosing_location=inner,
+    )
+    for outer in [inner, SourceLocation("a.rs", 2, 3), SourceLocation("a.rs", 1, 4, 10, 0)]:
+        assert replace(clause, enclosing_location=outer).enclosing_location == outer
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
     "value,field",
     [
         (TypeRef("T"), "name"),

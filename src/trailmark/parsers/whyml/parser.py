@@ -8,6 +8,7 @@ from pathlib import Path
 
 from tree_sitter import Language, Node
 
+from trailmark.models.annotations import AnnotationKind, ContractScope
 from trailmark.models.nodes import Attribute, NodeKind, TypeRef
 from trailmark.parsers._common import node_text
 from trailmark.parsers._contracts import add_contract
@@ -19,6 +20,19 @@ _NAMES = frozenset(
     {"identifier", "qualified_identifier", "constructor_identifier", "operator", "operator_name"}
 )
 _KINDS = {"type_declaration": NodeKind.STRUCT, "field_declaration": NodeKind.STATE_VARIABLE}
+_CLAUSES = {
+    "requires": AnnotationKind.PRECONDITION,
+    "ensures": AnnotationKind.POSTCONDITION,
+    "invariant": AnnotationKind.INVARIANT,
+    "variant": AnnotationKind.TERMINATION,
+    "diverges": AnnotationKind.TERMINATION,
+    "reads": AnnotationKind.FRAME,
+    "writes": AnnotationKind.FRAME,
+    "alias": AnnotationKind.FRAME,
+    "assert": AnnotationKind.ASSERTION,
+    "check": AnnotationKind.ASSERTION,
+    "assume": AnnotationKind.ASSUMPTION,
+}
 _PATTERN_ATOMS = frozenset({"identifier", "unit", "number", "boolean", "parenthesized_expression"})
 _PATTERN_NODES = _PATTERN_ATOMS | {
     "application",
@@ -83,28 +97,94 @@ def _runtime_scopes(node: Node, env: Namespace) -> tuple[Scope, ...]:
     return bindings
 
 
+def _constructor(node: Node) -> bool:
+    return node.type == "constructor_identifier" or (
+        node.type == "qualified_identifier" and node_text(node).rsplit(".", 1)[-1][0].isupper()
+    )
+
+
 def _is_postcondition(body: Node, keyword: str) -> bool:
-    # The grammar also accepts bare exception lists and patterns in this slot.
-    parts = [child for child in body.children if child.type != "comment"]
+    parts = [child for child in body.children if not child.is_extra]
     if body.type != "binary_expression" or len(parts) != 3 or parts[1].type != "->":
         return False
     pattern, _, expression = parts
-    if node_text(expression) == "_" or any(
-        part.type == "operator" and node_text(part) == "|" for part in walk(expression)
-    ):
+    if node_text(expression) == "_":
         return False
     if any(part.type not in _PATTERN_NODES for part in walk(pattern)):
         return False
     if keyword == "returns" and pattern.type in _PATTERN_ATOMS:
         return True
-    head = pattern.child_by_field_name("function") or pattern
-    return head.type == "constructor_identifier" or (
-        head.type == "qualified_identifier" and node_text(head).rsplit(".", 1)[-1][0].isupper()
-    )
+    return _constructor(pattern.child_by_field_name("function") or pattern)
+
+
+def _clause(
+    node: Node,
+    source: Source,
+    owner: str,
+    scope: ContractScope | None = None,
+    enclosing: Node | None = None,
+) -> None:
+    if node.has_error:
+        return
+    keyword = node.children[0].type
+    bodies = node.children_by_field_name("body")
+    if not bodies and keyword not in {"reads", "writes", "alias", "diverges"}:
+        return
+    if any(
+        node_text(body) == "_" or any(p.type == "unsupported_keyword" for p in walk(body))
+        for body in bodies
+    ):
+        return
+    kind = _CLAUSES.get(keyword)
+    if keyword in {"returns", "raises"}:
+        tokens = {c.type for c in node.children}
+        if keyword == "raises" and "|" not in tokens and all(map(_constructor, bodies)):
+            kind = AnnotationKind.EXCEPTIONAL_CONDITION
+        elif "," not in tokens and all(_is_postcondition(body, keyword) for body in bodies):
+            kind = AnnotationKind.POSTCONDITION
+    if kind:
+        add_contract(
+            source.graph,
+            owner,
+            node,
+            source.path,
+            kind,
+            scope=scope,
+            enclosing=enclosing,
+            keyword=None if keyword in {"requires", "ensures"} else keyword,
+        )
+
+
+def _body_contracts(body: Node, source: Source, owner: str) -> None:
+    pending = [body]
+    while pending:
+        part = pending.pop()
+        if part.type in SKIP or part.type == "lambda_expression":
+            continue
+        if part.type == "let_expression" and part.child_by_field_name("parameter"):
+            if (continuation := part.child_by_field_name("body")) is not None:
+                pending.append(continuation)
+        elif part.type == "assert_expression":
+            _clause(part, source, owner, "body", body)
+        elif part.type == "contract":
+            loop = part.parent
+            if (
+                loop is not None
+                and loop.type in {"while_expression", "for_expression"}
+                and part.children[0].type in {"invariant", "variant"}
+            ):
+                _clause(part, source, owner, "loop", loop)
+        else:
+            pending.extend(reversed(part.named_children))
 
 
 def _add_contracts(node: Node, source: Source, owner: str) -> None:
-    if node.type not in {"val_declaration", "let_declaration", "recursive_binding"}:
+    if node.type not in {
+        "val_declaration",
+        "let_declaration",
+        "recursive_binding",
+        "type_declaration",
+    }:
         return
     # A malformed sibling clause need not obscure a clean, independently delimited one.
     if node.has_error and any(
@@ -113,18 +193,15 @@ def _add_contracts(node: Node, source: Source, owner: str) -> None:
     ):
         return
     for child in node.named_children:
-        if child.type != "contract" or child.has_error:
+        if child.type != "contract":
             continue
-        keyword = child.children[0].type
-        body = child.child_by_field_name("body")
-        if body is None or (body.type == "identifier" and node_text(body) == "_"):
-            continue
-        if any(part.type == "unsupported_keyword" for part in walk(body)):
-            continue
-        if keyword in {"requires", "ensures"} or (
-            keyword in {"returns", "raises"} and _is_postcondition(body, keyword)
-        ):
-            add_contract(source.graph, owner, child, source.path)
+        if child.children[0].type == "invariant":
+            if node.type == "type_declaration":
+                _clause(child, source, owner, "type", node)
+        elif node.type != "type_declaration":
+            _clause(child, source, owner)
+    if (body := node.child_by_field_name("body")) is not None:
+        _body_contracts(body, source, owner)
 
 
 class WhyMLParser(FormalParser):

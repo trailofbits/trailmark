@@ -537,7 +537,13 @@ def _callback_parameters(node: Node) -> set[str]:
 
 def _scope_parameters(node: Node) -> list[Node]:
     """Index parameters in their declaring scope so captured values also shadow."""
+    # Verus `assert forall` binds the closure's parameters in `implies` and `by` too.
+    if node.type == "assert_forall_expression":
+        closure = next((c for c in node.named_children if c.type == "closure_expression"), None)
+        return _scope_parameters(closure) if closure is not None else []
     parameters = node.child_by_field_name("parameters")
+    if parameters is None and node.type == "quantifier_expression":
+        parameters = next((c for c in node.named_children if c.type == "closure_parameters"), None)
     if parameters is not None:
         return parameters.named_children
     if node.type == "function_declaration":
@@ -770,6 +776,7 @@ _PATTERN_IDENTIFIERS = frozenset(
         "identifier",
         "simple_identifier",
         "field_identifier",
+        "shorthand_field_identifier",
         "shorthand_property_identifier_pattern",
     }
 )
@@ -788,7 +795,10 @@ _PATTERN_CONTAINERS = frozenset(
         "object_pattern",
         "array_pattern",
         "expression_list",
-        "tuple_struct_pattern",
+        "struct_pattern",
+        "captured_pattern",
+        "reference_pattern",
+        "or_pattern",
         "slice_pattern",
         "ref_pattern",
         "mut_pattern",
@@ -812,6 +822,13 @@ _PATTERN_CONTAINERS = frozenset(
 
 
 def _pattern_children(node: Node) -> list[Node]:
+    if node.type == "tuple_struct_pattern":
+        constructor = node.child_by_field_name("type")
+        return [c for c in node.named_children if c != constructor]
+    if node.type == "field_pattern":
+        # Rust `Pair { field: value }` binds only value. A shorthand field binds itself.
+        pattern = node.child_by_field_name("pattern") or node.child_by_field_name("name")
+        return [pattern] if pattern is not None else []
     if node.type in {
         "splat_parameter",
         "hash_splat_parameter",

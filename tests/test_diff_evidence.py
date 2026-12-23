@@ -393,6 +393,58 @@ def test_multisets_keep_duplicate_annotations_and_repeated_calls(tmp_path: Path)
     assert "Annotations: +1  -0" in format_diff(result)
 
 
+def test_nested_clause_diffs_ignore_both_positions_and_preserve_multiplicity(
+    tmp_path: Path,
+) -> None:
+    graphs = []
+    for checkout, prefix in (("before", ""), ("after", "\n// moved\n")):
+        roots = []
+        for name in ("app", "dep"):
+            root = tmp_path / checkout / name
+            root.mkdir(parents=True)
+            (root / "a.rs").write_text(
+                prefix + "fn f() {\n"
+                "#[cfg_attr(test, loop_invariant(true))]\n"
+                "#[cfg_attr(test, loop_invariant(true))]\nwhile false {}\n}\n"
+            )
+            roots.append(SourceRoot(str(root), name))
+        engine = QueryEngine.from_directory(
+            roots[0].path, language="rust", source_policy=SourcePolicy(tuple(roots))
+        )
+        restored = QueryEngine.from_snapshot(engine.to_snapshot(), verify_sources=True)
+        assert {
+            n["id"] for n in restored.nodes_with_annotation(AnnotationKind.CONTRACT_CANDIDATE)
+        } == {"app::a:f", "dep::a:f"}
+        assert restored.annotations_of("app::a:f") == engine.annotations_of("app::a:f")
+        graphs.append(restored._store._graph)
+    before, after = graphs
+    assert diff_evidence(before, after)["annotations"] == {"added": [], "removed": []}
+    clauses = after.annotations["dep::a:f"]
+    assert len(clauses) == 2
+    clauses.pop()
+    changes = diff_evidence(before, after)["annotations"]
+    assert not changes["added"]
+    (removed,) = changes["removed"]
+    assert removed["scope"] == "loop"
+    assert removed["possible_kind"] == "invariant"
+    assert removed["confidence"] == "uncertain"
+    assert removed["keyword"] == "loop_invariant"
+    assert removed["guards"] == ["test"]
+    assert removed["location"]["file_path"] == str(tmp_path / "before/dep/a.rs")
+    assert removed["enclosing_location"]["end_line"] == 4
+    for mutation in (
+        {"guards": ("debug",)},
+        {"scope": "body"},
+        {"keyword": "invariant"},
+        {"possible_kind": AnnotationKind.POSTCONDITION},
+    ):
+        changed = deepcopy(before)
+        first = changed.annotations["dep::a:f"][0]
+        changed.annotations["dep::a:f"][0] = replace(first, **mutation)
+        diff = diff_evidence(before, changed)["annotations"]
+        assert len(diff["added"]) == len(diff["removed"]) == 1
+
+
 def test_freshness_changes_are_visible_without_comparing_claim_digests(tmp_path: Path) -> None:
     engine = _engine(tmp_path / "source", calls=1)
     _claims(engine, ("alpha",))

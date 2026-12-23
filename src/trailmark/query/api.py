@@ -922,6 +922,7 @@ def _annotation_to_dict(ann: Annotation) -> dict[str, Any]:
         "kind": ann.kind.value,
         "description": ann.description,
         "source": ann.source,
+        **ann.clause_metadata(),
     }
     if ann.constraint is not None:
         result["constraint"] = asdict(ann.constraint)

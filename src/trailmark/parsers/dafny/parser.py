@@ -7,10 +7,12 @@ from dataclasses import replace
 
 from tree_sitter import Language, Node
 
+from trailmark.models.annotations import AnnotationKind
 from trailmark.models.nodes import Attribute, CodeUnit, NodeKind, NodeOrigin
 from trailmark.parsers._common import make_location, node_text
 from trailmark.parsers._contracts import add_contract
 from trailmark.parsers._formal import FormalParser, Namespace, Scope, Source, walk
+from trailmark.parsers._walk import walk_owned
 from trailmark.parsers.dafny._linking import link_dafny
 from trailmark.parsers.dafny._scopes import SKIP, allocation, ghost_parameters, parameters, scopes
 from trailmark.tree_sitter_custom._native import bundled_language
@@ -27,6 +29,80 @@ _VALUES = {"synonym_type_decl", "newtype_decl", "field_decl", "constant_field_de
 _NAMES = frozenset(
     {"name_segment", "qualified_name", "suffix_expression", "identifier", "this_expression"}
 )
+_CLAUSES = {
+    "requires_clause": AnnotationKind.PRECONDITION,
+    "yield_requires_clause": AnnotationKind.PRECONDITION,
+    "ensures_clause": AnnotationKind.POSTCONDITION,
+    "yield_ensures_clause": AnnotationKind.POSTCONDITION,
+    "reads_clause": AnnotationKind.FRAME,
+    "modifies_clause": AnnotationKind.FRAME,
+    "decreases_clause": AnnotationKind.TERMINATION,
+    "invariant_clause": AnnotationKind.INVARIANT,
+}
+_PROOF = {
+    **dict.fromkeys(
+        ("assert_statement", "assert_expression", "fn_assert_expression"), AnnotationKind.ASSERTION
+    ),
+    **dict.fromkeys(
+        ("assume_statement", "assume_expression", "fn_assume_expression"), AnnotationKind.ASSUMPTION
+    ),
+}
+
+
+def _body_contracts(body: Node, source: Source, owner: str) -> None:
+    for node in walk_owned(body, boundaries=SKIP | {"lambda_expression"}):
+        if node.type in _CLAUSES:
+            loop = node.parent
+            if loop is not None and loop.type in {"while_statement", "for_statement"}:
+                add_contract(
+                    source.graph,
+                    owner,
+                    node,
+                    source.path,
+                    _CLAUSES[node.type],
+                    keyword=node.type.removesuffix("_clause"),
+                    scope="loop",
+                    enclosing=loop,
+                )
+        elif node.type in _PROOF and not node.has_error:
+            # A statement-expression also owns the subsequent computation in this grammar.
+            # Stop at the semicolon or the proof block, leaving that computation outside.
+            parts = node.children
+            if any(child.type == "..." for child in parts):
+                continue
+            end = next((child for child in parts if child.type in {";", "block_statement"}), None)
+            if end is not None:
+                add_contract(
+                    source.graph,
+                    owner,
+                    parts[0],
+                    source.path,
+                    _PROOF[node.type],
+                    keyword=parts[0].type,
+                    scope="body",
+                    enclosing=body,
+                    data=source.data,
+                    last=end,
+                )
+
+
+def _type_contract(node: Node, source: Source, owner: str) -> tuple[Scope, ...]:
+    condition = node.child_by_field_name("condition")
+    if condition is None or node.has_error:
+        return ()
+    binder = node.child_by_field_name("binder")
+    add_contract(
+        source.graph,
+        owner,
+        condition,
+        source.path,
+        AnnotationKind.INVARIANT,
+        keyword="|",
+        scope="type",
+        enclosing=node,
+    )
+    names = frozenset({node_text(binder)}) if binder else frozenset()
+    return (Scope(names, condition.start_byte, condition.end_byte, context="contract"),)
 
 
 def _trigger(node: Node) -> bool:
@@ -195,6 +271,9 @@ class DafnyParser(FormalParser):
         )
         child = env.child(node_text(name), owner)
         env.source.module_name(child.name)
+        if node.type == "newtype_decl" and (condition := node.child_by_field_name("condition")):
+            bindings = _type_contract(node, env.source, owner)
+            self._references(condition, owner, env, bindings=bindings, context="contract")
         for clause in node.named_children:
             if clause.type == "refines_clause" and not clause.has_error:
                 self._references(clause, owner, env, context="refinement")
@@ -259,7 +338,8 @@ class DafnyParser(FormalParser):
                 kind=kind,
                 attributes=(("ghost", "ghost" in modifiers), ("executable", False)),
             )
-            self._references(node, owner, env, context="initializer")
+            bindings = _type_contract(node, env.source, owner) if kind == NodeKind.STRUCT else ()
+            self._references(node, owner, env, bindings=bindings, context="initializer")
 
     def _function(self, node: Node, env: Namespace, modifiers: set[str]) -> None:
         name = node.child_by_field_name("name")
@@ -300,15 +380,19 @@ class DafnyParser(FormalParser):
         for region in node.named_children:
             if region == name or region.type in SKIP:
                 continue
-            if region.type in {
-                "requires_clause",
-                "ensures_clause",
-                "yield_requires_clause",
-                "yield_ensures_clause",
-            }:
-                add_contract(env.source.graph, owner, region, env.source.path)
+            if region.type in _CLAUSES:
+                kind = _CLAUSES[region.type]
+                keyword = (
+                    None
+                    if kind in {AnnotationKind.PRECONDITION, AnnotationKind.POSTCONDITION}
+                    else region.type.removesuffix("_clause")
+                )
+                add_contract(
+                    env.source.graph, owner, region, env.source.path, kind, keyword=keyword
+                )
             context = "contract" if region.type.endswith("_clause") else "type"
             if region.type in {"function_body", "block_statement"}:
+                _body_contracts(region, env.source, owner)
                 context = "proof" if ghost else "body"
                 if region.type == "function_body" and "by" in tokens and "method" in tokens:
                     context = "contract"

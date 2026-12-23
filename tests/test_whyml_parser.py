@@ -50,7 +50,7 @@ def test_recursive_contracts_belong_to_their_own_binding(tmp_path: Path) -> None
 
 
 @pytest.mark.mutation_fast
-def test_patterns_empty_clauses_and_local_proofs_are_not_contracts(tmp_path: Path) -> None:
+def test_patterns_empty_clauses_and_misplaced_contracts_are_filtered(tmp_path: Path) -> None:
     path = tmp_path / "Scope.mlw"
     path.write_text(
         "module Scope\ntype t = int invariant { true }\nval pick ():int\n"
@@ -62,7 +62,15 @@ def test_patterns_empty_clauses_and_local_proofs_are_not_contracts(tmp_path: Pat
         "let loop () = for x = 0 to 1 do ensures { x >= 0 } () done\n"
         '(* val fake () ensures { false } *)\nlet text () = "requires { false }"\nend\n'
     )
-    assert not parse_file(str(path), strict=True).annotations
+    graph = parse_file(str(path), strict=True)
+    assert {
+        owner: [a.description for a in annotations]
+        for owner, annotations in graph.annotations.items()
+    } == {
+        "Scope:Scope.t": ["invariant { true }"],
+        "Scope:Scope.pick": ["raises { Empty }", "reads { x }", "writes { x }", "variant { x }"],
+        "Scope:Scope.local": ["invariant { true }", "assert { true }"],
+    }
 
 
 @pytest.mark.mutation_fast

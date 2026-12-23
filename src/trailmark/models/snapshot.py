@@ -33,6 +33,10 @@ from trailmark.models.nodes import CodeUnit, NodeOrigin, SourceLocation
 
 _FORMAT = "trailmark.analysis"
 _VERSION = 2
+# Earlier format-2 snapshots always carried constraint and requirement, even when null.
+_OPTIONAL_ANNOTATION_FIELDS = frozenset(
+    {"location", "keyword", "scope", "enclosing_location", "guards", "possible_kind", "confidence"}
+)
 
 
 def _encode(value: object) -> object:
@@ -47,8 +51,8 @@ def _encode(value: object) -> object:
             if not field.name.startswith("_")
             and not (
                 isinstance(value, Annotation)
-                and field.name == "location"
-                and value.location is None
+                and field.name in _OPTIONAL_ANNOTATION_FIELDS
+                and getattr(value, field.name) == field.default
             )
         }
     if isinstance(value, dict):
@@ -123,9 +127,8 @@ def _decode(
             raise ValueError(f"{path}: invalid {expected.__name__}") from error
     if isinstance(expected, type) and is_dataclass(expected):
         names = {field.name for field in fields(expected) if not field.name.startswith("_")}
-        # Format 2 annotations without source spans predate the optional location.
-        if expected is Annotation and isinstance(value, dict) and "location" not in value:
-            names.remove("location")
+        if expected is Annotation and isinstance(value, dict):
+            names.difference_update(_OPTIONAL_ANNOTATION_FIELDS.difference(value))
         if not isinstance(value, dict) or set(value) != names:
             raise ValueError(f"{path}: missing or unknown {expected.__name__} fields")
         hints = _hints(expected)

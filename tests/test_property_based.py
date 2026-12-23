@@ -73,11 +73,21 @@ _annotation_kind_st = st.sampled_from(
     [kind for kind in AnnotationKind if kind != AnnotationKind.CONSTRAINT]
 )
 
-_annotation_st = st.builds(
-    Annotation,
-    kind=_annotation_kind_st,
-    description=st.text(min_size=1, max_size=30),
-    source=st.text(min_size=1, max_size=10),
+_annotation_st = st.one_of(
+    st.builds(
+        Annotation,
+        kind=_annotation_kind_st.filter(lambda kind: kind != AnnotationKind.CONTRACT_CANDIDATE),
+        description=st.text(min_size=1, max_size=30),
+        source=st.text(min_size=1, max_size=10),
+    ),
+    st.builds(
+        Annotation,
+        kind=st.just(AnnotationKind.CONTRACT_CANDIDATE),
+        description=st.text(min_size=1, max_size=30),
+        source=st.sampled_from(["parser:python", "parser:rust"]),
+        possible_kind=st.sampled_from([AnnotationKind.PRECONDITION, AnnotationKind.POSTCONDITION]),
+        confidence=st.just("uncertain"),
+    ),
 )
 
 
