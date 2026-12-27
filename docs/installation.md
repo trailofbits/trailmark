@@ -108,7 +108,7 @@ The Apple Silicon Nix package requires macOS 15 or later.
 ## From a git checkout
 
 A checkout keeps bundled grammar definitions and generates their C parsers
-during the build with Tree-sitter CLI 0.27.2, which needs Node.js.
+during the build with Tree-sitter CLI 0.27.3, which needs Node.js.
 The build hook pins each generated grammar's ABI in `hatch_build.py`:
 
 ```bash

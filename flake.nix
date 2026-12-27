@@ -55,11 +55,11 @@
           assets = {
             x86_64-linux = {
               platform = "linux-x64";
-              sha256 = "7ed56d152c52437397b9fcaa43cf341f49933cecc1ca291843f0d347c6e2cb3a";
+              sha256 = "7e2749220beb2aa6cfdde777b71539bd6dfbbcaf6ad5ecf5c2fe19eeeabb2c6e";
             };
             aarch64-darwin = {
               platform = "macos-arm64";
-              sha256 = "5a08b66e5713b0c69691611250b2191d07139647a3c6e39ba85954284b634d2d";
+              sha256 = "81bf1414c73c7256cf30bf4c82a9f962b1aee49fa610ff540c5459d02fffba28";
             };
           };
           asset = assets.${pkgs.stdenv.hostPlatform.system};

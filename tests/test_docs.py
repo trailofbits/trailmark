@@ -375,7 +375,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/exceptions.md", "has no error type"),
     ("docs/graph-model.md", "Module-level raises remain module events"),
     ("docs/installation.md", "compiled source contents, Python ABI"),
-    ("docs/installation.md", "Tree-sitter CLI 0.27.2"),
+    ("docs/installation.md", "Tree-sitter CLI 0.27.3"),
     ("docs/installation.md", "run `npm ci` with npm install scripts enabled"),
     ("CONTRIBUTING.md", "retries failed downloads at most three times"),
     ("CONTRIBUTING.md", "Parser loading during tests uses these verified local assets"),
