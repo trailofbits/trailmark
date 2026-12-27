@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-GENERATOR_VERSION = "0.27.2"
+GENERATOR_VERSION = "0.27.3"
 GRAMMAR_ROOT = Path("src/trailmark/tree_sitter_custom")
 GRAMMARS = {
     "cairo": "14",
