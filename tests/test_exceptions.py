@@ -148,7 +148,7 @@ def test_support_profiles_merge_languages_and_keep_unknown_languages_unverified(
     graph = CodeGraph(language="auto", source_file_counts={"go": 1, "thrift": 1, "sql": 1})
     engine = QueryEngine.from_graph(graph)
     support = {row["language"]: row for row in engine.exception_support()}
-    assert support["go"]["interprocedural_propagation"] == "unsupported"
+    assert support["go"]["interprocedural_propagation"] == "partial"
     assert support["thrift"]["declarations"] == "partial"
     assert support["thrift"]["implicit_execution"] == "not_applicable"
     assert support["sql"]["events"] == "unsupported"
@@ -291,7 +291,8 @@ def test_php_interruption_research_cases_keep_separate_owners_and_failure_branch
         if edge.kind == EdgeKind.CALLS
     )
     support = QueryEngine.from_graph(graph).exception_support()[0]
-    assert support["implicit_execution"] == "unsupported"
+    assert support["implicit_execution"] == "partial"
+    assert support["interprocedural_propagation"] == "partial"
 
 
 @pytest.mark.mutation_fast

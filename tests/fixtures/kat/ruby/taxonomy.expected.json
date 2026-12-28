@@ -178,7 +178,7 @@
       "events": "partial",
       "handlers": "partial",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "ruby",
       "notes": "raise/catch/throw calls can be overridden; retry, nonlocal targets and coercion effects are not resolved. Unmodeled blocks are omitted from events.",
       "type_hints": "partial"

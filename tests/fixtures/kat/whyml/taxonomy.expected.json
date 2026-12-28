@@ -149,9 +149,9 @@
       "events": "unsupported",
       "handlers": "unsupported",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "whyml",
-      "notes": "WhyML raises clauses and verification conditions are not modeled as runtime exception events; no exception events are emitted.",
+      "notes": "Traces distinguish raises clauses from explicit raises. Verification outcomes remain unknown.",
       "type_hints": "unsupported"
     }
   ],

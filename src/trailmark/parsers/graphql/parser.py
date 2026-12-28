@@ -12,7 +12,6 @@ from tree_sitter_language_pack import get_language
 from trailmark.models.edges import CodeEdge, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import CodeUnit, NodeKind, Parameter, TypeRef
-from trailmark.parsers._call_sites import collect_call_sites
 from trailmark.parsers._common import (
     add_contains_edge,
     add_module_node,
@@ -21,6 +20,7 @@ from trailmark.parsers._common import (
     node_text,
     parse_directory,
 )
+from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._simple import descendants, first_child_type, named_children
 from trailmark.parsers.graphql._syntax import mask_graphql_escapes
 
@@ -53,7 +53,7 @@ class GraphQLParser:
         module_id = module_id_from_path(file_path)
         _visit_root(tree.root_node, file_path, module_id, graph, source)
         _assign_roots(graph)
-        collect_call_sites(tree.root_node, file_path, graph, source=source)
+        collect_source_evidence(tree.root_node, file_path, graph, source=source)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
@@ -256,9 +256,12 @@ def _merge_extensions(graph: CodeGraph) -> None:
     for node_id, unit in list(graph.nodes.items()):
         if node_id in remap:
             del graph.nodes[node_id]
+            graph.error_evidence.pop(node_id, None)
         elif node_id.rsplit(".", 1)[0] in remap:
             target = remap[node_id.rsplit(".", 1)[0]] + "." + unit.name
             graph.nodes[target] = replace(unit, id=target)
+            if node_id in graph.error_evidence:
+                graph.error_evidence[target] = graph.error_evidence.pop(node_id)
             remap[node_id] = target
             del graph.nodes[node_id]
     graph.edges[:] = [

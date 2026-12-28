@@ -150,9 +150,9 @@
       "events": "partial",
       "handlers": "partial",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "go",
-      "notes": "panic/recover candidates are uncertain; defer syntax does not prove recovery or goroutine propagation. Unmodeled function literals are omitted from events.",
+      "notes": "Error results have a separate trace. Panic recovery and goroutine propagation remain unknown. Unmodeled function literals are omitted from events.",
       "type_hints": "not_applicable"
     }
   ],

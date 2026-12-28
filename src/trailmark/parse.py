@@ -493,6 +493,7 @@ def _remap_call_sites(graph: CodeGraph, name: str, mapping: dict[str, str]) -> N
 def _namespace_root(graph: CodeGraph, name: str) -> None:
     mapping = {node_id: f"{name}::{node_id}" for node_id in graph.nodes}
     _remap_call_sites(graph, name, mapping)
+    graph.error_evidence = {mapping[key]: facts for key, facts in graph.error_evidence.items()}
     graph.parameter_bindings = {
         mapping.get(key, key): profile for key, profile in graph.parameter_bindings.items()
     }

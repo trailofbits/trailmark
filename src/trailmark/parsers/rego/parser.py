@@ -11,7 +11,6 @@ from tree_sitter import Language, Node, Parser
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import CodeUnit, NodeKind, NodeOrigin, Parameter, SourceLocation
-from trailmark.parsers._call_sites import collect_call_sites
 from trailmark.parsers._common import (
     add_contains_edge,
     add_module_node,
@@ -22,6 +21,7 @@ from trailmark.parsers._common import (
     node_text,
     parse_directory,
 )
+from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._simple import (
     add_call_edges,
     collect_branches_and_calls,
@@ -141,7 +141,7 @@ class RegoParser:
         else:
             imports = None
         _visit_root(tree.root_node, file_path, module_id, graph, imports)
-        collect_call_sites(tree.root_node, file_path, graph, source=source)
+        collect_source_evidence(tree.root_node, file_path, graph, source=source)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:

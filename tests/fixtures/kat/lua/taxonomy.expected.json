@@ -101,8 +101,8 @@
       "declarations": "not_applicable",
       "events": "partial",
       "handlers": "partial",
-      "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "implicit_execution": "partial",
+      "interprocedural_propagation": "partial",
       "language": "lua",
       "notes": "Protected-call and error candidates can be shadowed; closing and GC metamethods are not inferred.",
       "type_hints": "not_applicable"

@@ -1,0 +1,389 @@
+"""Unwind one lexical frame at a time. A catch and its siblings share a try body."""
+
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
+
+from trailmark.analysis._python_exceptions import _BUILTIN_EXCEPTIONS
+from trailmark.models.edges import EdgeConfidence, EdgeKind
+from trailmark.models.error_trace import ErrorEvidence, ErrorStep
+from trailmark.models.exceptions import ExceptionEvent, ExceptionEventKind
+from trailmark.models.graph import CodeGraph
+from trailmark.models.nodes import SourceLocation
+
+_JAVA = {
+    "Error": "Throwable",
+    "Exception": "Throwable",
+    "RuntimeException": "Exception",
+    "IOException": "Exception",
+    "FileNotFoundException": "IOException",
+    "EOFException": "IOException",
+    "SQLException": "Exception",
+    "IllegalArgumentException": "RuntimeException",
+    "IllegalStateException": "RuntimeException",
+    "NullPointerException": "RuntimeException",
+    "ArithmeticException": "RuntimeException",
+    "IndexOutOfBoundsException": "RuntimeException",
+    "AssertionError": "Error",
+}
+_PHP = {
+    "error": "throwable",
+    "exception": "throwable",
+    "errorexception": "exception",
+    "runtimeexception": "exception",
+    "logicexception": "exception",
+    "invalidargumentexception": "logicexception",
+    "unexpectedvalueexception": "runtimeexception",
+    "typeerror": "error",
+    "argumentcounterror": "typeerror",
+    "valueerror": "error",
+    "arithmeticerror": "error",
+    "divisionbyzeroerror": "arithmeticerror",
+    "parseerror": "error",
+}
+_PYTHON = {
+    **dict.fromkeys(_BUILTIN_EXCEPTIONS - {"BaseException", "ExceptionGroup"}, "Exception"),
+    **dict.fromkeys(
+        ["Exception", "BaseExceptionGroup", "KeyboardInterrupt", "SystemExit", "GeneratorExit"],
+        "BaseException",
+    ),
+    **dict.fromkeys(
+        ["OverflowError", "FloatingPointError", "ZeroDivisionError"], "ArithmeticError"
+    ),
+    **dict.fromkeys(["IndexError", "KeyError"], "LookupError"),
+    **dict.fromkeys(
+        ["NotImplementedError", "RecursionError", "PythonFinalizationError"], "RuntimeError"
+    ),
+    **dict.fromkeys(
+        ["UnicodeDecodeError", "UnicodeEncodeError", "UnicodeTranslateError"], "UnicodeError"
+    ),
+    **dict.fromkeys(
+        [name for name in _BUILTIN_EXCEPTIONS if name.endswith("Warning") and name != "Warning"],
+        "Warning",
+    ),
+    **dict.fromkeys(
+        [
+            "BlockingIOError",
+            "ChildProcessError",
+            "ConnectionError",
+            "FileExistsError",
+            "FileNotFoundError",
+            "InterruptedError",
+            "IsADirectoryError",
+            "NotADirectoryError",
+            "PermissionError",
+            "ProcessLookupError",
+            "TimeoutError",
+        ],
+        "OSError",
+    ),
+    **dict.fromkeys(
+        [
+            "BrokenPipeError",
+            "ConnectionAbortedError",
+            "ConnectionRefusedError",
+            "ConnectionResetError",
+        ],
+        "ConnectionError",
+    ),
+    "UnicodeError": "ValueError",
+    "IndentationError": "SyntaxError",
+    "TabError": "IndentationError",
+    "ModuleNotFoundError": "ImportError",
+    "UnboundLocalError": "NameError",
+}
+_RUBY = {
+    "StandardError": "Exception",
+    "RuntimeError": "StandardError",
+    "ArgumentError": "StandardError",
+    "TypeError": "StandardError",
+    "NameError": "StandardError",
+    "NoMethodError": "NameError",
+    "IOError": "StandardError",
+    "SystemExit": "Exception",
+}
+_HIERARCHIES = {
+    "java": (_JAVA, "Throwable"),
+    "kotlin": (_JAVA, "Throwable"),
+    "php": (_PHP, "throwable"),
+    "python": (_PYTHON, "BaseException"),
+    "ruby": (_RUBY, "Exception"),
+    "c_sharp": ({}, "Exception"),
+    "vb": ({}, "exception"),
+    "dart": ({}, "Object"),
+}
+
+
+@dataclass(frozen=True)
+class Flow:
+    steps: tuple[ErrorStep, ...]
+    error_type: str | None = None
+    result: int | None = None
+    outcome: str | None = None
+
+    def step(
+        self,
+        node_id: str,
+        location: SourceLocation,
+        action: str,
+        confidence: EdgeConfidence = EdgeConfidence.INFERRED,
+        *,
+        site: str | None = None,
+        expression: str | None = None,
+        severity: str | None = None,
+    ) -> Flow:
+        step = ErrorStep(
+            node_id,
+            location,
+            action,
+            confidence,
+            site,
+            expression,
+            self.error_type,
+            self.result,
+            severity,
+        )
+        return replace(self, steps=(*self.steps, step))
+
+
+def _contains(outer: SourceLocation, inner: SourceLocation) -> bool:
+    return (
+        outer.file_path == inner.file_path
+        and (outer.start_line, outer.start_col or 0) <= (inner.start_line, inner.start_col or 0)
+        and (inner.end_line, inner.end_col or 0) <= (outer.end_line, outer.end_col or 0)
+    )
+
+
+def _name(facts: ErrorEvidence, name: str) -> str:
+    if facts.language == "php":
+        if name.startswith("\\"):
+            return name[1:]
+        first, sep, rest = name.partition("\\")
+        alias = dict(facts.imports).get(first.lower())
+        if alias:
+            return alias + sep + rest
+        return facts.namespace + "\\" + name if facts.namespace else name
+    return dict(facts.imports).get(name, name)
+
+
+def thrown_type(facts: ErrorEvidence, event: ExceptionEvent) -> str | None:
+    expression = event.expression or ""
+    if facts.language == "erlang":
+        return expression.partition("(")[0].strip().removeprefix("erlang:") or None
+    if facts.language == "ruby":
+        operand = re.match(r"(?:Kernel\.)?(?:raise|fail)(?:\s*\(\s*|\s+)(.*)", expression)
+        if operand:
+            value = operand[1]
+            if value.startswith(("'", '"')):
+                return "RuntimeError"
+            constant = re.match(r"([A-Z]\w*(?:::[A-Z]\w*)*)(?:\.new\b|\s*[,)]|$)", value)
+            if constant:
+                return constant[1]
+    return _name(facts, event.types[0].name) if len(event.types) == 1 else None
+
+
+def _key(name: str, language: str) -> str:
+    if language == "php":
+        return name.replace(".", "\\").lower()
+    if language == "python":
+        name = name.removeprefix("builtins.")
+        return "OSError" if name in {"EnvironmentError", "IOError", "WindowsError"} else name
+    if language == "c_sharp":
+        return name.removeprefix("System.")
+    if language == "vb":
+        return name.lower().removeprefix("system.")
+    if language == "erlang":
+        return name.rstrip(":")
+    if language == "kotlin":
+        name = name.removeprefix("kotlin.")
+    prefix, _, simple = name.rpartition(".")
+    if (
+        language in {"java", "kotlin"}
+        and prefix in {"java.lang", "java.io", "java.sql"}
+        and simple in _JAVA.keys() | {"Throwable"}
+    ):
+        return simple
+    return name
+
+
+class Handlers:
+    def __init__(self, graph: CodeGraph, language: str) -> None:
+        self.graph = graph
+        self.language = language
+        self.bases: dict[str, set[str]] = defaultdict(set)
+        self.builtins, self.root = _HIERARCHIES.get(language, ({}, None))
+        for edge in graph.edges:
+            if edge.kind != EdgeKind.INHERITS or edge.source_id not in graph.error_evidence:
+                continue
+            if graph.error_evidence[edge.source_id].language != language:
+                continue
+            source = edge.source_id.rsplit(":", 1)[-1]
+            base = edge.target_id.rsplit(":", 1)[-1]
+            if language == "java":
+                base = _name(graph.error_evidence[edge.source_id], base)
+            self.bases[_key(source, language)].add(_key(base, language))
+
+    def _match(self, actual: str | None, expected: str) -> bool | None:
+        wanted = _key(expected, self.language)
+        if wanted == self.root:
+            return True
+        if not actual:
+            return None
+        current = _key(actual, self.language)
+        if self.language == "erlang":
+            return current == wanted if wanted in {"throw", "exit", "error"} else None
+        seen = set()
+        while current not in seen:
+            if current == wanted:
+                return True
+            if current == self.root:
+                return False
+            seen.add(current)
+            parents = self.bases.get(current)
+            if parents:
+                if len(parents) != 1:
+                    return None
+                current = next(iter(parents))
+            elif current in self.builtins:
+                current = self.builtins[current]
+            else:
+                return None
+        return None
+
+    def _exit(
+        self,
+        owner: str,
+        block: SourceLocation,
+        flow: Flow,
+        *,
+        cleanup: bool = False,
+        callback: bool = False,
+    ) -> Flow:
+        facts = self.graph.error_evidence[owner]
+        end = next((e for e in facts.exits if e.block == block), None)
+        if end is None or end.action == "unknown":
+            return replace(flow, outcome="unknown_handler_exit")
+        if end.action == "fallthrough":
+            return flow if cleanup else replace(flow, outcome="continued" if callback else "caught")
+        if end.action == "rethrow":
+            return flow.step(owner, end.location, "rethrow")
+        if end.action == "throw":
+            event = next(
+                (
+                    e
+                    for e in self.graph.nodes[owner].exception_events
+                    if e.location == end.location and e.kind == ExceptionEventKind.RAISE
+                ),
+                None,
+            )
+            if not event:
+                return replace(flow, outcome="unknown_handler_exit")
+            new = replace(flow, error_type=thrown_type(facts, event), outcome=None)
+            return new.step(
+                owner, end.location, "throw" if callback else "replace", expression=event.expression
+            )
+        if end.action == "exit":
+            return replace(flow.step(owner, end.location, "exit"), outcome="terminated")
+        outcome = "suppressed" if cleanup else "returned"
+        if callback:
+            outcome = "default" if end.action == "false" else "continued"
+        return replace(flow.step(owner, end.location, "return"), outcome=outcome)
+
+    def callback(self, owner: str, flow: Flow) -> Flow:
+        location = self.graph.nodes[owner].location
+        return self._exit(owner, location, flow.step(owner, location, "callback"), callback=True)
+
+    def _dispatch(self, owner: str, flow: Flow, clauses: list[ExceptionEvent]) -> Iterator[Flow]:
+        facts = self.graph.error_evidence[owner]
+        for clause in clauses:
+            end = next((e for e in facts.exits if e.block == clause.location), None)
+            mode = end.match if end else "typed"
+            names = [_name(facts, t.name) for t in clause.types]
+            if not names and self.language == "ruby":
+                names = ["StandardError"]
+            if not names and self.language == "erlang":
+                names = ["throw"]
+            matches = [self._match(flow.error_type, name) for name in names]
+            if (
+                mode in {"typed", "filtered"}
+                and matches
+                and all(match is False for match in matches)
+            ):
+                continue
+            known = mode == "all" or (mode == "typed" and True in matches)
+            confidence = EdgeConfidence.INFERRED if known else EdgeConfidence.UNCERTAIN
+            caught = flow.step(
+                owner, clause.location, "catch", confidence, expression=clause.expression
+            )
+            yield self._exit(owner, clause.location, caught)
+            if known:
+                return
+            flow = flow.step(
+                owner, clause.location, "possible_bypass", confidence, expression=clause.expression
+            )
+        yield flow
+
+    def unwind(self, owner: str, location: SourceLocation, flow: Flow) -> Iterator[Flow]:
+        """Use a stack of lazy iterators so the path limit also bounds ambiguous matches."""
+        if self.language in {"sql", "fstar", "whyml"}:
+            for end in self.graph.error_evidence[owner].exits:
+                if end.protected_region and _contains(end.protected_region, location):
+                    yield replace(
+                        flow.step(owner, end.location, "possible_catch", EdgeConfidence.UNCERTAIN),
+                        outcome="unknown_handler",
+                    )
+                    return
+        groups: dict[SourceLocation, list[ExceptionEvent]] = defaultdict(list)
+        exits = {e.block: e for e in self.graph.error_evidence[owner].exits}
+        for event in self.graph.nodes[owner].exception_events:
+            if event.kind not in {ExceptionEventKind.HANDLER, ExceptionEventKind.CLEANUP}:
+                continue
+            end = exits.get(event.location)
+            region = event.protected_region or (end.protected_region if end else None)
+            if region and (end or self.language in {"java", "php"}):
+                groups[region].append(event)
+        frames = []
+        for region, events in groups.items():
+            catches = [e for e in events if e.kind == ExceptionEventKind.HANDLER]
+            cleanup = next((e for e in events if e.kind == ExceptionEventKind.CLEANUP), None)
+            if _contains(region, location):
+                frames.append((region, catches, cleanup))
+            elif cleanup and (
+                any(_contains(e.location, location) for e in catches)
+                or any(
+                    (end := exits.get(e.location)) and end.body and _contains(end.body, location)
+                    for e in events
+                )
+            ):
+                frames.append((region, [], cleanup))
+        frames.sort(key=lambda item: (item[0].start_line, item[0].start_col or 0), reverse=True)
+        stack = [iter((flow,))]
+        while stack:
+            current = next(stack[-1], None)
+            if current is None:
+                stack.pop()
+                continue
+            index = len(stack) - 1
+            if index:
+                cleanup = frames[index - 1][2]
+                if cleanup and current.outcome not in {"unknown_handler_exit", "terminated"}:
+                    current = self._exit(
+                        owner,
+                        cleanup.location,
+                        current.step(owner, cleanup.location, "finally"),
+                        cleanup=True,
+                    )
+            if index == len(frames) or current.outcome in {
+                "caught",
+                "terminated",
+                "unknown_handler_exit",
+            }:
+                yield current
+                continue
+            catches = frames[index][1]
+            stack.append(
+                iter((current,)) if current.outcome else self._dispatch(owner, current, catches)
+            )

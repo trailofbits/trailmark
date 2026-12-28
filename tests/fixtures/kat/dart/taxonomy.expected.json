@@ -135,7 +135,7 @@
       "events": "partial",
       "handlers": "partial",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "dart",
       "notes": "Throw/rethrow and on-only handlers are retained; futures, zones and async cleanup are incomplete.",
       "type_hints": "partial"

@@ -21,7 +21,6 @@ from trailmark.models.diagnostics import ParseDiagnostic
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import Attribute, CodeUnit, NodeKind, NodeOrigin, Parameter
-from trailmark.parsers._call_sites import collect_call_sites
 from trailmark.parsers._common import (
     add_module_node,
     make_location,
@@ -30,6 +29,7 @@ from trailmark.parsers._common import (
     parse_directory,
 )
 from trailmark.parsers._contracts import order_contracts
+from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._formal_linking import link_symbols
 
 
@@ -417,7 +417,7 @@ class FormalParser:
             pending.extend((child, depth) for child in node.named_children)
         self.extract(root, source)
         order_contracts(source.graph)
-        collect_call_sites(root, path, source.graph, source=data)
+        collect_source_evidence(root, path, source.graph, source=data)
         return source.graph
 
     def parse_file(self, file_path: str) -> CodeGraph:

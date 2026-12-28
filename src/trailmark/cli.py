@@ -280,6 +280,13 @@ def _add_analyze_options(parser: argparse.ArgumentParser) -> None:
     _add_preanalysis(parser)
     output = parser.add_mutually_exclusive_group()
     output.add_argument(
+        "--error-trace", metavar="NAME", help="Trace failures through callers as JSON"
+    )
+    parser.add_argument(
+        "--max-depth", type=int, help="Caller depth for --error-trace (0–32, default 8)"
+    )
+    parser.add_argument("--max-paths", type=int, help="Maximum error paths (default 100)")
+    output.add_argument(
         "--summary", "-s", action="store_true", help="Print summary instead of full graph"
     )
     output.add_argument(
@@ -534,6 +541,8 @@ def _run_constraints(args: argparse.Namespace) -> None:
 
 def _run_analyze(args: argparse.Namespace) -> None:
     """Execute the analyze subcommand."""
+    if args.error_trace is None and (args.max_depth is not None or args.max_paths is not None):
+        raise ValueError("--max-depth and --max-paths require --error-trace")
     if args.json and args.complexity is not None:
         raise ValueError("--json cannot be combined with --complexity")
     with analysis_progress(enabled=not args.no_progress):
@@ -553,7 +562,14 @@ def _run_analyze(args: argparse.Namespace) -> None:
         if args.preanalysis:
             engine.preanalysis()
 
-    if args.snapshot:
+    if args.error_trace is not None:
+        trace = engine.error_trace(
+            args.error_trace,
+            max_depth=8 if args.max_depth is None else args.max_depth,
+            max_paths=100 if args.max_paths is None else args.max_paths,
+        )
+        print(json.dumps(trace, indent=2))
+    elif args.snapshot:
         print(engine.to_snapshot(indent=None))
     elif args.call_structure:
         print(json.dumps(engine.call_structure(), indent=2))

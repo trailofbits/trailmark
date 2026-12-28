@@ -63,7 +63,7 @@
       "events": "partial",
       "handlers": "partial",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "powershell",
       "notes": "Explicit throw/catch/finally are retained; nonterminating errors and preference-dependent behavior are not inferred.",
       "type_hints": "not_applicable"

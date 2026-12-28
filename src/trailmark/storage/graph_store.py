@@ -33,6 +33,7 @@ from trailmark.models.constraints import (
 from trailmark.models.diagnostics import ParseDiagnostic
 from trailmark.models.edges import CodeEdge, EdgeKind
 from trailmark.models.entrypoints import EntrypointEvidence
+from trailmark.models.error_trace import ErrorTrace
 from trailmark.models.exception_support import ExceptionSupport
 from trailmark.models.exceptions import ExceptionEvent
 from trailmark.models.graph import CodeGraph
@@ -194,6 +195,12 @@ class GraphStore:
         return check_preconditions(
             self._graph, node_id, assumptions=assumptions, max_depth=max_depth
         )
+
+    def error_trace(
+        self, node_id: str, *, max_depth: int = 8, max_paths: int = 100
+    ) -> ErrorTrace | None:
+        """Follow failures through the current graph, preserving call-site identities."""
+        return self._graph.error_trace(node_id, max_depth=max_depth, max_paths=max_paths)
 
     def caller_inventory(self, node_id: str) -> CallerInventory | None:
         """Return caller evidence as model objects, including heuristic candidates."""

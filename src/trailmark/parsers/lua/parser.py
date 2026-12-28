@@ -131,6 +131,7 @@ class LuaParser:
         extractor = _Extractor(graph, module, file_path, None if root.has_error else imports)
         extractor.chunk(root)
         collect_source_evidence(root, file_path, graph)
+        extractor.protected_calls()
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
@@ -375,6 +376,39 @@ class _Extractor:
                     confidence=confidence,
                     location=make_location(node, self.path),
                 )
+            )
+
+    def protected_calls(self) -> None:
+        """Resolve the function operand of pcall/xpcall in the call's lexical scope."""
+        for owner, node, scope in self.pending:
+            callee = node.child_by_field_name("name")
+            if not callee or callee.text not in {b"pcall", b"xpcall"}:
+                continue
+            name = node_text(callee)
+            if (
+                scope.lookup(name, node.start_byte)
+                or name in self.globals
+                or name in self.global_writes
+                or "_ENV" in self.global_writes
+            ):
+                continue
+            args = node.child_by_field_name("arguments")
+            if not args or not args.named_children:
+                continue
+            arg = _unparenthesized(args.named_children[0])
+            if arg.type == "function_definition":
+                target = make_location(arg, self.path)
+            elif arg.type == "identifier":
+                resolved = self._identifier_target(node_text(arg), scope, node.start_byte)
+                if not resolved or resolved[0] not in self.graph.nodes:
+                    continue
+                target = self.graph.nodes[resolved[0]].location
+            else:
+                continue
+            facts = self.graph.error_evidence[owner]
+            self.graph.error_evidence[owner] = replace(
+                facts,
+                protected_calls=(*facts.protected_calls, (make_location(node, self.path), target)),
             )
 
     def _resolve_call(

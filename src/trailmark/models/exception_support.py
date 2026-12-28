@@ -43,8 +43,8 @@ _PROFILES = {
     ),
     "r": (
         "PNPPN",
-        "Named calls are uncertain; restarts, lazy evaluation and handler dispatch are not "
-        "modeled.",
+        "Named wrappers are uncertain. Restarts, lazy evaluation and handler "
+        "effects remain unknown.",
     ),
     "javascript": (
         "PPPPN",
@@ -58,8 +58,8 @@ _PROFILES = {
     ),
     "php": (
         "PPPPN",
-        "Exception and Error handlers retain distinct names; magic methods, callbacks and "
-        "fatal bailouts are not inferred.",
+        "Traces distinguish Error and Exception and follow simple local diagnostic handlers. "
+        "Magic methods and ambient registrations remain unknown.",
     ),
     "perl": (
         "PNPUN",
@@ -88,8 +88,8 @@ _PROFILES = {
     ),
     "cpp": (
         "PPPUP",
-        "Catch syntax is retained; implicit RAII cleanup, constructor failure, noexcept and "
-        "ABI dispatch are not inferred.",
+        "Simple noexcept boundaries are recognized. Implicit RAII cleanup, constructor failure "
+        "and ABI dispatch remain unknown.",
     ),
     "c_sharp": (
         "PPPPN",
@@ -102,8 +102,8 @@ _PROFILES = {
     ),
     "java": (
         "PPPPP",
-        "Declared throws remain separate from direct throws; resource suppression and runtime "
-        "matching are not analyzed.",
+        "Traces follow explicit throws through ordered catches and simple cleanup exits. "
+        "Declarations and implicit resource failures remain separate.",
     ),
     "vb": (
         "PPPPN",
@@ -112,8 +112,8 @@ _PROFILES = {
     ),
     "go": (
         "PNPPN",
-        "panic/recover candidates are uncertain; defer syntax does not prove recovery or "
-        "goroutine propagation. Unmodeled function literals are omitted from events.",
+        "Error results have a separate trace. Panic recovery and goroutine propagation remain "
+        "unknown. Unmodeled function literals are omitted from events.",
     ),
     "rust": (
         "PNUUN",
@@ -137,8 +137,8 @@ _PROFILES = {
     ),
     "cairo": (
         "PNNUN",
-        "Named panic candidates are uncertain; result effects and transaction rollback are "
-        "not inferred.",
+        "Panic candidates are uncertain. Result traces cover explicit failures and "
+        "omit transaction rollback.",
     ),
     "circom": (
         "PNNNN",
@@ -152,8 +152,8 @@ _PROFILES = {
     ),
     "lean": (
         "UUUUU",
-        "Lean elaboration, tactics, monadic errors and runtime panic or IO failure are not "
-        "modeled; no exception events are emitted.",
+        "Named failure applications supply trace evidence. Elaboration and tactic "
+        "execution remain unknown.",
     ),
     "julia": (
         "PNPPN",
@@ -192,8 +192,7 @@ _PROFILES = {
     ),
     "move": (
         "PNNNN",
-        "abort syntax is retained; transaction rollback and returned Result-like values are "
-        "not inferred.",
+        "Traces retain abort and explicit Result failures. Transaction rollback remains unknown.",
     ),
     "tact": (
         "PNPUN",
@@ -231,18 +230,17 @@ _PROFILES = {
     ),
     "sql": (
         "UUUUU",
-        "PL/pgSQL RAISE bodies produce syntax diagnostics; dialect-specific handlers and "
-        "transactional effects remain unsupported.",
+        "PL/pgSQL RAISE candidates can accompany syntax diagnostics. Handler selection and "
+        "transactional effects remain unknown.",
     ),
     "dafny": (
         "UUUUU",
-        "Dafny verification failures, halt and compiled-language exceptions "
-        "are not modeled; no exception events are emitted.",
+        "Assertions and executable expect clauses supply trace evidence. "
+        "Verification and compiled outcomes remain unknown.",
     ),
     "fstar": (
         "UUUUU",
-        "F* effects, exceptions and extracted-code failure behavior are not "
-        "modeled; no exception events are emitted.",
+        "Named failures supply trace evidence. Effects and extracted-code behavior remain unknown.",
     ),
     "rocq": (
         "UUUUU",
@@ -251,8 +249,8 @@ _PROFILES = {
     ),
     "whyml": (
         "UUUUU",
-        "WhyML raises clauses and verification conditions are not modeled "
-        "as runtime exception events; no exception events are emitted.",
+        "Traces distinguish raises clauses from explicit raises. Verification "
+        "outcomes remain unknown.",
     ),
     "tlaplus": (
         "UUUUU",
@@ -299,5 +297,12 @@ def exception_support_for(language: str) -> ExceptionSupport:
         else ExceptionSupportStatus.UNSUPPORTED
     )
     return ExceptionSupport(
-        canonical, *(_STATUS[flag] for flag in flags), runtime, runtime, runtime, notes
+        canonical,
+        *(_STATUS[flag] for flag in flags),
+        ExceptionSupportStatus.PARTIAL
+        if (flags[0] == "P" and canonical != "thrift" or canonical in {"lean", "fstar", "whyml"})
+        else runtime,
+        ExceptionSupportStatus.PARTIAL if canonical in {"php", "lua"} else runtime,
+        runtime,
+        notes,
     )

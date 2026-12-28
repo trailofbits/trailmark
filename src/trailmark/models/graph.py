@@ -15,6 +15,7 @@ from trailmark.models.constraints import CallSite, ClaimDependencies, ParameterB
 from trailmark.models.diagnostics import ParseDiagnostic
 from trailmark.models.edges import CodeEdge, EdgeKind
 from trailmark.models.entrypoints import EntrypointEvidence
+from trailmark.models.error_trace import ErrorEvidence, ErrorTrace
 from trailmark.models.exception_support import ExceptionSupport, exception_support_for
 from trailmark.models.exceptions import ExceptionEvent
 from trailmark.models.nodes import CodeUnit, NodeKind
@@ -46,8 +47,17 @@ class CodeGraph:
     binary_artifacts: dict[str, BinaryArtifact] = field(default_factory=dict)
     binary_ranges: dict[str, BinaryRange] = field(default_factory=dict)
     binary_source_mappings: dict[str, BinarySourceMapping] = field(default_factory=dict)
+    error_evidence: dict[str, ErrorEvidence] = field(default_factory=dict)
     _parse_state: ParseState = field(default_factory=ParseState, repr=False, compare=False)
     _snapshot_provenance: dict[str, object] = field(default_factory=dict, repr=False, compare=False)
+
+    def error_trace(
+        self, node_id: str, *, max_depth: int = 8, max_paths: int = 100
+    ) -> ErrorTrace | None:
+        """Trace owned failure sites along observed incoming call occurrences."""
+        from trailmark.analysis.error_trace import error_trace
+
+        return error_trace(self, node_id, max_depth=max_depth, max_paths=max_paths)
 
     def call_structure(self) -> CallStructure:
         """Measure the current source call graph without changing its edges."""
@@ -214,6 +224,9 @@ class CodeGraph:
         for key, site in other.call_sites.items():
             if key in self.call_sites and self.call_sites[key] != site:
                 raise ValueError(f"Conflicting call-site identity: {key}")
+        for key, evidence in other.error_evidence.items():
+            if key in self.error_evidence and self.error_evidence[key] != evidence:
+                raise ValueError(f"Conflicting error evidence: {key}")
         for key, profile in other.parameter_bindings.items():
             if key in self.parameter_bindings and self.parameter_bindings[key] != profile:
                 raise ValueError(f"Conflicting parameter binding profile: {key}")
@@ -260,6 +273,7 @@ class CodeGraph:
         self.source_digests.update(other.source_digests)
         self.call_sites.update(other.call_sites)
         self.parameter_bindings.update(other.parameter_bindings)
+        self.error_evidence.update(other.error_evidence)
         self._parse_state.merge(other._parse_state)
         self.edges.extend(other.edges)
         self.parse_diagnostics.extend(other.parse_diagnostics)

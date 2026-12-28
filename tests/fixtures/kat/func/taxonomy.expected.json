@@ -39,7 +39,7 @@
       "events": "partial",
       "handlers": "partial",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "func",
       "notes": "Try/catch syntax and uncertain throw calls are retained; VM stack restoration and exit codes are not inferred.",
       "type_hints": "not_applicable"

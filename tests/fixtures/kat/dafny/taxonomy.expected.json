@@ -209,7 +209,7 @@
       "implicit_execution": "unsupported",
       "interprocedural_propagation": "unsupported",
       "language": "dafny",
-      "notes": "Dafny verification failures, halt and compiled-language exceptions are not modeled; no exception events are emitted.",
+      "notes": "Assertions and executable expect clauses supply trace evidence. Verification and compiled outcomes remain unknown.",
       "type_hints": "unsupported"
     }
   ],

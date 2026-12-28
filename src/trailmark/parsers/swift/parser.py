@@ -601,6 +601,11 @@ def _apply_extension_moves(graph: CodeGraph, moved: dict[str, str], removed: set
         for ident, unit in graph.nodes.items()
         if ident not in removed
     }
+    graph.error_evidence = {
+        moved.get(ident, ident): facts
+        for ident, facts in graph.error_evidence.items()
+        if ident not in removed
+    }
     graph.edges[:] = [
         replace(
             e,

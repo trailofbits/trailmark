@@ -69,7 +69,7 @@
       "events": "partial",
       "handlers": "not_applicable",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "masm",
       "notes": "Assertion instructions may fail; VM failure and proof validity are not modeled as typed exceptions.",
       "type_hints": "not_applicable"

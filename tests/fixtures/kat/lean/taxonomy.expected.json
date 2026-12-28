@@ -165,9 +165,9 @@
       "events": "unsupported",
       "handlers": "unsupported",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "lean",
-      "notes": "Lean elaboration, tactics, monadic errors and runtime panic or IO failure are not modeled; no exception events are emitted.",
+      "notes": "Named failure applications supply trace evidence. Elaboration and tactic execution remain unknown.",
       "type_hints": "unsupported"
     }
   ],

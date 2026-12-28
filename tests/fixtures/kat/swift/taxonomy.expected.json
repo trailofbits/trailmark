@@ -144,7 +144,7 @@
       "events": "partial",
       "handlers": "partial",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "swift",
       "notes": "throws and throw remain distinct; typed throws grammar coverage, try variants and cancellation are incomplete.",
       "type_hints": "partial"

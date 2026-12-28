@@ -1046,6 +1046,30 @@ def test_exception_evidence_contract_is_documented() -> None:
     assert "`exception_events(name)`" in guide
     assert "`exception_events`" in _flat("docs/python-api.md")
     assert "`exception_support()`" in _flat("docs/python-api.md")
+    assert "`error_trace(name)`" in _flat("README.md")
+    assert "error_trace(name, *, max_depth=8, max_paths=100)" in _flat("docs/python-api.md")
+    assert "--error-trace NAME" in _flat("docs/cli.md")
+    assert "CodeGraph.error_evidence" in guide
+    trace = _flat("docs/exceptions.md")
+    assert "All built-in frontends" in _flat("README.md")
+    for term in (
+        "graph_boundary",
+        "possible_bypass",
+        "ambient",
+        "trigger_error",
+        "fmt.Errorf",
+        "async_boundary",
+        "generator_boundary",
+        "unknown_result_use",
+        "nonlocal_jump",
+        "declared_exception",
+        "proof_obligation",
+        "schema_contract",
+        "binary_unwind_unknown",
+    ):
+        assert term in trace
+    assert "--language rust --error-trace decode" in _flat("docs/cli.md")
+    assert "Binary steps include an `address`" in _flat("docs/python-api.md")
     for document in ("docs/cli.md", "docs/python-api.md"):
         assert "`exception_support` for identified frontend languages" in _flat(document)
         assert "nonempty node `exception_events`" in _flat(document)

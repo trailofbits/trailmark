@@ -102,7 +102,7 @@
       "events": "partial",
       "handlers": "partial",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "perl",
       "notes": "die calls are uncertain; eval syntax does not model $@, destructor timing or string-generated code.",
       "type_hints": "not_applicable"

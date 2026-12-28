@@ -132,7 +132,7 @@
       "events": "partial",
       "handlers": "partial",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "kotlin",
       "notes": "Throw expressions are retained; @Throws, resource use and coroutine cancellation effects are not inferred.",
       "type_hints": "partial"

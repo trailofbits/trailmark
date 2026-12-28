@@ -33,6 +33,9 @@ from trailmark.models.nodes import CodeUnit, NodeOrigin, SourceLocation
 
 _FORMAT = "trailmark.analysis"
 _VERSION = 2
+_LEGACY_ERROR_FIELDS = frozenset(
+    {"language", "returns", "uses", "exits", "diagnostics", "namespace", "imports", "gaps"}
+)
 # Earlier format-2 snapshots always carried constraint and requirement, even when null.
 _OPTIONAL_ANNOTATION_FIELDS = frozenset(
     {"location", "keyword", "scope", "enclosing_location", "guards", "possible_kind", "confidence"}
@@ -247,6 +250,27 @@ def dump_snapshot(
     }
 
 
+def _upgrade_error_evidence(value: object) -> object:
+    """Upgrade only the complete earlier format-2 shape. Let _decode check other records."""
+    if not isinstance(value, dict) or value.keys() != _LEGACY_ERROR_FIELDS:
+        return value
+    if value["language"] not in ("go", "java", "php") or not isinstance(value["exits"], list):
+        raise ValueError("Invalid legacy error evidence")
+    exits = []
+    for item in value["exits"]:
+        if not isinstance(item, dict) or item.keys() != {"block", "action", "location"}:
+            raise ValueError("Invalid legacy handler exit")
+        exits.append({"protected_region": None, "body": None, "match": "typed", **item})
+    return {
+        "signals": [],
+        "execution": "call",
+        "awaited": [],
+        "protected_calls": [],
+        **value,
+        "exits": exits,
+    }
+
+
 def load_snapshot(snapshot: dict[str, object], *, verify_sources: bool) -> CodeGraph:
     try:
         if not isinstance(snapshot, dict) or set(snapshot) != {
@@ -267,7 +291,18 @@ def load_snapshot(snapshot: dict[str, object], *, verify_sources: bool) -> CodeG
             raise ValueError("Unsupported analysis snapshot format/version")
         if snapshot["trailmark_version"] != __version__:
             raise ValueError("Snapshot was produced by an incompatible Trailmark version")
-        graph = _decode(snapshot["graph"], CodeGraph, "graph")
+        # Earlier format-2 snapshots predate the optional error-tracing evidence.
+        graph_data = snapshot["graph"]
+        if isinstance(graph_data, dict):
+            evidence = graph_data.get("error_evidence", {})
+            if isinstance(evidence, dict):
+                graph_data = {
+                    **graph_data,
+                    "error_evidence": {
+                        key: _upgrade_error_evidence(facts) for key, facts in evidence.items()
+                    },
+                }
+        graph = _decode(graph_data, CodeGraph, "graph")
         _validate_graph(graph)
         if snapshot["unresolved_relationships"] != _encode(graph.unresolved_relationships()):
             raise ValueError("Unresolved relationship inventory does not match the graph")
@@ -317,6 +352,41 @@ def load_snapshot(snapshot: dict[str, object], *, verify_sources: bool) -> CodeG
 
 
 def _validate_graph(graph: CodeGraph) -> None:
+    for owner, facts in graph.error_evidence.items():
+        unit = graph.nodes.get(owner)
+        if unit is None or not (
+            unit.origin == NodeOrigin.SOURCE
+            or (
+                unit.origin == NodeOrigin.SYNTHETIC
+                and (
+                    (
+                        facts.language == "php"
+                        and dict(unit.attributes).get("php_execution_kind")
+                        in {"script", "template"}
+                    )
+                    or (
+                        facts.language == "masm"
+                        and dict(unit.attributes).get("masm_role") == "program"
+                    )
+                    or (facts.language == "circom" and unit.name == "main")
+                    or facts.language == "rego"
+                )
+            )
+        ):
+            raise ValueError("Unknown source owner for error evidence")
+        locations: list[SourceLocation | None] = [r.location for r in facts.returns]
+        for use in facts.uses:
+            locations.extend((use.call, use.location, use.check))
+        for end in facts.exits:
+            locations.extend((end.block, end.location, end.protected_region, end.body))
+        locations.extend(s.location for s in facts.signals)
+        locations.extend(facts.awaited)
+        for call, target in facts.protected_calls:
+            locations.extend((call, target))
+        for signal in facts.diagnostics:
+            locations.extend((signal.location, signal.registration, signal.callback))
+        if any(loc and loc.file_path != unit.location.file_path for loc in locations):
+            raise ValueError("Error evidence outside its source file")
     _validate_source_digests(graph)
     _validate_parameter_bindings(graph)
     _validate_call_sites(graph)
