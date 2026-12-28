@@ -51,7 +51,7 @@
       "events": "partial",
       "handlers": "not_applicable",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "sway",
       "notes": "Named revert/assert candidates are uncertain; contract rollback and external call failure are not inferred.",
       "type_hints": "not_applicable"

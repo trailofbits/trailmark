@@ -820,4 +820,4 @@ def test_exception_metadata_does_not_imply_recovered_exception_dispatch(tmp_path
     assert engine.binary_ranges("guarded")
     support = engine.exception_support()[0]
     assert support["binary_exception_flow"] == "unsupported"
-    assert support["interprocedural_propagation"] == "unsupported"
+    assert support["interprocedural_propagation"] == "partial"

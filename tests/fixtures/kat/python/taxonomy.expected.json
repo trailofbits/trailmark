@@ -212,7 +212,7 @@
       "events": "partial",
       "handlers": "partial",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "python",
       "notes": "No exception-group matching, context-manager suppression or cancellation analysis.",
       "type_hints": "partial"

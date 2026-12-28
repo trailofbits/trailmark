@@ -4,13 +4,20 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import replace
-from typing import Literal
 
 from tree_sitter import Node
 
-from trailmark.models.error_trace import Diagnostic, ErrorEvidence, HandlerExit
+from trailmark.models.error_trace import (
+    FORMAL_LANGUAGES,
+    RESULT_LANGUAGES,
+    SCHEMA_LANGUAGES,
+    Diagnostic,
+    ErrorEvidence,
+    HandlerExit,
+    trace_language,
+)
 from trailmark.models.graph import CodeGraph
-from trailmark.models.nodes import NodeKind
+from trailmark.models.nodes import NodeOrigin
 from trailmark.parsers._binding_index import syntax_nodes
 from trailmark.parsers._common import make_location, node_text
 from trailmark.parsers._exceptions import _Owners
@@ -192,19 +199,17 @@ def _php_call(
 
 def collect_error_evidence(root: Node, path: str, graph: CodeGraph) -> None:
     """Keep byte-preserving call sites usable even for undecodable operands."""
-    if graph.language in {"go", "java", "php"}:
-        try:
-            _collect(root, path, graph, graph.language)
-        except UnicodeDecodeError:
-            for key, facts in graph.error_evidence.items():
+    try:
+        _collect(root, path, graph, trace_language(graph.language))
+    except UnicodeDecodeError:
+        for key, facts in graph.error_evidence.items():
+            if graph.nodes[key].location.file_path == path:
                 graph.error_evidence[key] = ErrorEvidence(
                     facts.language, gaps=(*facts.gaps, "undecodable_error_evidence")
                 )
 
 
-def _collect(
-    root: Node, path: str, graph: CodeGraph, language: Literal["go", "java", "php"]
-) -> None:
+def _collect(root: Node, path: str, graph: CodeGraph, language: str) -> None:
     gaps = ("source_parse_errors",) if root.has_error else ()
     imports: list[tuple[str, str]] = []
     if language == "java":
@@ -225,12 +230,40 @@ def _collect(
                     imports.append((qualified.rsplit(".", 1)[-1], qualified))
     initial = ErrorEvidence(language, imports=tuple(imports), gaps=gaps)
     for unit in graph.nodes.values():
-        if unit.kind in {NodeKind.FUNCTION, NodeKind.METHOD, NodeKind.MODULE, NodeKind.CLASS}:
+        if unit.location.file_path == path and unit.origin in {
+            NodeOrigin.SOURCE,
+            NodeOrigin.SYNTHETIC,
+        }:
             graph.error_evidence[unit.id] = initial
+    if language in FORMAL_LANGUAGES | SCHEMA_LANGUAGES | {"sql", "lean", "rego"}:
+        from trailmark.parsers._other_errors import collect_other_errors
+
+        collect_other_errors(root, path, graph)
+        return
     if language == "go":
         from trailmark.parsers.go._errors import collect_go_errors
 
         collect_go_errors(root, path, graph)
+        return
+    from trailmark.parsers._runtime_errors import collect_signals
+
+    collect_signals(root, path, graph)
+    if language not in {"java", "php"}:
+        from trailmark.parsers._structured_errors import collect_structured_errors
+
+        collect_structured_errors(root, path, graph)
+        if language in {"bash", "c", "cpp", "objc"}:
+            from trailmark.parsers._runtime_errors import collect_status_errors
+
+            collect_status_errors(root, path, graph)
+        elif language in RESULT_LANGUAGES:
+            from trailmark.parsers._error_values import collect_error_values
+
+            collect_error_values(root, path, graph)
+        if language in {"python", "javascript", "typescript", "rust", "dart", "c_sharp", "vb"}:
+            from trailmark.parsers._runtime_errors import collect_execution
+
+            collect_execution(root, path, graph)
         return
     owners = _Owners(graph, path)
     names = PhpNames(root) if language == "php" else None

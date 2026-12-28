@@ -7,7 +7,7 @@ from dataclasses import replace
 
 from tree_sitter import Node
 
-from trailmark.models.error_trace import ErrorReturn, ResultUse
+from trailmark.models.error_trace import ErrorReturn, HandlerExit, ResultUse
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import NodeKind
 from trailmark.parsers._binding_index import lexical_declaration, syntax_nodes
@@ -243,6 +243,23 @@ def _uses(call: Node, path: str, slots: dict[int, str], fmt: str | None) -> Iter
                 yield _local(use, statement, node_text(target), slots, fmt)
 
 
+def _recovery(statement: Node, path: str) -> HandlerExit | None:
+    """Only a direct recover in the deferred function can intercept the panic."""
+    if not statement.named_children:
+        return None
+    literal = statement.named_children[0].child_by_field_name("function")
+    if not literal or literal.type != "func_literal":
+        return None
+    for call in walk_owned(literal, boundaries=_FUNCTIONS):
+        if call.type != "call_expression":
+            continue
+        function = call.child_by_field_name("function")
+        args = call.child_by_field_name("arguments")
+        if function and function.text == b"recover" and args and not _items(args):
+            return HandlerExit(make_location(statement, path), "recover", make_location(call, path))
+    return None
+
+
 def collect_go_errors(root: Node, path: str, graph: CodeGraph) -> None:
     owners = {
         unit.location: unit.id
@@ -275,12 +292,15 @@ def collect_go_errors(root: Node, path: str, graph: CodeGraph) -> None:
             continue
         returns = []
         uses = []
+        exits = []
         deferred = False
         for node in walk_owned(body, boundaries=_FUNCTIONS):
             if node.type == "call_expression":
                 uses.extend(_uses(node, path, slots, fmt))
             elif node.type == "defer_statement":
                 deferred = True
+                if recovery := _recovery(node, path):
+                    exits.append(recovery)
             elif node.type == "return_statement":
                 values = _returned(node)
                 for index, name in slots.items():
@@ -298,5 +318,5 @@ def collect_go_errors(root: Node, path: str, graph: CodeGraph) -> None:
         if deferred and any(slots.values()):
             gaps += ("deferred_result_write_unknown",)
         graph.error_evidence[owner] = replace(
-            facts, returns=tuple(returns), uses=tuple(uses), gaps=gaps
+            facts, returns=tuple(returns), uses=tuple(uses), gaps=gaps, exits=tuple(exits)
         )

@@ -327,7 +327,8 @@ def test_unsupported_and_missing_call_evidence(tmp_path: Path) -> None:
     assert "missing_call_site" in trace["gaps"]
     (tmp_path / "app.py").write_text("def f(): raise ValueError\n")
     other = QueryEngine.from_directory(str(tmp_path), language="python")
-    assert other.error_trace("f")["gaps"] == ["unsupported_or_missing_error_evidence"]
+    assert _outcomes(other.error_trace("f")) == ["graph_boundary"]
+    assert other.error_trace("f")["origins"][0]["error_type"] == "ValueError"
 
 
 def test_cli_matches_query(

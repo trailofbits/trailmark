@@ -160,9 +160,9 @@
       "events": "unsupported",
       "handlers": "unsupported",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "fstar",
-      "notes": "F* effects, exceptions and extracted-code failure behavior are not modeled; no exception events are emitted.",
+      "notes": "Named failures supply trace evidence. Effects and extracted-code behavior remain unknown.",
       "type_hints": "unsupported"
     }
   ],

@@ -130,7 +130,7 @@
       "events": "partial",
       "handlers": "partial",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "javascript",
       "notes": "Arbitrary thrown values remain unknown; promise failures and coercion callbacks are not inferred.",
       "type_hints": "partial"

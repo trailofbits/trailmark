@@ -81,7 +81,7 @@
       "events": "partial",
       "handlers": "not_applicable",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "aiken",
       "notes": "fail/expect are failure syntax; validator outcomes and evaluation effects are not proved.",
       "type_hints": "not_applicable"

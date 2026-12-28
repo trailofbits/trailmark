@@ -165,7 +165,7 @@
       "events": "partial",
       "handlers": "partial",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "c_sharp",
       "notes": "Filters remain syntax; disposal, async effects and runtime filter order are not analyzed.",
       "type_hints": "partial"

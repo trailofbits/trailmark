@@ -66,7 +66,7 @@
       "events": "partial",
       "handlers": "not_applicable",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "circom",
       "notes": "Assertion candidates are distinct from constraint enforcement; witness and proof outcomes are not established.",
       "type_hints": "not_applicable"

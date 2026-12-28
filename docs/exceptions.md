@@ -65,8 +65,9 @@ Missing node queries return an empty list; unknown frontend profiles are unverif
 
 ## Tracing errors through callers
 
-Start at a function that returns an error, throws, or emits a diagnostic.
-The query follows that function's own failure sites toward its callers.
+Start at the declaration that contains the failure. The query follows its own
+failure sites toward callers. All built-in frontends support the query. For a
+schema or proof, the path can end at a declaration or verification goal.
 
 ```python
 trace = engine.error_trace("Parser.read", max_depth=8, max_paths=100)
@@ -90,8 +91,38 @@ The default limits are eight caller transitions (allowed range 0–32)
 and 100 paths (positive integer). Depth zero still evaluates local handlers.
 The path limit also bounds the separate candidate list. Cycles and exhausted
 budgets set `truncated`. An empty report for an unknown
-node is `{}`. Unsupported frontends and older snapshots without trace evidence
+node is `{}`. Parser plugins and older snapshots without trace evidence
 report `unsupported_or_missing_error_evidence`.
+
+### Reading the paths
+
+An origin identifies a possible operation. Its confidence describes the
+source evidence. A certain assertion can still pass. A `tested` result means
+the caller inspected the value. Check the following code to learn how the
+caller responds. A `terminated` path may include several callers affected
+by an abort. Those callers do not resume normal execution on that path.
+
+The tracer uses the same call-site identities across languages. It stops at
+unresolved execution and language boundaries. For example, in this Python
+function the first call can reach the handler and the second ends at
+`async_boundary` because the caller never awaits that coroutine.
+
+```python
+async def run():
+    try:
+        await read()
+        read()
+    except ValueError:
+        pass
+```
+
+For an async `read` that explicitly raises `ValueError`, inspect
+`engine.error_trace("read")`. Direct awaits also have coverage in JavaScript,
+TypeScript, C#, Rust and Dart. A returned `Promise.reject(...)` can reach
+an awaiting caller. A generator call can end at `generator_boundary`.
+Scheduling, later awaits through aliases and promise chains remain uncertain.
+
+### Failure mechanisms
 
 - **Go** uses zero-based result positions declared as `error`. A nonliteral
   result may be nil at runtime. The trace follows direct returns, simple local
@@ -100,7 +131,9 @@ report `unsupported_or_missing_error_evidence`.
   establish recovery. Look for a later forward, wrap, replacement or consumption.
   Reassignment, aliases and complex control flow can leave a use unknown.
   Discarded results, goroutines and deferred calls end the path separately.
-  Panic and recover remain outside this result analysis.
+  A panic follows a separate path. A directly deferred function literal
+  that calls `recover()` can produce both `recovered` and bypass paths.
+  The tracer cannot prove which defers ran or whether recovery succeeded.
 - **Java and PHP** use ordered catches, explicit type hints, known inheritance,
   and a limited set of built-in exception families. The trace follows simple
   rethrows, replacement throws and returns through enclosing cleanup. A throw
@@ -118,6 +151,48 @@ report `unsupported_or_missing_error_evidence`.
   level is deprecated since PHP 8.4. Only a callback throw starts exception
   unwinding here. Unknown ambient registrations leave a gap alongside the
   standard outcome. The trace does not follow registration changes across calls.
+- **Python, JavaScript, TypeScript, C++, C#, Objective-C, Kotlin, VB.NET,
+  Swift, Ruby, Dart, Julia, Perl, Erlang, PowerShell, Solidity, Tact and FunC**
+  use each frontend's protected regions, handler syntax and simple exits.
+  Coverage includes Python and Java assertion candidates and simple C++
+  `noexcept` boundaries. Filters, untyped operands and incomplete hierarchies
+  can leave several possible routes. A protected region only covers calls
+  the parser can locate and bind.
+- **Rust, Zig, Swift, Cairo, Sway, Move and Aiken** retain explicit failures
+  in recognized result types or error unions. The tracer follows direct
+  forwards, selected checks, wrapping and fallbacks. Rust `?` in a function
+  returning `Option` does not start an error trace. Swift `try?` and `try!`
+  affect thrown errors independently of a returned `Result`. Unresolved uses
+  end at `unknown_result_use`. Panic, abort and revert have separate paths.
+- **C, C++ and Objective-C** treat conventional sentinels such as `-1` and
+  `NULL` as uncertain candidates. Matching C jump-buffer spellings can suggest
+  a `nonlocal_jump` target. Ruby symbol tags can also suggest a nonlocal target.
+  These paths retain a possible bypass. **Bash** distinguishes literal failure
+  statuses, direct tests and exits. Pipelines and trap execution remain unknown.
+- **Lua** follows inline and locally resolved function operands of `pcall`
+  and `xpcall`. In `pcall(f())`, evaluating `f()` happens outside that
+  protection. **R** and **Haskell** use the protected operand of recognized
+  wrappers such as `tryCatch`, `catch` and `handle`. Handler effects, lazy
+  evaluation and runtime rebinding can change the outcome.
+- **Circom, Miden Assembly, Aiken, Cairo, Move and Sway** can report
+  termination at explicit assertions, failures, panics, aborts or reverts.
+  Traces do not establish proof validity, rollback or transaction outcomes.
+- **SQL** retains `RAISE` candidates in dollar-quoted PL/pgSQL routines,
+  distinguishing diagnostics from exceptions. The SQL frontend lacks
+  routine call sites. **Rego** reports a literal zero divisor at the physical
+  clause and the logical rule as `undefined_or_error`.
+- **Lean, F* and WhyML** retain selected explicit failure operations.
+  **Dafny** distinguishes executable `expect` from verification clauses.
+  Assertions, theorems, lemmas and queries can yield `proof_obligation`,
+  including in **Rocq, TLA+, Tamarin and ProVerif**. Rocq `Fail` records an
+  expected failure. These outcomes say nothing about whether a proof succeeds.
+- **Thrift** reports `declared_exception`. **GraphQL** non-null results
+  and **Protocol Buffers** RPCs returning `google.rpc.Status` can report
+  `schema_contract`. Generated implementations require separate analysis.
+- **Binary nodes** can show observed calls to named failure routines such
+  as `abort`, `__cxa_throw` and `runtime.gopanic`. Steps include a call-site
+  `address` where available. Symbols are uncertain evidence. The
+  `binary_unwind_unknown` gap marks the lack of recovered unwind behavior.
 
 ## Frontend matrix
 
@@ -126,19 +201,16 @@ Every cell is a capability disposition: `partial` means reviewed cases exist,
 `not_applicable` means it is outside this frontend's source model. No row claims
 complete language support. `unverified` is reserved for unknown/imported languages.
 
-Java and PHP report partial interprocedural exception propagation. PHP also
-reports partial implicit execution for local diagnostic callbacks. Go error
-results are independent of exception propagation. Other runtime frontends
-retain their syntax-only limits. Binary exception-flow recovery remains unsupported.
-For Proto, GraphQL and Thrift those three dimensions are not applicable to their
-schema-only source inputs; generated implementations require separate analysis.
-An ordinary deferred call edge elsewhere in Trailmark does not establish runtime
-exception dispatch or cleanup ordering.
+The table describes `exception_events`. The separate `error_trace` query can
+also use return positions, diagnostics and contracts. Check
+`exception_support()` for interprocedural propagation and implicit execution.
+PHP and Lua report partial implicit execution for the callbacks described above.
+Binary exception-flow recovery remains unsupported.
 
 | Frontend | Events | Type hints | Handlers | Cleanup | Declarations | Boundary |
 | --- | --- | --- | --- | --- | --- | --- |
 | python | partial | partial | partial | partial | not_applicable | No exception-group matching, context-manager suppression or cancellation analysis. |
-| r | partial | not_applicable | partial | partial | not_applicable | Named calls are uncertain; restarts, lazy evaluation and handler dispatch are not modeled. |
+| r | partial | not_applicable | partial | partial | not_applicable | Named wrappers are uncertain. Restarts, lazy evaluation and handler effects remain unknown. |
 | javascript | partial | partial | partial | partial | not_applicable | Arbitrary thrown values remain unknown; promise failures and coercion callbacks are not inferred. |
 | typescript | partial | partial | partial | partial | not_applicable | Catch binding annotations are not handler filters; disposal and promise effects are not inferred. |
 | php | partial | partial | partial | partial | not_applicable | Traces distinguish Error and Exception and follow simple local diagnostic handlers. Magic methods and ambient registrations remain unknown. |
@@ -147,7 +219,7 @@ exception dispatch or cleanup ordering.
 | lua | partial | not_applicable | partial | unsupported | not_applicable | Protected-call and error candidates can be shadowed; closing and GC metamethods are not inferred. |
 | c | partial | not_applicable | partial | unsupported | not_applicable | setjmp/longjmp are uncertain named calls; signals, SEH and cleanup extensions are not modeled. |
 | bash | partial | not_applicable | partial | unsupported | not_applicable | trap names are uncertain; errexit contexts, pipeline statuses and trap execution are not modeled. |
-| cpp | partial | partial | partial | unsupported | partial | Catch syntax is retained; implicit RAII cleanup, constructor failure, noexcept and ABI dispatch are not inferred. |
+| cpp | partial | partial | partial | unsupported | partial | Simple noexcept boundaries are recognized. Implicit RAII cleanup, constructor failure and ABI dispatch remain unknown. |
 | c_sharp | partial | partial | partial | partial | not_applicable | Filters remain syntax; disposal, async effects and runtime filter order are not analyzed. |
 | powershell | partial | not_applicable | partial | partial | not_applicable | Explicit throw/catch/finally are retained; nonterminating errors and preference-dependent behavior are not inferred. |
 | java | partial | partial | partial | partial | partial | Traces follow explicit throws through ordered catches and simple cleanup exits. Declarations and implicit resource failures remain separate. |
@@ -157,14 +229,14 @@ exception dispatch or cleanup ordering.
 | zig | partial | not_applicable | partial | partial | not_applicable | try/catch/defer/errdefer syntax is retained; error-set inference, panic and cleanup guarantees are not analyzed. |
 | solidity | partial | partial | partial | unsupported | not_applicable | Catch regions protect the attempted external call; rollback, low-level return flags and panic matching are not inferred. |
 | aiken | partial | not_applicable | not_applicable | not_applicable | not_applicable | fail/expect are failure syntax; validator outcomes and evaluation effects are not proved. |
-| cairo | partial | not_applicable | not_applicable | unsupported | not_applicable | Named panic candidates are uncertain; result effects and transaction rollback are not inferred. |
+| cairo | partial | not_applicable | not_applicable | unsupported | not_applicable | Panic candidates are uncertain. Result traces cover explicit failures and omit transaction rollback. |
 | circom | partial | not_applicable | not_applicable | not_applicable | not_applicable | Assertion candidates are distinct from constraint enforcement; witness and proof outcomes are not established. |
 | haskell | partial | not_applicable | partial | partial | not_applicable | Named applications are uncertain; laziness, saturation, masking and asynchronous exceptions are not resolved. |
-| lean | unsupported | unsupported | unsupported | unsupported | unsupported | Lean elaboration, tactics, monadic errors and runtime panic or IO failure are not modeled; no exception events are emitted. |
-| dafny | unsupported | unsupported | unsupported | unsupported | unsupported | Dafny verification failures, halt and compiled-language exceptions are not modeled; no exception events are emitted. |
-| fstar | unsupported | unsupported | unsupported | unsupported | unsupported | F* effects, exceptions and extracted-code failure behavior are not modeled; no exception events are emitted. |
+| lean | unsupported | unsupported | unsupported | unsupported | unsupported | Named failure applications supply trace evidence. Elaboration and tactic execution remain unknown. |
+| dafny | unsupported | unsupported | unsupported | unsupported | unsupported | Assertions and executable expect clauses supply trace evidence. Verification and compiled outcomes remain unknown. |
+| fstar | unsupported | unsupported | unsupported | unsupported | unsupported | Named failures supply trace evidence. Effects and extracted-code behavior remain unknown. |
 | rocq | unsupported | unsupported | unsupported | unsupported | unsupported | Rocq proof checking and extracted-program failures are not modeled; no exception events are emitted. |
-| whyml | unsupported | unsupported | unsupported | unsupported | unsupported | WhyML raises clauses and verification conditions are not modeled as runtime exception events; no exception events are emitted. |
+| whyml | unsupported | unsupported | unsupported | unsupported | unsupported | Traces distinguish raises clauses from explicit raises. Verification outcomes remain unknown. |
 | tlaplus | unsupported | unsupported | unsupported | unsupported | unsupported | TLA+ specifications do not establish runtime exception behavior; no exception events are emitted. |
 | tamarin | unsupported | unsupported | unsupported | unsupported | unsupported | Tamarin trace semantics and proof search do not establish runtime exceptions; no exception events are emitted. |
 | proverif | unsupported | unsupported | unsupported | unsupported | unsupported | ProVerif process blocking and verification results do not establish runtime exceptions; no exception events are emitted. |
@@ -175,7 +247,7 @@ exception dispatch or cleanup ordering.
 | objc | partial | partial | partial | partial | not_applicable | @throw/@catch/@finally are retained; ARC cleanup and Objective-C++ exception interoperability are not inferred. |
 | kotlin | partial | partial | partial | partial | unsupported | Throw expressions are retained; @Throws, resource use and coroutine cancellation effects are not inferred. |
 | dart | partial | partial | partial | partial | not_applicable | Throw/rethrow and on-only handlers are retained; futures, zones and async cleanup are incomplete. |
-| move | partial | not_applicable | not_applicable | not_applicable | not_applicable | abort syntax is retained; transaction rollback and returned Result-like values are not inferred. |
+| move | partial | not_applicable | not_applicable | not_applicable | not_applicable | Traces retain abort and explicit Result failures. Transaction rollback remains unknown. |
 | tact | partial | not_applicable | partial | unsupported | not_applicable | Named throws are uncertain; VM exit codes, bounce handling and message-state effects are not resolved. |
 | func | partial | not_applicable | partial | unsupported | not_applicable | Try/catch syntax and uncertain throw calls are retained; VM stack restoration and exit codes are not inferred. |
 | sway | partial | not_applicable | not_applicable | unsupported | not_applicable | Named revert/assert candidates are uncertain; contract rollback and external call failure are not inferred. |
@@ -183,7 +255,7 @@ exception dispatch or cleanup ordering.
 | proto | not_applicable | not_applicable | not_applicable | not_applicable | not_applicable | This frontend describes schemas; RPC implementation failures are outside the input. |
 | thrift | partial | partial | not_applicable | not_applicable | partial | Declared exceptions describe the RPC contract, not implementation throws or runtime handling. |
 | graphql | not_applicable | not_applicable | not_applicable | not_applicable | not_applicable | This frontend describes schemas; resolver exceptions and null propagation are outside the input. |
-| sql | unsupported | unsupported | unsupported | unsupported | unsupported | PL/pgSQL RAISE bodies produce syntax diagnostics; dialect-specific handlers and transactional effects remain unsupported. |
+| sql | unsupported | unsupported | unsupported | unsupported | unsupported | PL/pgSQL RAISE candidates can accompany syntax diagnostics. Handler selection and transactional effects remain unknown. |
 
 ## Findings and remediation
 

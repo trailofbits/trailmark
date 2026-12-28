@@ -247,6 +247,32 @@ def dump_snapshot(
     }
 
 
+def _upgrade_error_evidence(value: object) -> object:
+    """Accept the earlier format-2 facts without modifying the supplied snapshot."""
+    if not isinstance(value, dict) or "signals" in value:
+        return value
+    if not isinstance(value.get("exits"), list) or value.get("language") not in (
+        "go",
+        "java",
+        "php",
+    ):
+        return value
+    exits = [
+        {"protected_region": None, "body": None, "match": "typed", **item}
+        if isinstance(item, dict)
+        else item
+        for item in value["exits"]
+    ]
+    return {
+        "signals": [],
+        "execution": "call",
+        "awaited": [],
+        "protected_calls": [],
+        **value,
+        "exits": exits,
+    }
+
+
 def load_snapshot(snapshot: dict[str, object], *, verify_sources: bool) -> CodeGraph:
     try:
         if not isinstance(snapshot, dict) or set(snapshot) != {
@@ -270,7 +296,14 @@ def load_snapshot(snapshot: dict[str, object], *, verify_sources: bool) -> CodeG
         # Earlier format-2 snapshots predate the optional error-tracing evidence.
         graph_data = snapshot["graph"]
         if isinstance(graph_data, dict):
-            graph_data = {"error_evidence": {}, **graph_data}
+            evidence = graph_data.get("error_evidence", {})
+            if isinstance(evidence, dict):
+                graph_data = {
+                    **graph_data,
+                    "error_evidence": {
+                        key: _upgrade_error_evidence(facts) for key, facts in evidence.items()
+                    },
+                }
         graph = _decode(graph_data, CodeGraph, "graph")
         _validate_graph(graph)
         if snapshot["unresolved_relationships"] != _encode(graph.unresolved_relationships()):
@@ -327,8 +360,19 @@ def _validate_graph(graph: CodeGraph) -> None:
             unit.origin == NodeOrigin.SOURCE
             or (
                 unit.origin == NodeOrigin.SYNTHETIC
-                and facts.language == "php"
-                and dict(unit.attributes).get("php_execution_kind") in {"script", "template"}
+                and (
+                    (
+                        facts.language == "php"
+                        and dict(unit.attributes).get("php_execution_kind")
+                        in {"script", "template"}
+                    )
+                    or (
+                        facts.language == "masm"
+                        and dict(unit.attributes).get("masm_role") == "program"
+                    )
+                    or (facts.language == "circom" and unit.name == "main")
+                    or facts.language == "rego"
+                )
             )
         ):
             raise ValueError("Unknown source owner for error evidence")
@@ -336,7 +380,11 @@ def _validate_graph(graph: CodeGraph) -> None:
         for use in facts.uses:
             locations.extend((use.call, use.location, use.check))
         for end in facts.exits:
-            locations.extend((end.block, end.location))
+            locations.extend((end.block, end.location, end.protected_region, end.body))
+        locations.extend(s.location for s in facts.signals)
+        locations.extend(facts.awaited)
+        for call, target in facts.protected_calls:
+            locations.extend((call, target))
         for signal in facts.diagnostics:
             locations.extend((signal.location, signal.registration, signal.callback))
         if any(loc and loc.file_path != unit.location.file_path for loc in locations):

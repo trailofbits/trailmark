@@ -121,12 +121,16 @@ implicit execution and binary exception flow. These are frontend capability
 profiles, not a completeness certificate for the input. Unknown imported languages
 stay unverified. JSON exports retain these profiles alongside nonempty events.
 
-`CodeGraph.error_evidence` maps source owners to frozen facts about Go result
-positions, handler exits and PHP diagnostics. Format-2 snapshots preserve these
-facts. Older snapshots without them load with a coverage gap. A fresh parse
+`CodeGraph.error_evidence` maps source owners to frozen facts about error
+results and their uses, handler exits, PHP diagnostics, suspension points,
+protected calls and other language-specific failure signals. Format-2 snapshots
+preserve these facts. Older snapshots without them load with a coverage gap. A fresh parse
 supplies the missing evidence. `CodeGraph.error_trace()` and
 `GraphStore.error_trace()` return a frozen `ErrorTrace` or `None` for a missing
 ID. The query derives paths on demand and leaves ordinary call edges unchanged.
+For binary nodes it uses observed calls and symbol names. The `address` on
+each step records a binary call site when available. Schema contracts and
+proof obligations end at their source declarations.
 
 ## Node kinds
 

@@ -111,9 +111,9 @@
       "events": "partial",
       "handlers": "not_applicable",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "cairo",
-      "notes": "Named panic candidates are uncertain; result effects and transaction rollback are not inferred.",
+      "notes": "Panic candidates are uncertain. Result traces cover explicit failures and omit transaction rollback.",
       "type_hints": "not_applicable"
     }
   ],

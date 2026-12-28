@@ -577,6 +577,8 @@ def test_historical_supporting_evidence_remains_inactive_after_reload(
         graph.source_digests.pop(str(supporting))
         graph.nodes.pop("guard")
         graph.nodes.pop("guard:validator")
+        graph.error_evidence.pop("guard")
+        graph.error_evidence.pop("guard:validator")
         graph.parameter_bindings.pop("guard:validator")
         graph.edges = [
             edge

@@ -196,7 +196,7 @@
       "events": "partial",
       "handlers": "partial",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "objc",
       "notes": "@throw/@catch/@finally are retained; ARC cleanup and Objective-C++ exception interoperability are not inferred.",
       "type_hints": "partial"

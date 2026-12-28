@@ -177,7 +177,7 @@
       "events": "partial",
       "handlers": "partial",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "erlang",
       "notes": "Exception classes and after syntax are retained; process exit signals and catch dispatch are not resolved.",
       "type_hints": "partial"

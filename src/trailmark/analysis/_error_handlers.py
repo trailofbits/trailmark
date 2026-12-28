@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
+from trailmark.analysis._python_exceptions import _BUILTIN_EXCEPTIONS
 from trailmark.models.edges import EdgeConfidence, EdgeKind
 from trailmark.models.error_trace import ErrorEvidence, ErrorStep
 from trailmark.models.exceptions import ExceptionEvent, ExceptionEventKind
@@ -41,6 +43,77 @@ _PHP = {
     "arithmeticerror": "error",
     "divisionbyzeroerror": "arithmeticerror",
     "parseerror": "error",
+}
+_PYTHON = {
+    **dict.fromkeys(_BUILTIN_EXCEPTIONS - {"BaseException", "ExceptionGroup"}, "Exception"),
+    **dict.fromkeys(
+        ["Exception", "BaseExceptionGroup", "KeyboardInterrupt", "SystemExit", "GeneratorExit"],
+        "BaseException",
+    ),
+    **dict.fromkeys(
+        ["OverflowError", "FloatingPointError", "ZeroDivisionError"], "ArithmeticError"
+    ),
+    **dict.fromkeys(["IndexError", "KeyError"], "LookupError"),
+    **dict.fromkeys(
+        ["NotImplementedError", "RecursionError", "PythonFinalizationError"], "RuntimeError"
+    ),
+    **dict.fromkeys(
+        ["UnicodeDecodeError", "UnicodeEncodeError", "UnicodeTranslateError"], "UnicodeError"
+    ),
+    **dict.fromkeys(
+        [name for name in _BUILTIN_EXCEPTIONS if name.endswith("Warning") and name != "Warning"],
+        "Warning",
+    ),
+    **dict.fromkeys(
+        [
+            "BlockingIOError",
+            "ChildProcessError",
+            "ConnectionError",
+            "FileExistsError",
+            "FileNotFoundError",
+            "InterruptedError",
+            "IsADirectoryError",
+            "NotADirectoryError",
+            "PermissionError",
+            "ProcessLookupError",
+            "TimeoutError",
+        ],
+        "OSError",
+    ),
+    **dict.fromkeys(
+        [
+            "BrokenPipeError",
+            "ConnectionAbortedError",
+            "ConnectionRefusedError",
+            "ConnectionResetError",
+        ],
+        "ConnectionError",
+    ),
+    "UnicodeError": "ValueError",
+    "IndentationError": "SyntaxError",
+    "TabError": "IndentationError",
+    "ModuleNotFoundError": "ImportError",
+    "UnboundLocalError": "NameError",
+}
+_RUBY = {
+    "StandardError": "Exception",
+    "RuntimeError": "StandardError",
+    "ArgumentError": "StandardError",
+    "TypeError": "StandardError",
+    "NameError": "StandardError",
+    "NoMethodError": "NameError",
+    "IOError": "StandardError",
+    "SystemExit": "Exception",
+}
+_HIERARCHIES = {
+    "java": (_JAVA, "Throwable"),
+    "kotlin": (_JAVA, "Throwable"),
+    "php": (_PHP, "throwable"),
+    "python": (_PYTHON, "BaseException"),
+    "ruby": (_RUBY, "Exception"),
+    "c_sharp": ({}, "Exception"),
+    "vb": ({}, "exception"),
+    "dart": ({}, "Object"),
 }
 
 
@@ -97,14 +170,41 @@ def _name(facts: ErrorEvidence, name: str) -> str:
 
 
 def thrown_type(facts: ErrorEvidence, event: ExceptionEvent) -> str | None:
+    expression = event.expression or ""
+    if facts.language == "erlang":
+        return expression.partition("(")[0].strip().removeprefix("erlang:") or None
+    if facts.language == "ruby":
+        operand = re.match(r"(?:Kernel\.)?(?:raise|fail)(?:\s*\(\s*|\s+)(.*)", expression)
+        if operand:
+            value = operand[1]
+            if value.startswith(("'", '"')):
+                return "RuntimeError"
+            constant = re.match(r"([A-Z]\w*(?:::[A-Z]\w*)*)(?:\.new\b|\s*[,)]|$)", value)
+            if constant:
+                return constant[1]
     return _name(facts, event.types[0].name) if len(event.types) == 1 else None
 
 
 def _key(name: str, language: str) -> str:
     if language == "php":
         return name.replace(".", "\\").lower()
+    if language == "python":
+        name = name.removeprefix("builtins.")
+        return "OSError" if name in {"EnvironmentError", "IOError", "WindowsError"} else name
+    if language == "c_sharp":
+        return name.removeprefix("System.")
+    if language == "vb":
+        return name.lower().removeprefix("system.")
+    if language == "erlang":
+        return name.rstrip(":")
+    if language == "kotlin":
+        name = name.removeprefix("kotlin.")
     prefix, _, simple = name.rpartition(".")
-    if prefix in {"java.lang", "java.io", "java.sql"} and simple in _JAVA.keys() | {"Throwable"}:
+    if (
+        language in {"java", "kotlin"}
+        and prefix in {"java.lang", "java.io", "java.sql"}
+        and simple in _JAVA.keys() | {"Throwable"}
+    ):
         return simple
     return name
 
@@ -114,8 +214,7 @@ class Handlers:
         self.graph = graph
         self.language = language
         self.bases: dict[str, set[str]] = defaultdict(set)
-        self.builtins = _PHP if language == "php" else _JAVA
-        self.root = "throwable" if language == "php" else "Throwable"
+        self.builtins, self.root = _HIERARCHIES.get(language, ({}, None))
         for edge in graph.edges:
             if edge.kind != EdgeKind.INHERITS or edge.source_id not in graph.error_evidence:
                 continue
@@ -134,6 +233,8 @@ class Handlers:
         if not actual:
             return None
         current = _key(actual, self.language)
+        if self.language == "erlang":
+            return current == wanted if wanted in {"throw", "exit", "error"} else None
         seen = set()
         while current not in seen:
             if current == wanted:
@@ -198,10 +299,21 @@ class Handlers:
     def _dispatch(self, owner: str, flow: Flow, clauses: list[ExceptionEvent]) -> Iterator[Flow]:
         facts = self.graph.error_evidence[owner]
         for clause in clauses:
-            matches = [self._match(flow.error_type, _name(facts, t.name)) for t in clause.types]
-            if matches and all(match is False for match in matches):
+            end = next((e for e in facts.exits if e.block == clause.location), None)
+            mode = end.match if end else "typed"
+            names = [_name(facts, t.name) for t in clause.types]
+            if not names and self.language == "ruby":
+                names = ["StandardError"]
+            if not names and self.language == "erlang":
+                names = ["throw"]
+            matches = [self._match(flow.error_type, name) for name in names]
+            if (
+                mode in {"typed", "filtered"}
+                and matches
+                and all(match is False for match in matches)
+            ):
                 continue
-            known = True in matches
+            known = mode == "all" or (mode == "typed" and True in matches)
             confidence = EdgeConfidence.INFERRED if known else EdgeConfidence.UNCERTAIN
             caught = flow.step(
                 owner, clause.location, "catch", confidence, expression=clause.expression
@@ -216,17 +328,36 @@ class Handlers:
 
     def unwind(self, owner: str, location: SourceLocation, flow: Flow) -> Iterator[Flow]:
         """Use a stack of lazy iterators so the path limit also bounds ambiguous matches."""
+        if self.language in {"sql", "fstar", "whyml"}:
+            for end in self.graph.error_evidence[owner].exits:
+                if end.protected_region and _contains(end.protected_region, location):
+                    yield replace(
+                        flow.step(owner, end.location, "possible_catch", EdgeConfidence.UNCERTAIN),
+                        outcome="unknown_handler",
+                    )
+                    return
         groups: dict[SourceLocation, list[ExceptionEvent]] = defaultdict(list)
+        exits = {e.block: e for e in self.graph.error_evidence[owner].exits}
         for event in self.graph.nodes[owner].exception_events:
-            if event.protected_region:
-                groups[event.protected_region].append(event)
+            if event.kind not in {ExceptionEventKind.HANDLER, ExceptionEventKind.CLEANUP}:
+                continue
+            end = exits.get(event.location)
+            region = event.protected_region or (end.protected_region if end else None)
+            if region and (end or self.language in {"java", "php"}):
+                groups[region].append(event)
         frames = []
         for region, events in groups.items():
             catches = [e for e in events if e.kind == ExceptionEventKind.HANDLER]
             cleanup = next((e for e in events if e.kind == ExceptionEventKind.CLEANUP), None)
             if _contains(region, location):
                 frames.append((region, catches, cleanup))
-            elif cleanup and any(_contains(e.location, location) for e in catches):
+            elif cleanup and (
+                any(_contains(e.location, location) for e in catches)
+                or any(
+                    (end := exits.get(e.location)) and end.body and _contains(end.body, location)
+                    for e in events
+                )
+            ):
                 frames.append((region, [], cleanup))
         frames.sort(key=lambda item: (item[0].start_line, item[0].start_col or 0), reverse=True)
         stack = [iter((flow,))]

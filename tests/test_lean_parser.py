@@ -706,5 +706,6 @@ def test_exception_support_is_explicit(tmp_path: Path) -> None:
     graph = _parse(tmp_path, 'def fail : IO Unit := throw (IO.userError "failed")\n')
     profile = QueryEngine.from_graph(graph).exception_support()[0]
     assert profile["events"] == "unsupported"
-    assert "no exception events are emitted" in profile["notes"]
+    assert "Named failure applications" in profile["notes"]
+    assert profile["interprocedural_propagation"] == "partial"
     assert not any(n.exception_events for n in graph.nodes.values())

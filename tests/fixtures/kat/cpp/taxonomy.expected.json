@@ -150,9 +150,9 @@
       "events": "partial",
       "handlers": "partial",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "cpp",
-      "notes": "Catch syntax is retained; implicit RAII cleanup, constructor failure, noexcept and ABI dispatch are not inferred.",
+      "notes": "Simple noexcept boundaries are recognized. Implicit RAII cleanup, constructor failure and ABI dispatch remain unknown.",
       "type_hints": "partial"
     }
   ],

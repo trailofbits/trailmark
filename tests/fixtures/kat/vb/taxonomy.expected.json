@@ -45,7 +45,7 @@
       "events": "partial",
       "handlers": "partial",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "vb",
       "notes": "Structured handlers are retained; legacy On Error/Resume and disposal effects are not modeled.",
       "type_hints": "partial"

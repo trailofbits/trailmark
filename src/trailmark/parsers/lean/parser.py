@@ -13,7 +13,6 @@ from tree_sitter_language_pack import get_language
 from trailmark.models.edges import CodeEdge, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import Attribute, CodeUnit, NodeKind
-from trailmark.parsers._call_sites import collect_call_sites
 from trailmark.parsers._common import (
     add_contains_edge,
     add_module_node,
@@ -22,6 +21,7 @@ from trailmark.parsers._common import (
     node_text,
     parse_directory,
 )
+from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._simple import first_child_type
 from trailmark.parsers.lean._resolution import link_symbols
 from trailmark.parsers.lean._syntax import (
@@ -279,7 +279,7 @@ class LeanParser:
         elif trailing := _after_namespace(root, source):
             # The damaged prefix may have lost one or more end commands.
             _Extractor(graph, module, file_path).declaration(trailing)
-        collect_call_sites(root, file_path, graph, source=source)
+        collect_source_evidence(root, file_path, graph, source=source)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:

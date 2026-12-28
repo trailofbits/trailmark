@@ -43,9 +43,9 @@
       "events": "partial",
       "handlers": "not_applicable",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "move",
-      "notes": "abort syntax is retained; transaction rollback and returned Result-like values are not inferred.",
+      "notes": "Traces retain abort and explicit Result failures. Transaction rollback remains unknown.",
       "type_hints": "not_applicable"
     }
   ],

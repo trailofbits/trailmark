@@ -55,7 +55,7 @@
       "implicit_execution": "unsupported",
       "interprocedural_propagation": "unsupported",
       "language": "sql",
-      "notes": "PL/pgSQL RAISE bodies produce syntax diagnostics; dialect-specific handlers and transactional effects remain unsupported.",
+      "notes": "PL/pgSQL RAISE candidates can accompany syntax diagnostics. Handler selection and transactional effects remain unknown.",
       "type_hints": "unsupported"
     }
   ],

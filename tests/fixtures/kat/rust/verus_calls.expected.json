@@ -93,7 +93,7 @@
       "events": "partial",
       "handlers": "unsupported",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "rust",
       "notes": "The ? operator propagates values; panic candidates do not establish unwind versus abort, Drop or FFI behavior. Embedded Verus macro bodies and unmodeled closures or async blocks are omitted from events.",
       "type_hints": "not_applicable"

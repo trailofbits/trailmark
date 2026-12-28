@@ -67,7 +67,7 @@ Parses `PATH` and prints the graph. `--summary`, `--complexity`, `--call-structu
 | `--complexity N`, `-c N` | One line per function with cyclomatic complexity &ge; `N`: ID, complexity, and `file:line` |
 | `--call-structure` | JSON from [`QueryEngine.call_structure()`](python-api.md#call-structure) with complexity, caller and callee counts, recursive groups, and module cycles |
 | `--resolution` | Call-resolution report as JSON; see [Call resolution](call-resolution.md) |
-| `--error-trace NAME` | Follow failures from one function through its callers as JSON. See [Error tracing](exceptions.md#tracing-errors-through-callers). |
+| `--error-trace NAME` | Trace failures from a declaration through its callers as JSON. See [Error tracing](exceptions.md#tracing-errors-through-callers). |
 | `--snapshot` | Complete reloadable analysis as compact JSON, including annotations, call sites and source provenance |
 | `--preanalysis` | Populate preanalysis annotations and named subgraphs before producing the result |
 | `--json` | With `--summary`, the same object as `QueryEngine.summary()` as JSON (v0.7+). Graph, call structure, and resolution output already use JSON |
@@ -99,7 +99,8 @@ call sites remain unresolved before interpreting the results.
 
 Use `--max-depth` (0–32, default 8) and `--max-paths` (positive, default 100)
 only with `--error-trace`. Depth zero includes local handlers. Check `gaps` and
-`truncated` before drawing conclusions about the callers.
+`truncated` before drawing conclusions about the callers. A schema field or
+proof goal can report a local contract without any caller steps.
 
 The JSON graph contains nodes, edges, subgraphs, a summary, and the
 `trailmark_version` and `schema_version` export provenance fields (v0.7+).
@@ -115,6 +116,7 @@ trailmark analyze --language auto path/to/project > graph.json
 trailmark analyze --complexity 10 path/to/project
 trailmark analyze --call-structure src > calls.json
 trailmark analyze --language java --error-trace Parser.read --max-depth 4 src
+trailmark analyze --language rust --error-trace decode --max-paths 20 src
 trailmark analyze --language rust --resolution path/to/project
 trailmark analyze -l auto --preanalysis --snapshot path/to/project > analysis.json
 ```

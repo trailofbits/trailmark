@@ -91,6 +91,7 @@ def _theory(graph: CodeGraph, component: set[str], root: str) -> None:
         )
     for ident in redirects:
         del graph.nodes[ident]
+        graph.error_evidence.pop(ident, None)
     graph.edges.extend(
         CodeEdge(ident, root, EdgeKind.IMPORTS, attributes=(("_formal_include_context", True),))
         for ident in component

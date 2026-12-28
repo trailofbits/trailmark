@@ -63,6 +63,7 @@ from trailmark.models.error_trace import (
     ErrorCandidate,
     ErrorEvidence,
     ErrorPath,
+    ErrorSignal,
     ErrorStep,
     ErrorTrace,
 )
@@ -144,6 +145,7 @@ __all__ = [
     "ErrorCandidate",
     "ErrorEvidence",
     "ErrorPath",
+    "ErrorSignal",
     "ErrorStep",
     "ErrorTrace",
     "ExceptionEvent",

@@ -110,7 +110,7 @@
       "events": "partial",
       "handlers": "partial",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "tact",
       "notes": "Named throws are uncertain; VM exit codes, bounce handling and message-state effects are not resolved.",
       "type_hints": "not_applicable"

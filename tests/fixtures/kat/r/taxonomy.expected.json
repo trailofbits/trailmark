@@ -93,9 +93,9 @@
       "events": "partial",
       "handlers": "partial",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "r",
-      "notes": "Named calls are uncertain; restarts, lazy evaluation and handler dispatch are not modeled.",
+      "notes": "Named wrappers are uncertain. Restarts, lazy evaluation and handler effects remain unknown.",
       "type_hints": "not_applicable"
     }
   ],

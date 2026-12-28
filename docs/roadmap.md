@@ -7,9 +7,10 @@ and 13 documented limitations. Its 350 work items include seven shared readiness
 tasks. These are historical audit results, not a claim that the findings are
 fixed or that a stable release is ready. No release version or date is assigned.
 
-[Error tracing](exceptions.md) follows selected Go, Java and PHP failures
-through callers. General runtime dispatch, implicit callbacks beyond simple
-local PHP error handlers, and binary unwinding remain open.
+[Error tracing](exceptions.md) covers all built-in frontends. It follows
+selected runtime failures through callers and reports contracts and proof
+obligations at their declarations. General runtime dispatch, implicit callbacks
+beyond simple PHP and Lua cases, and binary unwinding remain open.
 
 ## Implementation priorities
 

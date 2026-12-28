@@ -155,3 +155,64 @@ probe();
     ]
     assert observed.split() == markers == ["log", "caught", "log"]
     assert [p.outcome for p in trace.paths] == ["continued", "continued", "caught", "continued"]
+
+
+@pytest.mark.parametrize(
+    ("runtime", "filename", "source"),
+    [
+        (
+            "python3",
+            "probe.py",
+            """def fail():
+    raise ValueError()
+def run():
+    try: fail()
+    except Exception: print("caught")
+    finally: print("finally")
+run()
+""",
+        ),
+        (
+            "node",
+            "probe.js",
+            """async function fail() { throw new Error(); }
+async function run() {
+    try { await fail(); }
+    catch (e) { console.log("caught"); }
+    finally { console.log("finally"); }
+}
+run();
+""",
+        ),
+        (
+            "ruby",
+            "probe.rb",
+            """def fail
+  raise "bad"
+end
+def run
+  begin
+    fail()
+  rescue
+    puts("caught")
+  ensure
+    puts("finally")
+  end
+end
+run()
+""",
+        ),
+    ],
+)
+def test_runtime_handler_and_cleanup(
+    tmp_path: Path, runtime: str, filename: str, source: str
+) -> None:
+    path = tmp_path / filename
+    path.write_text(source)
+    observed = _runtime(runtime, filename, cwd=tmp_path).splitlines()
+    graph = parse_file(str(path), strict=True)
+    trace = graph.error_trace("probe:fail")
+    assert trace is not None
+    (route,) = trace.paths
+    cleanup = [s.action for s in route.steps if s.action == "finally"]
+    assert observed == [route.outcome, *cleanup] == ["caught", "finally"]
