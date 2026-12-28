@@ -6,9 +6,19 @@ from pathlib import Path
 
 import pytest
 
+from tests.parse_work import count_work
 from trailmark.models.edges import EdgeKind
 from trailmark.models.nodes import NodeKind
 from trailmark.parse import detect_languages, parse_directory, parse_file, supported_languages
+from trailmark.parsers.sql.parser import _tokens
+
+
+@pytest.mark.mutation_fast
+def test_nested_comment_scan_resumes_after_the_outer_close() -> None:
+    # Bound the scanner itself so a backward step fails before the process timeout.
+    comment = "/* outer /* inner */ still hidden */"
+    tokens, _ = count_work(lambda: list(_tokens(comment + "SELECT")), max_work=1_000)
+    assert tokens == [("SELECT", len(comment), len(comment) + 6)]
 
 
 @pytest.mark.mutation_fast
