@@ -270,6 +270,159 @@ class Other(View):
     }
 
 
+def test_celery_uses_the_binding_at_each_decorator(tmp_path: Path) -> None:
+    source = """
+from celery import shared_task
+saved = shared_task
+@shared_task
+def early(): pass
+@shared_task()
+def later(): pass
+@saved(name="last")
+def last(): pass
+"""
+    before = _engine(tmp_path, **{"tasks.py": source})
+    after = _engine(
+        tmp_path,
+        **{
+            "tasks.py": source.replace(
+                "@shared_task()", "def shared_task(): return lambda f: f\n@shared_task()"
+            )
+        },
+    )
+    assert before.parse_diagnostics() == after.parse_diagnostics() == []
+    assert {e["node_id"]: e["kind"] for e in after.attack_surface()} == {
+        "tasks:early": "third_party",
+        "tasks:last": "third_party",
+    }
+    changes = after.diff_against(before)["entrypoints"]
+    assert [e["id"] for e in changes["removed"]] == ["tasks:later"]
+    assert changes["modified"] == changes["added"] == []
+
+
+def test_local_decorators_do_not_imply_celery(tmp_path: Path) -> None:
+    engine = _engine(
+        tmp_path,
+        **{
+            "local.py": """
+def shared_task(f): return f
+@shared_task
+def helper(): pass
+class Queue:
+    def task(self, f): return f
+app = Queue()
+@app.task
+def worker(): pass
+""",
+            "jobs.py": """
+import celery as queue
+from celery import shared_task as job
+@job()
+def first(): pass
+job = lambda f: f
+@job
+def second(): pass
+app = queue.Celery()
+@app.task(bind=True)
+def third(self): pass
+class celery:
+    def shared_task(f): return f
+@celery.shared_task
+def fourth(): pass
+""",
+        },
+    )
+    assert engine.parse_diagnostics() == []
+    assert {entry["node_id"] for entry in engine.attack_surface()} == {"jobs:first", "jobs:third"}
+
+
+def test_conditional_task_decorators_remain_candidates(tmp_path: Path) -> None:
+    engine = _engine(
+        tmp_path,
+        **{
+            "jobs.py": """
+from celery import shared_task as job, Celery
+app = Celery()
+if offline:
+    job = local
+    app = other
+@job
+def first(): pass
+@app.task()
+def second(): pass
+"""
+        },
+    )
+    assert engine.attack_surface() == []
+    assert {
+        (e["node_id"], e["details"]["receiver_binding"], e["location"]["start_line"])
+        for e in engine.entrypoint_candidates()
+        if e["rule"] == "python.decorator"
+    } == {("jobs:first", "ambiguous", 7), ("jobs:second", "ambiguous", 9)}
+
+
+def test_imported_task_receivers_preserve_registration_until_rebound(tmp_path: Path) -> None:
+    engine = _engine(
+        tmp_path,
+        **{
+            "jobs.py": """
+from project.extensions import celery_app
+from project import tasks
+@celery_app.task(name="compute")
+def compute(): pass
+@tasks.task(ignore_result=True)
+def cleanup(): pass
+class Local:
+    def task(self, f): return f
+tasks = Local()
+@tasks.task
+def helper(): pass
+"""
+        },
+    )
+    assert {e["node_id"]: e["kind"] for e in engine.attack_surface()} == {
+        "jobs:compute": "third_party",
+        "jobs:cleanup": "third_party",
+    }
+
+
+def test_task_member_replacement_follows_aliases_and_distinct_instances(tmp_path: Path) -> None:
+    engine = _engine(
+        tmp_path,
+        **{
+            "local.py": """
+from celery import Celery
+app = Celery()
+other = Celery()
+alias = app
+saved = app.task
+alias.task = lambda f: f
+@app.task
+def helper(): pass
+@other.task
+def independent(): pass
+@saved
+def captured(): pass
+""",
+            "imported.py": """
+from project import tasks
+@tasks.task
+def original(): pass
+alias = tasks
+alias.task = lambda f: f
+@tasks.task
+def replacement(): pass
+""",
+        },
+    )
+    assert engine.parse_diagnostics() == []
+    assert {e["node_id"] for e in engine.attack_surface()} == {
+        "imported:original",
+        "local:independent",
+        "local:captured",
+    }
+
+
 def test_laravel_facade_bound_controller_callbacks_and_symfony_routes(tmp_path: Path) -> None:
     engine = _engine(
         tmp_path,
