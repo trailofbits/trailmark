@@ -59,6 +59,13 @@ from trailmark.models.constraints import (
 )
 from trailmark.models.diagnostics import ParseDiagnostic
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
+from trailmark.models.error_trace import (
+    ErrorCandidate,
+    ErrorEvidence,
+    ErrorPath,
+    ErrorStep,
+    ErrorTrace,
+)
 from trailmark.models.exception_support import ExceptionSupport, ExceptionSupportStatus
 from trailmark.models.exceptions import ExceptionEvent, ExceptionEventKind
 from trailmark.models.graph import CodeGraph
@@ -134,6 +141,11 @@ __all__ = [
     "EdgeKind",
     "EntrypointKind",
     "EntrypointTag",
+    "ErrorCandidate",
+    "ErrorEvidence",
+    "ErrorPath",
+    "ErrorStep",
+    "ErrorTrace",
     "ExceptionEvent",
     "ExceptionEventKind",
     "ExceptionSupport",

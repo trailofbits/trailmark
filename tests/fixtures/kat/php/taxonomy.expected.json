@@ -155,10 +155,10 @@
       "declarations": "not_applicable",
       "events": "partial",
       "handlers": "partial",
-      "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "implicit_execution": "partial",
+      "interprocedural_propagation": "partial",
       "language": "php",
-      "notes": "Exception and Error handlers retain distinct names; magic methods, callbacks and fatal bailouts are not inferred.",
+      "notes": "Traces distinguish Error and Exception and follow simple local diagnostic handlers. Magic methods and ambient registrations remain unknown.",
       "type_hints": "partial"
     }
   ],

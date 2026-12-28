@@ -291,7 +291,8 @@ def test_php_interruption_research_cases_keep_separate_owners_and_failure_branch
         if edge.kind == EdgeKind.CALLS
     )
     support = QueryEngine.from_graph(graph).exception_support()[0]
-    assert support["implicit_execution"] == "unsupported"
+    assert support["implicit_execution"] == "partial"
+    assert support["interprocedural_propagation"] == "partial"
 
 
 @pytest.mark.mutation_fast

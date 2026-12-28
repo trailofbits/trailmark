@@ -58,8 +58,8 @@ _PROFILES = {
     ),
     "php": (
         "PPPPN",
-        "Exception and Error handlers retain distinct names; magic methods, callbacks and "
-        "fatal bailouts are not inferred.",
+        "Traces distinguish Error and Exception and follow simple local diagnostic handlers. "
+        "Magic methods and ambient registrations remain unknown.",
     ),
     "perl": (
         "PNPUN",
@@ -102,8 +102,8 @@ _PROFILES = {
     ),
     "java": (
         "PPPPP",
-        "Declared throws remain separate from direct throws; resource suppression and runtime "
-        "matching are not analyzed.",
+        "Traces follow explicit throws through ordered catches and simple cleanup exits. "
+        "Declarations and implicit resource failures remain separate.",
     ),
     "vb": (
         "PPPPN",
@@ -112,8 +112,8 @@ _PROFILES = {
     ),
     "go": (
         "PNPPN",
-        "panic/recover candidates are uncertain; defer syntax does not prove recovery or "
-        "goroutine propagation. Unmodeled function literals are omitted from events.",
+        "Error results have a separate trace. Panic recovery and goroutine propagation remain "
+        "unknown. Unmodeled function literals are omitted from events.",
     ),
     "rust": (
         "PNUUN",
@@ -299,5 +299,10 @@ def exception_support_for(language: str) -> ExceptionSupport:
         else ExceptionSupportStatus.UNSUPPORTED
     )
     return ExceptionSupport(
-        canonical, *(_STATUS[flag] for flag in flags), runtime, runtime, runtime, notes
+        canonical,
+        *(_STATUS[flag] for flag in flags),
+        ExceptionSupportStatus.PARTIAL if canonical in {"java", "php"} else runtime,
+        ExceptionSupportStatus.PARTIAL if canonical == "php" else runtime,
+        runtime,
+        notes,
     )

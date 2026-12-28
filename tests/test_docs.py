@@ -1046,6 +1046,13 @@ def test_exception_evidence_contract_is_documented() -> None:
     assert "`exception_events(name)`" in guide
     assert "`exception_events`" in _flat("docs/python-api.md")
     assert "`exception_support()`" in _flat("docs/python-api.md")
+    assert "`error_trace(name)`" in _flat("README.md")
+    assert "error_trace(name, *, max_depth=8, max_paths=100)" in _flat("docs/python-api.md")
+    assert "--error-trace NAME" in _flat("docs/cli.md")
+    assert "CodeGraph.error_evidence" in guide
+    trace = _flat("docs/exceptions.md")
+    for term in ("graph_boundary", "possible_bypass", "ambient", "trigger_error", "fmt.Errorf"):
+        assert term in trace
     for document in ("docs/cli.md", "docs/python-api.md"):
         assert "`exception_support` for identified frontend languages" in _flat(document)
         assert "nonempty node `exception_events`" in _flat(document)

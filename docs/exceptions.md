@@ -63,6 +63,62 @@ Structural diffs compare event kind, syntax, operand, type hints, confidence and
 presence of a protected region. Relocating source alone does not change events.
 Missing node queries return an empty list; unknown frontend profiles are unverified.
 
+## Tracing errors through callers
+
+Start at a function that returns an error, throws, or emits a diagnostic.
+The query follows that function's own failure sites toward its callers.
+
+```python
+trace = engine.error_trace("Parser.read", max_depth=8, max_paths=100)
+for path in trace.get("paths", []):
+    for step in path["steps"]:
+        print(step["node_id"], step["location"]["start_line"], step["action"])
+    print(path["outcome"])
+```
+
+The CLI returns the same JSON with `trailmark analyze --error-trace Parser.read src`.
+Each path indexes `origins` from zero and includes the original failure as its
+first step. Caller steps carry a `call_site_id` when available. For example,
+if a caller invokes `read()` twice and catches only the first call, the trace
+can show both a `caught` path and a `graph_boundary` path. A boundary means the
+graph has no observed caller to follow. External callers may still exist.
+
+Check `candidates` for unresolved calls and `gaps` for missing evidence.
+The query follows bound calls at their recorded confidence. An uncertain
+catch can produce both a handler path and a `possible_bypass` path.
+The default limits are eight caller transitions (allowed range 0–32)
+and 100 paths (positive integer). Depth zero still evaluates local handlers.
+The path limit also bounds the separate candidate list. Cycles and exhausted
+budgets set `truncated`. An empty report for an unknown
+node is `{}`. Unsupported frontends and older snapshots without trace evidence
+report `unsupported_or_missing_error_evidence`.
+
+- **Go** uses zero-based result positions declared as `error`. A nonliteral
+  result may be nil at runtime. The trace follows direct returns, simple local
+  assignments, nil checks, named results and sequential `fmt.Errorf` formats
+  with a [wrapping verb](https://pkg.go.dev/fmt#Errorf). A check alone cannot
+  establish recovery. Look for a later forward, wrap, replacement or consumption.
+  Reassignment, aliases and complex control flow can leave a use unknown.
+  Discarded results, goroutines and deferred calls end the path separately.
+  Panic and recover remain outside this result analysis.
+- **Java and PHP** use ordered catches, explicit type hints, known inheritance,
+  and a limited set of built-in exception families. The trace follows simple
+  rethrows, replacement throws and returns through enclosing cleanup. A throw
+  inside a catch skips its siblings. Complex exits produce a gap. A Java
+  `throws` declaration alone cannot start a trace. Implicit resource cleanup
+  and suppression remain outside the analysis.
+- **PHP** treats [`trigger_error`](https://www.php.net/manual/en/function.trigger-error.php)
+  and its alias `user_error` as diagnostics. The default severity is
+  `E_USER_NOTICE`. Each diagnostic records the call expression and `severity`.
+  A warning can resume execution or enter a locally registered
+  [error handler](https://www.php.net/manual/en/function.set-error-handler.php).
+  The trace recognizes simple closures, named functions, constant masks and
+  restoration in the same owner. Returning false delegates to the default
+  handler. The standard `E_USER_ERROR` outcome is termination, and passing that
+  level is deprecated since PHP 8.4. Only a callback throw starts exception
+  unwinding here. Unknown ambient registrations leave a gap alongside the
+  standard outcome. The trace does not follow registration changes across calls.
+
 ## Frontend matrix
 
 Every cell is a capability disposition: `partial` means reviewed cases exist,
@@ -70,8 +126,10 @@ Every cell is a capability disposition: `partial` means reviewed cases exist,
 `not_applicable` means it is outside this frontend's source model. No row claims
 complete language support. `unverified` is reserved for unknown/imported languages.
 
-Interprocedural exception propagation, implicit execution triggered by failure,
-and binary exception-flow recovery are unsupported for runtime-language inputs.
+Java and PHP report partial interprocedural exception propagation. PHP also
+reports partial implicit execution for local diagnostic callbacks. Go error
+results are independent of exception propagation. Other runtime frontends
+retain their syntax-only limits. Binary exception-flow recovery remains unsupported.
 For Proto, GraphQL and Thrift those three dimensions are not applicable to their
 schema-only source inputs; generated implementations require separate analysis.
 An ordinary deferred call edge elsewhere in Trailmark does not establish runtime
@@ -83,7 +141,7 @@ exception dispatch or cleanup ordering.
 | r | partial | not_applicable | partial | partial | not_applicable | Named calls are uncertain; restarts, lazy evaluation and handler dispatch are not modeled. |
 | javascript | partial | partial | partial | partial | not_applicable | Arbitrary thrown values remain unknown; promise failures and coercion callbacks are not inferred. |
 | typescript | partial | partial | partial | partial | not_applicable | Catch binding annotations are not handler filters; disposal and promise effects are not inferred. |
-| php | partial | partial | partial | partial | not_applicable | Exception and Error handlers retain distinct names; magic methods, callbacks and fatal bailouts are not inferred. |
+| php | partial | partial | partial | partial | not_applicable | Traces distinguish Error and Exception and follow simple local diagnostic handlers. Magic methods and ambient registrations remain unknown. |
 | perl | partial | not_applicable | partial | unsupported | not_applicable | die calls are uncertain; eval syntax does not model $@, destructor timing or string-generated code. |
 | ruby | partial | partial | partial | partial | not_applicable | raise/catch/throw calls can be overridden; retry, nonlocal targets and coercion effects are not resolved. Unmodeled blocks are omitted from events. |
 | lua | partial | not_applicable | partial | unsupported | not_applicable | Protected-call and error candidates can be shadowed; closing and GC metamethods are not inferred. |
@@ -92,9 +150,9 @@ exception dispatch or cleanup ordering.
 | cpp | partial | partial | partial | unsupported | partial | Catch syntax is retained; implicit RAII cleanup, constructor failure, noexcept and ABI dispatch are not inferred. |
 | c_sharp | partial | partial | partial | partial | not_applicable | Filters remain syntax; disposal, async effects and runtime filter order are not analyzed. |
 | powershell | partial | not_applicable | partial | partial | not_applicable | Explicit throw/catch/finally are retained; nonterminating errors and preference-dependent behavior are not inferred. |
-| java | partial | partial | partial | partial | partial | Declared throws remain separate from direct throws; resource suppression and runtime matching are not analyzed. |
+| java | partial | partial | partial | partial | partial | Traces follow explicit throws through ordered catches and simple cleanup exits. Declarations and implicit resource failures remain separate. |
 | vb | partial | partial | partial | partial | not_applicable | Structured handlers are retained; legacy On Error/Resume and disposal effects are not modeled. |
-| go | partial | not_applicable | partial | partial | not_applicable | panic/recover candidates are uncertain; defer syntax does not prove recovery or goroutine propagation. Unmodeled function literals are omitted from events. |
+| go | partial | not_applicable | partial | partial | not_applicable | Error results have a separate trace. Panic recovery and goroutine propagation remain unknown. Unmodeled function literals are omitted from events. |
 | rust | partial | not_applicable | unsupported | unsupported | not_applicable | The ? operator propagates values; panic candidates do not establish unwind versus abort, Drop or FFI behavior. Embedded Verus macro bodies and unmodeled closures or async blocks are omitted from events. |
 | zig | partial | not_applicable | partial | partial | not_applicable | try/catch/defer/errdefer syntax is retained; error-set inference, panic and cleanup guarantees are not analyzed. |
 | solidity | partial | partial | partial | unsupported | not_applicable | Catch regions protect the attempted external call; rollback, low-level return flags and panic matching are not inferred. |
@@ -138,9 +196,9 @@ including schema-only inputs and SQL grammar failure.
 
 The remaining work requires different analysis capabilities:
 
-1. **Runtime dispatch and propagation.** Resolve thrown values, exception
-   inheritance, handler ordering, filters, exception groups and rethrows across
-   calls. Add compiler/runtime differential tests before claiming this support.
+1. **Runtime dispatch and propagation.** Extend static traces to resolve dynamic
+   values, complete type hierarchies, filters and exception groups. Compare
+   each extension with compiler or runtime evidence.
 2. **Implicit execution and interrupted invariants.** Recover callback,
    destructor, resource-disposal and coercion execution with provenance and
    conservative uncertainty. Include mutation during callbacks, partially built

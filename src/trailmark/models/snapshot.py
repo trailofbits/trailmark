@@ -267,7 +267,11 @@ def load_snapshot(snapshot: dict[str, object], *, verify_sources: bool) -> CodeG
             raise ValueError("Unsupported analysis snapshot format/version")
         if snapshot["trailmark_version"] != __version__:
             raise ValueError("Snapshot was produced by an incompatible Trailmark version")
-        graph = _decode(snapshot["graph"], CodeGraph, "graph")
+        # Earlier format-2 snapshots predate the optional error-tracing evidence.
+        graph_data = snapshot["graph"]
+        if isinstance(graph_data, dict):
+            graph_data = {"error_evidence": {}, **graph_data}
+        graph = _decode(graph_data, CodeGraph, "graph")
         _validate_graph(graph)
         if snapshot["unresolved_relationships"] != _encode(graph.unresolved_relationships()):
             raise ValueError("Unresolved relationship inventory does not match the graph")
@@ -317,6 +321,26 @@ def load_snapshot(snapshot: dict[str, object], *, verify_sources: bool) -> CodeG
 
 
 def _validate_graph(graph: CodeGraph) -> None:
+    for owner, facts in graph.error_evidence.items():
+        unit = graph.nodes.get(owner)
+        if unit is None or not (
+            unit.origin == NodeOrigin.SOURCE
+            or (
+                unit.origin == NodeOrigin.SYNTHETIC
+                and facts.language == "php"
+                and dict(unit.attributes).get("php_execution_kind") in {"script", "template"}
+            )
+        ):
+            raise ValueError("Unknown source owner for error evidence")
+        locations: list[SourceLocation | None] = [r.location for r in facts.returns]
+        for use in facts.uses:
+            locations.extend((use.call, use.location, use.check))
+        for end in facts.exits:
+            locations.extend((end.block, end.location))
+        for signal in facts.diagnostics:
+            locations.extend((signal.location, signal.registration, signal.callback))
+        if any(loc and loc.file_path != unit.location.file_path for loc in locations):
+            raise ValueError("Error evidence outside its source file")
     _validate_source_digests(graph)
     _validate_parameter_bindings(graph)
     _validate_call_sites(graph)

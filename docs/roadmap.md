@@ -7,9 +7,9 @@ and 13 documented limitations. Its 350 work items include seven shared readiness
 tasks. These are historical audit results, not a claim that the findings are
 fixed or that a stable release is ready. No release version or date is assigned.
 
-The exception feature retains syntax evidence and publishes frontend limits;
-see [exceptions.md](exceptions.md). It does not recover runtime dispatch,
-interprocedural propagation, implicit callbacks, or binary unwinding.
+[Error tracing](exceptions.md) follows selected Go, Java and PHP failures
+through callers. General runtime dispatch, implicit callbacks beyond simple
+local PHP error handlers, and binary unwinding remain open.
 
 ## Implementation priorities
 

@@ -106,6 +106,8 @@ print(engine.module_cycles())
   summarize callers and wrappers under explicit assumptions.
 - [**Inspect exceptions**](https://github.com/trailofbits/trailmark/blob/main/docs/exceptions.md).
   Query throws, handlers, and cleanup with source locations.
+  Trace Go error returns, Java and PHP exceptions, and PHP diagnostics through callers
+  with `error_trace(name)` or `trailmark analyze --error-trace NAME PATH`.
 - [**Connect external evidence**](https://github.com/trailofbits/trailmark/blob/main/docs/links.md).
   Declare RPC, FFI, and subprocess links or import
   an external call graph.

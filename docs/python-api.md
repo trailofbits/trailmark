@@ -243,7 +243,8 @@ to inspect available source occurrences and their bindings.
 | `complexity_hotspots(threshold=10)` | Functions with cyclomatic complexity &ge; `threshold` |
 | `functions_that_raise(exception_name)` | Functions whose parser-detected exception types include `exception_name` |
 | `exception_events(name)` | Source-located throws, rethrows, handlers, cleanup and throwing declarations owned by a node |
-| `exception_support()` | Capability limits for the inspected frontend languages, including unsupported propagation and implicit execution |
+| `exception_support()` | Capability limits for the inspected frontend languages, including propagation and implicit execution |
+| `error_trace(name, *, max_depth=8, max_paths=100)` | [Trace failures through callers](exceptions.md#tracing-errors-through-callers) with source locations, outcomes, confidence and gaps. Missing nodes return `{}`. |
 | `summary()` | Total nodes; function, class, and proxy counts; call-edge count; dependencies; entrypoint count; selected languages and inspected source-file counts |
 | `parse_diagnostics()` | Grammar errors and explicitly unsupported constructs, with language, grammar, source span, kind and message |
 | `unresolved_relationships()` | Raw edges excluded from the index, with missing-endpoint flags, source locations, and reasons |

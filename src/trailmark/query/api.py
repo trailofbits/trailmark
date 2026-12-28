@@ -410,6 +410,18 @@ class QueryEngine:
             for site in self._store.call_sites(node_id)
         ]
 
+    def error_trace(self, name: str, *, max_depth: int = 8, max_paths: int = 100) -> dict[str, Any]:
+        """Follow explicit failures through bounded, occurrence-specific caller paths."""
+        from trailmark.analysis.error_trace import validate_limits
+        from trailmark.models.snapshot import _encode
+
+        node_id = self._store.find_node_id(name)
+        if node_id is None:
+            validate_limits(max_depth, max_paths)
+            return {}
+        trace = self._store.error_trace(node_id, max_depth=max_depth, max_paths=max_paths)
+        return cast(dict[str, Any], _encode(trace)) if trace is not None else {}
+
     def caller_inventory(self, name: str) -> dict[str, Any]:
         """Inspect caller evidence and unresolved candidates without claiming completeness."""
         from trailmark.models.snapshot import _encode

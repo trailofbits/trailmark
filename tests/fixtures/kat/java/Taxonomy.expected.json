@@ -163,9 +163,9 @@
       "events": "partial",
       "handlers": "partial",
       "implicit_execution": "unsupported",
-      "interprocedural_propagation": "unsupported",
+      "interprocedural_propagation": "partial",
       "language": "java",
-      "notes": "Declared throws remain separate from direct throws; resource suppression and runtime matching are not analyzed.",
+      "notes": "Traces follow explicit throws through ordered catches and simple cleanup exits. Declarations and implicit resource failures remain separate.",
       "type_hints": "partial"
     }
   ],

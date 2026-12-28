@@ -6,6 +6,7 @@ from tree_sitter import Node
 
 from trailmark.models.graph import CodeGraph
 from trailmark.parsers._call_sites import collect_call_sites
+from trailmark.parsers._error_evidence import collect_error_evidence
 from trailmark.parsers._exceptions import collect_exception_events
 
 
@@ -14,3 +15,4 @@ def collect_source_evidence(
 ) -> None:
     collect_exception_events(root, file_path, graph)
     collect_call_sites(root, file_path, graph, source=source)
+    collect_error_evidence(root, file_path, graph)

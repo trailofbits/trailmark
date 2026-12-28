@@ -948,6 +948,7 @@ def test_non_utf8_operands_preserve_original_bytes_without_asserting_text(tmp_pa
     assert bytes.fromhex(site["arguments"][0]["expression_bytes"]) == b'"\xff"'
     assert site["arguments"][0]["expression"] == '"\\xff"'
     assert "source_encoding_unverified" in site["gaps"]
+    assert "undecodable_error_evidence" in engine.error_trace("caller")["gaps"]
     restored = QueryEngine.from_snapshot(engine.to_snapshot())
     assert restored.call_sites("caller") == [site]
     assert (
