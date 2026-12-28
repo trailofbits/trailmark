@@ -18,7 +18,7 @@ from trailmark.models.nodes import (
     TypeRef,
 )
 from trailmark.parsers._binding_index import binding_scope, scope_index, syntax_nodes
-from trailmark.parsers._bindings import guard_call
+from trailmark.parsers._bindings import _blocked, guard_call
 from trailmark.parsers._common import (
     _collect_body_node,
     add_contains_edge,
@@ -31,6 +31,7 @@ from trailmark.parsers._common import (
     node_text,
     parse_directory,
 )
+from trailmark.parsers._declarations import add_callable, add_type, callable_scope
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._walk import walk_owned
 
@@ -93,7 +94,8 @@ class GoParser:
         tree = self._parser.parse(source)
         graph = CodeGraph(language="go", root_path=file_path)
         module_id = module_id_from_path(file_path)
-        _visit_module(tree.root_node, file_path, module_id, graph)
+        with callable_scope(graph):
+            _visit_module(tree.root_node, file_path, module_id, graph)
         package = next(
             (
                 node_text(c).removeprefix("package").strip()
@@ -147,7 +149,8 @@ def _link_receiver_owners(graph: CodeGraph) -> None:
         attributes = tuple((k, v) for k, v in edge.attributes if k != "unresolved_reason")
         if len(candidates) == 1:
             method_owners[method.id] = candidates[0]
-            methods.setdefault((candidates[0], method.name), []).append(method.id)
+            if method.name != "_":
+                methods.setdefault((candidates[0], method.name), []).append(method.id)
             graph.edges[index] = replace(
                 edge,
                 source_id=candidates[0],
@@ -289,7 +292,7 @@ def _extract_type_spec(
         type_parameters=extract_type_parameters(spec),
         docstring=docstring,
     )
-    graph.nodes[type_id] = unit
+    add_type(graph, unit)
     add_contains_edge(graph, module_id, type_id)
 
 
@@ -300,6 +303,14 @@ def _kind_from_type_node(type_node: Node) -> NodeKind:
     if type_node.type == "interface_type":
         return NodeKind.INTERFACE
     return NodeKind.TYPE
+
+
+def _add_callable(graph: CodeGraph, unit: CodeUnit) -> str:
+    """Only blanks and package initializers can repeat within a Go scope."""
+    if unit.name == "_" or (unit.kind == NodeKind.FUNCTION and unit.name == "init"):
+        return add_callable(graph, unit)
+    graph.nodes[unit.id] = unit
+    return unit.id
 
 
 def _extract_function(
@@ -345,7 +356,7 @@ def _extract_function(
         branches=tuple(branches),
         docstring=docstring,
     )
-    graph.nodes[func_id] = unit
+    func_id = _add_callable(graph, unit)
     add_contains_edge(graph, owner, func_id)
 
     _add_call_edges(
@@ -400,7 +411,7 @@ def _extract_method(
         docstring=docstring,
         attributes=(("go_receiver", receiver_type),),
     )
-    graph.nodes[method_id] = unit
+    method_id = _add_callable(graph, unit)
     add_contains_edge(graph, type_id, method_id)
 
     _add_call_edges(
@@ -576,19 +587,20 @@ def _add_call_edges(
         target_id = _resolve_call_target(call_name, module_id)
         direct = receiver is not None and _uses_receiver(call_node, receiver)
         confidence = _call_confidence(call_name)
+        edge = CodeEdge(
+            source_id=source_id,
+            target_id=target_id,
+            kind=EdgeKind.CALLS,
+            confidence=confidence,
+            location=make_location(call_node, file_path),
+            attributes=(("go_receiver_call", call_name),) if direct else (),
+        )
+        # Neither name introduces a package binding. A bare init() can
+        # only refer to a local value, even if a single initializer exists.
         graph.edges.append(
-            guard_call(
-                CodeEdge(
-                    source_id=source_id,
-                    target_id=target_id,
-                    kind=EdgeKind.CALLS,
-                    confidence=confidence,
-                    location=make_location(call_node, file_path),
-                    attributes=(("go_receiver_call", call_name),) if direct else (),
-                ),
-                call_node,
-                graph=graph,
-            )
+            _blocked(edge, call_name)
+            if call_name in {"init", "_"}
+            else guard_call(edge, call_node, graph=graph)
         )
 
 
