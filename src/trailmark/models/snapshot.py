@@ -33,6 +33,9 @@ from trailmark.models.nodes import CodeUnit, NodeOrigin, SourceLocation
 
 _FORMAT = "trailmark.analysis"
 _VERSION = 2
+_LEGACY_ERROR_FIELDS = frozenset(
+    {"language", "returns", "uses", "exits", "diagnostics", "namespace", "imports", "gaps"}
+)
 # Earlier format-2 snapshots always carried constraint and requirement, even when null.
 _OPTIONAL_ANNOTATION_FIELDS = frozenset(
     {"location", "keyword", "scope", "enclosing_location", "guards", "possible_kind", "confidence"}
@@ -248,21 +251,16 @@ def dump_snapshot(
 
 
 def _upgrade_error_evidence(value: object) -> object:
-    """Accept the earlier format-2 facts without modifying the supplied snapshot."""
-    if not isinstance(value, dict) or "signals" in value:
+    """Upgrade only the complete earlier format-2 shape. Let _decode check other records."""
+    if not isinstance(value, dict) or value.keys() != _LEGACY_ERROR_FIELDS:
         return value
-    if not isinstance(value.get("exits"), list) or value.get("language") not in (
-        "go",
-        "java",
-        "php",
-    ):
-        return value
-    exits = [
-        {"protected_region": None, "body": None, "match": "typed", **item}
-        if isinstance(item, dict)
-        else item
-        for item in value["exits"]
-    ]
+    if value["language"] not in ("go", "java", "php") or not isinstance(value["exits"], list):
+        raise ValueError("Invalid legacy error evidence")
+    exits = []
+    for item in value["exits"]:
+        if not isinstance(item, dict) or item.keys() != {"block", "action", "location"}:
+            raise ValueError("Invalid legacy handler exit")
+        exits.append({"protected_region": None, "body": None, "match": "typed", **item})
     return {
         "signals": [],
         "execution": "call",

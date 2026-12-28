@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -280,7 +281,7 @@ def test_runtime_signals(tmp_path: Path, suffix: str, src: str, outcome: str) ->
         assert "assertion_settings_unknown" in trace.gaps
 
 
-def test_early_trace_snapshot_loads_without_mutating_input(tmp_path: Path) -> None:
+def _early_trace_snapshot(tmp_path: Path) -> tuple[CodeGraph, dict[str, Any]]:
     path = tmp_path / "app.java"
     path.write_text("class A {void fail(){try {throw new Error();} catch(Error e){}}}")
     graph = parse_file(str(path), strict=True)
@@ -291,10 +292,40 @@ def test_early_trace_snapshot_loads_without_mutating_input(tmp_path: Path) -> No
         for end in facts["exits"]:
             for key in ("body", "match", "protected_region"):
                 del end[key]
+    return graph, data
+
+
+def test_early_trace_snapshot_loads_without_mutating_input(tmp_path: Path) -> None:
+    graph, data = _early_trace_snapshot(tmp_path)
     before = json.dumps(data)
     restored = CodeGraph.from_snapshot(data)
     assert restored.error_trace("app:A.fail") == graph.error_trace("app:A.fail")
     assert json.dumps(data) == before
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"execution": "call"},
+        {"signals": []},
+        {"language": "python"},
+        {"exits": {}},
+        {"exits": [None]},
+    ],
+)
+def test_snapshot_rejects_nonlegacy_error_records(tmp_path: Path, change: dict[str, Any]) -> None:
+    _, data = _early_trace_snapshot(tmp_path)
+    data["graph"]["error_evidence"]["app:A.fail"].update(change)
+    with pytest.raises(ValueError):
+        CodeGraph.from_snapshot(data)
+
+
+def test_snapshot_rejects_mixed_handler_exit_fields(tmp_path: Path) -> None:
+    _, data = _early_trace_snapshot(tmp_path)
+    end = data["graph"]["error_evidence"]["app:A.fail"]["exits"][0]
+    end["match"] = "typed"
+    with pytest.raises(ValueError):
+        CodeGraph.from_snapshot(data)
 
 
 @pytest.mark.parametrize(
