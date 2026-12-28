@@ -309,3 +309,20 @@ def test_nested_calls_do_not_rescan_every_enclosing_expression(tmp_path: Path) -
         assert len(graph.call_sites) == depth
         work.append(visits)
     assert work[1] <= 5 * work[0], work
+
+
+def test_unevaluated_sentinels_and_handlers_are_filtered_independently(tmp_path: Path) -> None:
+    path = tmp_path / "app.cpp"
+    path.write_text(
+        "int sentinel() { return sizeof(({ return -1; 4; })); }\n"
+        "int caught() { return sizeof(({ try { throw 1; } catch (...) {} 4; })); }\n"
+        "int mixed() { (void) sizeof(({ return -1; 4; })); return -1; }\n"
+    )
+    graph = parse_file(str(path), "cpp", strict=True)
+    sentinel = graph.error_evidence["app:sentinel"]
+    assert sentinel.returns == sentinel.gaps == ()
+    assert not graph.error_evidence["app:caught"].exits
+    mixed = graph.error_evidence["app:mixed"]
+    (active,) = mixed.returns
+    assert (active.expression, active.location.start_col) == ("-1", 50)
+    assert mixed.gaps == ("status_convention_unknown",)
