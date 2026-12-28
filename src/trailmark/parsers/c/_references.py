@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from tree_sitter import Node
 
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
@@ -41,7 +43,13 @@ REFERENCE_SYNTAX = _SCOPES | {name for name, _ in _DECLARATIONS}
 REFERENCE_CANDIDATES = ("identifier", _VALUE_PARENTS)
 
 
-def collect_function_references(root: Node, module: str, graph: CodeGraph) -> None:
+def collect_function_references(
+    root: Node,
+    module: str,
+    graph: CodeGraph,
+    *,
+    exclude: Callable[[Node], bool] | None = None,
+) -> None:
     """Retain literal values in initializers, assignments, and call arguments.
 
     Unbound names are staged for the ordinary visibility-aware directory
@@ -63,7 +71,7 @@ def collect_function_references(root: Node, module: str, graph: CodeGraph) -> No
     ]
     for node in child_syntax_nodes(root, "identifier", _VALUE_PARENTS):
         context = _value_context(node)
-        if context is None:
+        if context is None or (exclude is not None and exclude(node)):
             continue
         location = make_location(node, graph.nodes[module].location.file_path)
         # The innermost enclosing callable by line span; the first one wins ties,

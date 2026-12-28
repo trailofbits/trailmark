@@ -463,8 +463,17 @@ calls and callback-table sites keep their normal binding confidence. Calls on a
 callback's return value remain separate indirect sites.
 
 C++ namespaces qualify declaration IDs, including file-local `$anonymous` owners.
-Lambdas and local classes own their bodies; lambda capture initializers stay with
-the enclosing function. C# namespaces also qualify type IDs; local functions and
+Lambdas and local classes own their bodies. Lambda capture initializers stay with
+the enclosing function. The C++ frontend skips calls and callback references
+in unevaluated operands of `sizeof`, `decltype`, the `noexcept` operator and
+simple or compound requirements. A GNU statement expression in these operands
+contributes no branches or failure events. A `noexcept` function still executes
+its body.
+An unevaluated lambda expression creates no deferred call, but its body retains
+its own calls because `decltype` can expose the closure type. This rule does
+not resolve `typeid` based on dynamic types or change C variable-length arrays.
+
+C# namespaces also qualify type IDs; local functions and
 lambdas have separate owners. Anonymous `delegate` bodies retain their calls, and
 curried C# and Dart lambdas assign each call to the innermost callable. Generic and
 conditional-access calls are retained.
@@ -474,6 +483,9 @@ identifies one module and the exact function and arity are exported
 unconditionally. Macro overrides, uncertain arity and dynamic names can
 prevent resolution.
 
+Java parameters retain array rank, including brackets after the parameter
+name. Varargs add one array dimension. The parser records each implemented
+or extended interface and uses the base name for a generic superclass.
 Java lambdas and local/anonymous classes own deferred bodies. Explicit construction
 and constructor chaining have located edges; unknown or overloaded constructors
 remain proxies. Anonymous Java subclasses record source-located base type relationships
@@ -837,8 +849,12 @@ Macro-generated namespace prefixes and unproven annotations remain unexpanded.
 
 ## C-family preprocessing limitations
 
-C# top-level statements can contain callable nodes for local functions and
-lambdas. Minimal API registrations refer to those nodes by source position.
+C# groups direct top-level statements under `module:<top-level>`. This
+source-backed function owns their calls, branches and exception handling.
+Local functions and lambdas keep their module-relative IDs and separate bodies.
+Minimal API registrations refer to those nodes by source position.
+Statements wrapped in preprocessor directives can escape recognition.
+See [startup selection](entrypoints.md#startup-and-callback-limits).
 
 When a C# parse fails, a simple `#if NAME` guard can interrupt an enum
 member, an `else` branch or a switch label. Trailmark retries those fragments

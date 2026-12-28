@@ -49,6 +49,9 @@ currently bounded to the forms described below.
   does not model arbitrary dynamic writes or monkeypatches from other files.
   Future imports and conditional bindings do not establish definite decorator
   provenance. Deferred scopes may use a sole unconditional enclosing binding.
+  Celery detection uses the binding at each decorator. A local `shared_task`
+  or a local object's `task` method can shadow a real registrar. Conditional
+  replacements remain candidates in `entrypoint_candidates()`.
 - ECMAScript file-route conventions start from a module-level export.
   Aliases use the exported name. Default and CommonJS exports retain their
   source occurrences. Indirect exports through wrappers record `export_value` uncertainty.
@@ -125,9 +128,9 @@ registration evidence and remaining gaps separately.
 | C | Free `main`, `wmain`, four-argument `WinMain` and `wWinMain`, explicit default visibility, `dllexport` and libuv stream callbacks |
 | Bash | Named `main` and shell scripts with a matching shebang |
 | C++ | C startup and export conventions, `extern "C"`, GNU visibility attributes, libuv stream callbacks and Qt user actions |
-| C# | Static `Main` with a supported signature, ASP.NET Core controllers and Minimal APIs, Azure Functions |
+| C# | Top-level statements, static `Main` with a supported signature, ASP.NET Core controllers and Minimal APIs, Azure Functions |
 | PowerShell | Case-insensitive `main`, parameterized or shebang-marked scripts and literal `Export-ModuleMember -Function` exports |
-| Java | Spring MVC, WebFlux and GraphQL, JAX-RS, messaging listeners, HTTP servlets and Android component methods |
+| Java | Java 25+ `main` signatures, Spring MVC, WebFlux and GraphQL, JAX-RS, messaging listeners, HTTP servlets and Android component methods |
 | VB.NET | ASP.NET and Azure Functions attributes, explicit Module/Shared Main methods with a supported signature |
 | Go | Package `main` startup, net/http, Gin, Echo, Chi, Fiber, Gorilla mux, unary gRPC methods and Cobra commands |
 | Rust | File-level `main`, async main attributes, actix-web, Rocket, axum, warp and FFI exports |
@@ -306,9 +309,32 @@ Python recognizes direct calls to uniquely resolved functions in a module-level
 `if __name__ == "__main__"` guard, including calls wrapped by `sys.exit`,
 `SystemExit` or `asyncio.run`. Existing `main` and framework tags take precedence.
 
-C# checks static `Main` with no arguments or one string array and a return
-type of `void`, `int`, `Task` or `Task<int>`. See [VB.NET](languages.md#vbnet)
-for the corresponding VB rules. Swift `@main` requires an explicit
+C# [top-level statements](https://learn.microsoft.com/en-us/dotnet/csharp/fundamentals/program-structure/top-level-statements)
+take precedence over static `Main`. For example, `Program.cs` gets a
+`Program:<top-level>` entrypoint. An explicit `Main` stays in the graph.
+Trailmark groups files under the nearest single `.csproj` within a selected
+root. Loose files share a program within one directory. If several projects
+share that directory, precedence applies only within the same file.
+The `csharp.top_level` evidence leaves `project_membership` unresolved.
+Trailmark does not evaluate MSBuild item lists, build symbols or startup
+overrides. Without top-level code, C# checks static `Main` with no arguments
+or one string array and a return type of `void`, `int`, `Task` or `Task<int>`.
+See [VB.NET](languages.md#vbnet) for the corresponding VB rules.
+
+Java follows the [Java 25 launcher rules](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.1.4).
+A non-private `void main` can be static or an instance method. A single
+`String[]` or `String...` parameter takes precedence over a no-argument
+method on the same launch type. An inherited method keeps its declaring
+node. Instance startup requires a usable zero-argument constructor.
+Trailmark checks inspected declarations, including local types that shadow
+`java.lang.String`. The `java.main` evidence leaves `classpath` unresolved.
+Instance methods also require `instance_construction`, and native methods
+depend on a `native_implementation`. Forms beyond the public static array
+signature depend on `launcher_version`. Older launchers
+without preview features require that classic signature. Trailmark does
+not model all generic substitutions or classes outside the inspected sources.
+
+Swift `@main` requires an explicit
 `static` or `class` method in the owning type. SwiftUI-supplied startup
 methods require overrides. Delegate detection checks
 Swift argument labels and the first parameter type or an Objective-C selector.

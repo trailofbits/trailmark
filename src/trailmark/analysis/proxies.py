@@ -76,6 +76,7 @@ def _deferred_callables(graph: CodeGraph) -> list[tuple[str, CodeUnit]]:
         for unit in graph.nodes.values()
         if unit.kind in callable_kinds
         and dict(unit.attributes).get("executable") is not False
+        and ("cpp_unevaluated_creation", True) not in unit.attributes
         and (owner := _callable_owner(unit.id, graph, owners, callable_kinds)) is not None
         and dict(graph.nodes[owner].attributes).get("executable") is not False
     ]

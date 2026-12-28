@@ -644,8 +644,17 @@ same-name rule binding. Recovery files retain diagnostics without guessing these
 bindings. Explicit `data` paths and file-local imports can identify rules
 in selected policies. The parser does not evaluate OPA policies.
 
-Proto retains nested messages/enums, map fields and oneof members; IDs include
-lexical owners, and public imports retain the actual filename. GraphQL honors
+Proto retains nested messages/enums, map fields and oneof members. IDs include
+lexical owners, and public imports retain the actual filename. Field and RPC
+types retain their source spelling. A leading dot starts lookup at the root.
+Relative names search enclosing message and package scopes. Once the first
+component binds, missing members stay unresolved. A single-file parse sees
+local declarations. A directory parse also follows direct imports and public
+reexports using paths relative to the inspected root. It does not infer
+additional `protoc` include paths. Missing or ambiguous targets yield no
+`type_uses` edge.
+
+GraphQL honors
 explicit schema root mappings and SDL extension fields in single-file and
 directory parses. List/non-null wrappers remain recursive TypeRefs so named
 leaf types retain dependency edges. GraphQL `implements` clauses retain interface

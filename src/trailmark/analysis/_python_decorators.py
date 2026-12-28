@@ -98,6 +98,7 @@ class DecoratorFact:
     disposition: Disposition
     reason: str
     member_access: bool = False
+    possible_imports: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -137,6 +138,15 @@ class _Value:
     member_access: bool = False
     imported_module: str = ""
     possible_imports: frozenset[str] = frozenset()
+    call_start: int | None = None
+
+    def store_key(self) -> str | None:
+        """Aliases share a member store. Separate factory calls get separate stores."""
+        if self.binding in _IMPORTS:
+            return self.path
+        if self.call_start is not None and self.path:
+            return f"{self.call_start}:{self.path}"
+        return None
 
 
 @dataclass
@@ -172,9 +182,11 @@ def python_decorators(
     decorated = QueryCursor(_decorator_query()).captures(root).get("decorated", [])
     if not decorated:
         return []
-    return _Analyzer(path, root, star_exports).facts(
-        sorted(decorated, key=lambda node: node.start_byte)
-    )
+    analyzer = _Analyzer(path, root, star_exports)
+    if b"task" in (root.text or b""):
+        # A conditional replacement may hide an import even under an alias.
+        analyzer.track_members(frozenset({"shared_task", "task"}))
+    return analyzer.facts(sorted(decorated, key=lambda node: node.start_byte))
 
 
 def imported_callees(
@@ -352,11 +364,11 @@ class _Analyzer:
                 # Resolve the receiver alone so successive writes to the
                 # same member share an address even after its value changes.
                 value = self._evaluate(receiver, scope, node.start_byte, 0)
-                known = value.binding in _IMPORTS and value.path is not None
-                paths = (value.path,) if known else value.possible_imports
+                key = value.store_key()
+                paths = (key,) if key is not None else value.possible_imports
                 # Class bodies execute immediately. Store the effect in the
                 # enclosing execution scope, keeping its original position.
-                direct = known and _statement_block(node) == scope.body
+                direct = key is not None and _statement_block(node) == scope.body
                 while scope.is_class and scope.parent is not None:
                     direct &= _statement_block(scope.body) == scope.parent.body
                     scope = scope.parent
@@ -368,11 +380,11 @@ class _Analyzer:
 
     def _stored(self, value: _Value, scope: _Scope, position: int | None, depth: int) -> _Value:
         """A saved member sees the write history at capture time, not at its later use."""
-        if value.method not in self._tracked or value.binding not in _IMPORTS or not value.path:
+        if value.method not in self._tracked or not value.path or not (key := value.store_key()):
             return value
         current: _Scope | None = scope
         while current is not None:
-            stores = current.bindings.get(value.path, ())
+            stores = current.bindings.get(key, ())
             for store in reversed(stores):
                 if position is not None and store.start >= position:
                     continue
@@ -441,6 +453,7 @@ class _Analyzer:
             disposition=disposition,
             reason=reason,
             member_access=callee.member_access,
+            possible_imports=callee.possible_imports,
         )
 
     def _disposition(
@@ -512,7 +525,7 @@ class _Analyzer:
             return _Value("ambiguous")
         value = self._evaluate(inner, scope, position, depth + 1)
         if node.type == "call":
-            return _called(value)
+            return _called(value, node.start_byte)
         attribute = node.child_by_field_name("attribute")
         member = self._member(value, _text(attribute) if attribute is not None else "")
         return self._stored(member, scope, position, depth)
@@ -620,14 +633,20 @@ def _argument_shape(
     return "path_decorator", "constant_path" if via_constant else "literal_path"
 
 
-def _called(value: _Value) -> _Value:
+def _called(value: _Value, start: int) -> _Value:
     if value.binding in _UNRESOLVED:
         return value
     binding: ReceiverBinding = (
         "call_result" if value.binding in {"import_module", "import_name"} else value.binding
     )
     node = value.node if value.node is not None and value.node.type == "class_definition" else None
-    return _Value(binding, f"{value.path}()", node, value.method)
+    return _Value(
+        binding,
+        f"{value.path}()",
+        node,
+        value.method,
+        call_start=start if binding == "call_result" else None,
+    )
 
 
 def _select(found: list[_Binding], position: int | None) -> _Binding:

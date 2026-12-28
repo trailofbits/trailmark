@@ -145,7 +145,10 @@ routes = [Route("/", homepage), Route("/user/{id}", user_detail)]
 
 ### Celery
 
-`@app.task` or `@celery.task` on functions. Tasks are entrypoints for queue-borne messages.
+Trailmark recognizes `@shared_task`, `@shared_task()` and aliases imported
+from Celery. It also recognizes `@app.task` on a Celery instance. Projects
+can export a configured app or wrapper, so `.task` on an imported receiver
+remains a heuristic. Check the imported object when its origin is unclear.
 
 ```python
 from celery import Celery
@@ -158,7 +161,7 @@ def send_email(to, body):
 
 - **Scope:** function
 - **Kind:** `third_party` · **Trust:** `semi_trusted_external` (queue may be internal) · **Asset:** `medium`
-- **Pattern:** `^\s*@\s*([A-Za-z_][\w.]*)\.task\b`
+- A local definition replaces an imported decorator only for subsequent uses.
 - **Source:** <https://docs.celeryq.dev/en/stable/userguide/tasks.html>
 
 ### AWS Lambda (Python)

@@ -3,23 +3,28 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from bisect import bisect_right
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
-from tree_sitter import Node, Parser, Tree
+from tree_sitter import Node, Parser, Point, Tree
 from tree_sitter_language_pack import get_language
 
 from trailmark.models._replace import replace
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
+from trailmark.models.exceptions import ExceptionEventKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import (
     BranchInfo,
     CodeUnit,
     NodeKind,
     Parameter,
+    SourceLocation,
     TypeRef,
 )
-from trailmark.parsers._binding_index import binding_scope, index_tree, units_at
+from trailmark.parsers._binding_index import binding_scope, index_tree, syntax_nodes, units_at
 from trailmark.parsers._bindings import guard_call, scope_syntax
 from trailmark.parsers._c_conditional_recovery import (
     mark_conditional_calls,
@@ -59,7 +64,7 @@ from trailmark.parsers._declarations import (
     resolve_local_method_calls,
 )
 from trailmark.parsers._evidence import collect_source_evidence
-from trailmark.parsers._exceptions import exception_syntax
+from trailmark.parsers._exceptions import exception_syntax, with_exception_events
 from trailmark.parsers._nesting import bounded_nesting
 from trailmark.parsers._walk import walk_owned
 from trailmark.parsers.c._references import (
@@ -121,11 +126,24 @@ _CPP_TYPE_NODES = frozenset(
 
 _DEFERRED_TYPES = frozenset({"lambda_expression", "class_specifier", "struct_specifier"})
 _DEFERRED_BOUNDARIES = _DEFERRED_TYPES | {"function_definition"}
+_OPERAND_SYNTAX = frozenset(
+    {
+        "sizeof_expression",
+        "decltype",
+        "simple_requirement",
+        "compound_requirement",
+        "call_expression",
+        "compound_statement",
+    }
+)
+_UNEVALUATED: ContextVar[tuple[tuple[Point, Point | None], ...]] = ContextVar(
+    "cpp_unevaluated", default=()
+)
 _INDEXED_SYNTAX = (
     CALLABLE_NODES
-    | {"class_specifier", "type_identifier", "call_expression"}
+    | {"class_specifier", "type_identifier"}
+    | _OPERAND_SYNTAX
     | {
-        "compound_statement",
         "comment",
         "string_literal",
         "char_literal",
@@ -219,7 +237,7 @@ class CppParser:
             self._parser, source, recovered, path=file_path, language="cpp", expand=expand
         )
         add_module_node(original.root_node, file_path, module_id, graph)
-        with signature_scope(signatures):
+        with signature_scope(signatures), _operand_scope(recovered.root_node):
             with callable_scope(graph):
                 _visit_module(recovered.root_node, file_path, module_id, graph)
             mark_recovered_classes(graph, markers)
@@ -234,8 +252,9 @@ class CppParser:
             if planned_root() is None:
                 guard_qualified_macros(graph)
             bind_cast_calls(graph)
-            collect_function_references(recovered.root_node, module_id, graph)
+            collect_function_references(recovered.root_node, module_id, graph, exclude=_unevaluated)
             collect_source_evidence(recovered.root_node, file_path, graph, source=physical)
+            _filter_operand_evidence(graph)
             _guard_excess_arguments(graph, recovered.root_node)
         unit = graph.nodes[module_id]
         graph.nodes[module_id] = replace(
@@ -758,6 +777,90 @@ def _extract_function(
     _add_call_edges(calls, func_id, module_id, file_path, graph)
 
 
+@contextmanager
+def _operand_scope(root: Node) -> Generator[None]:
+    """Index the enclosing unevaluated operand at each change of evaluation context."""
+    bounds: list[tuple[Point, Point | None]] = []
+    restore: list[tuple[Point, Point | None]] = []
+
+    def finish_before(point: Point) -> None:
+        while restore and restore[-1][0] <= point:
+            bounds.append(restore.pop())
+
+    for node in syntax_nodes(root, _OPERAND_SYNTAX):
+        finish_before(node.start_point)
+        enclosing = bounds[-1][1] if bounds else None
+        if enclosing is not None:
+            # A closure's initialization is unevaluated, but its body is a
+            # separate callable. Its type can escape through decltype.
+            if node.type != "compound_statement" or not (
+                node.parent and node.parent.type == "lambda_expression"
+            ):
+                continue
+        elif node.type == "compound_statement":
+            continue
+        elif node.type == "call_expression":
+            # The C++ grammar parses the noexcept operator as a call, unlike
+            # a function's noexcept specifier, which has its own syntax node.
+            callee = node.child_by_field_name("function")
+            if callee is None or callee.type != "identifier" or callee.text != b"noexcept":
+                continue
+        restore.append((node.end_point, enclosing))
+        bounds.append((node.start_point, node.end_point if enclosing is None else None))
+    finish_before(root.end_point)
+    token = _UNEVALUATED.set(tuple(bounds))
+    try:
+        yield
+    finally:
+        _UNEVALUATED.reset(token)
+
+
+def _unevaluated(node: Node | SourceLocation) -> bool:
+    bounds = _UNEVALUATED.get()
+    if not bounds:
+        return False
+    if isinstance(node, SourceLocation):
+        start = Point(node.start_line - 1, node.start_col or 0)
+        end = Point(node.end_line - 1, node.end_col or 0)
+    else:
+        start, end = node.start_point, node.end_point
+    index = bisect_right(bounds, start, key=lambda entry: entry[0])
+    # A ternary can start at the same position as its noexcept condition.
+    return index > 0 and (limit := bounds[index - 1][1]) is not None and end <= limit
+
+
+def _filter_operand_evidence(graph: CodeGraph) -> None:
+    """Apply the same rule to syntax collected independently of call edges."""
+    if not _UNEVALUATED.get():
+        return
+    for key, facts in graph.error_evidence.items():
+        uses = tuple(use for use in facts.uses if not _unevaluated(use.call))
+        # GNU statement expressions can contain returns and entire try blocks.
+        returns = tuple(r for r in facts.returns if not _unevaluated(r.location))
+        exits = tuple(e for e in facts.exits if not _unevaluated(e.block))
+        if uses != facts.uses or returns != facts.returns or exits != facts.exits:
+            gaps = facts.gaps
+            if facts.returns and not returns:
+                gaps = tuple(g for g in gaps if g != "status_convention_unknown")
+            graph.error_evidence[key] = replace(
+                facts, uses=uses, returns=returns, exits=exits, gaps=gaps
+            )
+        unit = graph.nodes[key]
+        events = [
+            e
+            for e in unit.exception_events
+            if e.kind == ExceptionEventKind.DECLARES or not _unevaluated(e.location)
+        ]
+        if len(events) != len(unit.exception_events):
+            unit = with_exception_events(unit, events, graph.language)
+        branches = [b for b in unit.branches if not _unevaluated(b.location)]
+        if len(branches) != len(unit.branches):
+            unit = replace(
+                unit, branches=tuple(branches), cyclomatic_complexity=compute_complexity(branches)
+            )
+        graph.nodes[key] = unit
+
+
 def _add_call_edges(
     calls: list[tuple[str, Node]],
     func_id: str,
@@ -767,6 +870,8 @@ def _add_call_edges(
 ) -> None:
     """Create CALLS edges from collected call expressions."""
     for call_name, call_node in calls:
+        if _unevaluated(call_node):
+            continue
         qualified = "." in call_name or "->" in call_name or "::" in call_name
         target_id = call_name if qualified else f"{module_id}:{call_name}"
         confidence = EdgeConfidence.INFERRED if qualified else EdgeConfidence.CERTAIN
@@ -1028,6 +1133,8 @@ def _extract_deferred_callables(
                     f"$lambda@{deferred.start_point.row + 1}_{deferred.start_point.column}"
                 ),
             )
+            if _unevaluated(deferred):
+                continue
             _collect_captures(deferred, file_path, branches, exception_types, calls)
             if (
                 deferred.parent is not None
@@ -1113,6 +1220,10 @@ def _function_unit(
             *signature_attributes(node),
         ),
     )
+    if node.type == "lambda_expression" and _unevaluated(node):
+        # Preserve ownership of nested syntax without adding a deferred call
+        # for a closure the enclosing expression never creates.
+        unit = replace(unit, attributes=(*unit.attributes, ("cpp_unevaluated_creation", True)))
     declarator = node.child_by_field_name("declarator")
     if declarator is not None and _missing_qualifier(declarator):
         unit = replace(unit, attributes=(*unit.attributes, ("cpp_declarator_recovered", True)))

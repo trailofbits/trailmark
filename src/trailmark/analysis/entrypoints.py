@@ -41,7 +41,7 @@ from trailmark.analysis._native_callbacks import detect_native_callbacks
 from trailmark.analysis._python_decorators import DecoratorFact, python_decorators
 from trailmark.analysis._python_php_entrypoints import detect_python_php_entrypoints
 from trailmark.analysis._script_handlers import detect_script_handlers
-from trailmark.analysis._startup import is_main, is_script_entry
+from trailmark.analysis._startup import is_main, is_script_entry, selected_mains
 from trailmark.analysis._swift_handlers import detect_swift_handlers
 from trailmark.models._parsing import CDeclarationIndex
 from trailmark.models.annotations import (
@@ -76,10 +76,12 @@ _PY_CLI_DECORATOR = re.compile(
     r"^\s*@\s*(click\.(command|group)|[A-Za-z_][\w.]*\.command)\s*\(",
 )
 
-# @celery_app.task, @shared_task, @app.task
-_PY_TASK_DECORATOR = re.compile(
-    r"^\s*@\s*([A-Za-z_][\w.]*\.task|shared_task)\b",
-)
+_PY_CELERY_TASKS = {
+    "celery.shared_task",
+    "celery.Celery().task",
+    "celery.current_app.task",
+    "celery.task",
+}
 
 # Rust proc-macro handler attributes: #[get("/")], #[post("/")], etc.
 _RS_HTTP_ATTR = re.compile(
@@ -185,16 +187,7 @@ def detect_entrypoints(graph: CodeGraph, root_path: str) -> dict[str, Entrypoint
     ):
         detected.update(tags)
         for node_id, tag in tags.items():
-            graph.add_entrypoint_evidence(
-                EntrypointEvidence(
-                    node_id,
-                    "heuristic",
-                    rule,
-                    graph.nodes[node_id].location,
-                    details=(("kind", tag.kind.value), ("description", tag.description)),
-                    unresolved=("runtime_activation",),
-                )
-            )
+            graph.add_entrypoint_evidence(_tag_evidence(graph.nodes[node_id], tag, rule))
     for selected, root in _configuration_scopes(graph, root_path):
         repo_root = _find_repo_root(root)
         for tags in (
@@ -204,6 +197,37 @@ def detect_entrypoints(graph: CodeGraph, root_path: str) -> dict[str, Entrypoint
             detected.update(tags)
         graph.entrypoint_evidence.update(selected.entrypoint_evidence)
     return detected
+
+
+def _tag_evidence(unit: CodeUnit, tag: EntrypointTag, rule: str) -> EntrypointEvidence:
+    """Keep launch assumptions distinct from framework registration evidence."""
+    unresolved = ["runtime_activation"]
+    if rule == "main_name" and unit.name == "<top-level>":
+        rule = "csharp.top_level"
+        unresolved.append("project_membership")
+    elif rule == "main_name" and lower_suffix(unit.location.file_path) == ".java":
+        rule = "java.main"
+        flags = dict(unit.attributes)
+        unresolved.append("classpath")
+        if (
+            not unit.parameters
+            or not flags.get("java_static")
+            or flags.get("java_package_private")
+            or flags.get("java_protected")
+        ):
+            unresolved.append("launcher_version")
+        if not flags.get("java_static"):
+            unresolved.append("instance_construction")
+        if flags.get("java_native"):
+            unresolved.append("native_implementation")
+    return EntrypointEvidence(
+        unit.id,
+        "heuristic",
+        rule,
+        unit.location,
+        details=(("kind", tag.kind.value), ("description", tag.description)),
+        unresolved=tuple(unresolved),
+    )
 
 
 def _configuration_scopes(graph: CodeGraph, root_path: str) -> list[tuple[CodeGraph, Path]]:
@@ -324,6 +348,26 @@ def _record_module_exports(graph: CodeGraph, unit: CodeUnit, cache: _SourceCache
         )
 
 
+def _celery_task(fact: DecoratorFact) -> bool:
+    """Use the binding at this site, including project-specific task registrars."""
+    if fact.receiver_binding in {"import_name", "import_module"}:
+        # Projects often export their configured application or a task wrapper.
+        return fact.consumer_path in _PY_CELERY_TASKS or (
+            fact.member_access and fact.method == "task"
+        )
+    # A local class named celery can have exactly the same qualified name.
+    return fact.receiver_binding == "call_result" and fact.consumer_path in _PY_CELERY_TASKS
+
+
+def _unresolved_task(fact: DecoratorFact) -> bool:
+    """Keep a possible task registration even without a route-shaped argument."""
+    return fact.receiver_binding in {"ambiguous", "parameter", "unbound"} and (
+        fact.method == "shared_task"
+        or (fact.member_access and fact.method == "task")
+        or bool(fact.possible_imports & _PY_CELERY_TASKS)
+    )
+
+
 def _record_python_decorators(graph: CodeGraph, cache: _SourceCache) -> None:
     if not cache._python_decorators:
         return  # Nothing below runs without decorator facts; skip hashing every edge.
@@ -339,7 +383,9 @@ def _record_python_decorators(graph: CodeGraph, cache: _SourceCache) -> None:
     for path, facts in cache._python_decorators.items():
         for fact in facts:
             unit = units.get((path, fact.handler_line, fact.handler_col))
-            if unit is None or fact.disposition == "non_path_decorator":
+            if unit is None or (
+                fact.disposition == "non_path_decorator" and not _unresolved_task(fact)
+            ):
                 continue
             source = owners.get(unit.id)
             details = (
@@ -456,6 +502,7 @@ def _detect_python(
     path: str,
 ) -> EntrypointTag | None:
     consumers = set()
+    celery_task = False
     for fact in cache.python_decorators(path):
         if fact.handler_line != unit.location.start_line or (
             unit.location.start_col is not None and fact.handler_col != unit.location.start_col
@@ -478,6 +525,7 @@ def _detect_python(
             return api_tag("Python HTTP route decorator")
         if fact.consumer_path is not None:
             consumers.add(fact.consumer_path)
+            celery_task = celery_task or _celery_task(fact)
     decorators = cache.declarations.decorators(unit)
     if consumers.intersection(
         {"click.command", "click.group", "typer.Typer().command", "typer.Typer().callback"}
@@ -488,9 +536,7 @@ def _detect_python(
             description="Python CLI command (Click/Typer)",
             asset_value=AssetValue.MEDIUM,
         )
-    if consumers.intersection({"celery.shared_task", "celery.Celery().task"}) or any(
-        _PY_TASK_DECORATOR.match(line) for line in decorators
-    ):
+    if celery_task:
         return EntrypointTag(
             kind=EntrypointKind.THIRD_PARTY,
             trust_level=TrustLevel.SEMI_TRUSTED_EXTERNAL,
@@ -1364,13 +1410,13 @@ def _detect_main_functions(
     Users who want a stricter posture can override via the override file.
     """
     result: dict[str, EntrypointTag] = {}
-    for node_id, unit in graph.nodes.items():
-        if not is_main(unit, declarations):
-            continue
-        result[node_id] = EntrypointTag(
+    for unit in selected_mains(graph, declarations):
+        result[unit.id] = EntrypointTag(
             kind=EntrypointKind.USER_INPUT,
             trust_level=TrustLevel.TRUSTED_INTERNAL,
-            description="CLI main() entrypoint",
+            description="C# top-level statements"
+            if unit.name == "<top-level>"
+            else "CLI main() entrypoint",
             asset_value=AssetValue.LOW,
         )
     return result

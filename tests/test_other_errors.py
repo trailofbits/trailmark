@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.parse_work import count_work
 from trailmark.models import CodeGraph, EdgeConfidence, ErrorTrace
 from trailmark.parse import parse_directory, parse_file
 
@@ -23,10 +24,7 @@ def _trace(graph: CodeGraph, owner: str) -> ErrorTrace:
 
 
 def test_sql_dollar_body_uses_statement_boundaries_and_byte_columns(tmp_path: Path) -> None:
-    graph = _graph(
-        tmp_path,
-        "sql",
-        """  CREATE FUNCTION run() RETURNS void AS $fn$
+    source = """  CREATE FUNCTION run() RETURNS void AS $fn$
 BEGIN
   -- RAISE NOTICE 'comment';
   /* /* RAISE EXCEPTION 'nested'; */ */
@@ -37,8 +35,8 @@ BEGIN
 END;
 $fn$ LANGUAGE plpgsql;
 CREATE FUNCTION other() RETURNS void LANGUAGE sql AS $$SELECT 'RAISE'$$;
-""",
-    )
+"""
+    graph, _ = count_work(lambda: _graph(tmp_path, "sql", source), max_work=50_000)
     trace = _trace(graph, "sample:run")
     assert [s.action for s in trace.origins] == ["diagnostic", "diagnostic", "throw"]
     assert [p.outcome for p in trace.paths] == ["continued", "continued", "graph_boundary"]

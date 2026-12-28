@@ -55,6 +55,7 @@ _LANGUAGES = {
     ".hxx": "cpp",
 }
 _CALLABLE_NODES = CALLABLE_NODES
+_JAVA_TYPES = frozenset({"class_declaration", "interface_declaration", "enum_declaration"})
 _ATTRIBUTES = frozenset(
     {"decorator", "annotation", "marker_annotation", "attribute", "attribute_item"}
 )
@@ -129,7 +130,7 @@ class _ModuleExports:
 
 
 class DeclarationCache:
-    """Parse each inspected file once and index callable declaration starts.
+    """Parse each inspected file once and index callable and Java type declarations.
 
     Frontends disagree about whether locations include attributes. Matching
     syntax nodes by source position handles both forms, without taking
@@ -186,8 +187,10 @@ class DeclarationCache:
                 self._exports[path] = _index_exports(pending[-1], path)
         while pending:
             node = pending.pop()
-            if node.type in _CALLABLE_NODES or (
-                language == "kotlin" and node.type == "lambda_literal"
+            if (
+                node.type in _CALLABLE_NODES
+                or (language == "kotlin" and node.type == "lambda_literal")
+                or (language == "java" and node.type in _JAVA_TYPES)
             ):
                 # Dart's method_signature wraps a function_signature
                 # at the same position. Keep the outer declaration.
@@ -203,7 +206,7 @@ class DeclarationCache:
         return self._roots.get(path)
 
     def declaration(self, unit: CodeUnit) -> Node | None:
-        """Return the callable at this unit's exact source position."""
+        """Return the declaration at this unit's exact source position."""
         path = unit.location.file_path
         if path not in self._files:
             self._load(path)

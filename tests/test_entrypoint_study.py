@@ -165,6 +165,25 @@ def test_callable_reference_alone_is_not_a_registration(tmp_path: Path) -> None:
     assert row["labels"][0]["registered"] is False
 
 
+@pytest.mark.parametrize(
+    ("file", "source", "name"),
+    [
+        ("App.java", "class App { void main() {} }", "main"),
+        ("App.cs", "System.Console.WriteLine(1);", "<top-level>"),
+    ],
+)
+def test_startup_does_not_count_as_registration(
+    tmp_path: Path, file: str, source: str, name: str
+) -> None:
+    (tmp_path / file).write_text(source)
+    engine = QueryEngine.from_directory(str(tmp_path), "auto", strict=True)
+    cases = [[file, 1, name, "user_input", f"{file}:1"]]
+    (label,) = study.score(engine, tmp_path, {"cases": cases})["labels"]
+    assert label["result"] == "correct"
+    assert label["registered"] is False
+    assert label["site_rules"] == []
+
+
 def test_receiver_role_and_line_identify_the_reviewed_overload(tmp_path: Path) -> None:
     (tmp_path / "App.tact").write_text('contract App {\n  receive() {}\n  receive("ping") {}\n}\n')
     engine = QueryEngine.from_directory(str(tmp_path), language="tact")

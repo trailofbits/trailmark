@@ -33,7 +33,9 @@ class Actions {
 }
 """,
     )
-    surface = engine.attack_surface()
+    by_id = {e["node_id"]: e for e in engine.attack_surface()}
+    assert by_id.pop("Program:<top-level>")["kind"] == "user_input"
+    surface = by_id.values()
     assert len(surface) == 3
     assert all(entry["kind"] == "api" for entry in surface)
     assert all(entry["trust_level"] == "untrusted_external" for entry in surface)
@@ -89,9 +91,16 @@ class Setup {
         "Microsoft.AspNetCore.Builder.WebApplication.CreateSlimBuilder().Build()",
     ],
 )
-def test_direct_receivers(tmp_path: Path, receiver: str) -> None:
-    engine = _engine(tmp_path, f'{receiver}.MapGet("/", Local); string Local() => "ok";')
-    assert [entry["node_id"] for entry in engine.attack_surface()] == ["Program:Local"]
+@pytest.mark.parametrize("declaration_first", [True, False])
+def test_direct_receivers(tmp_path: Path, receiver: str, declaration_first: bool) -> None:
+    registration = f'{receiver}.MapGet("/", Local);'
+    local = 'string Local() => "ok";'
+    engine = _engine(tmp_path, local + registration if declaration_first else registration + local)
+    assert {entry["node_id"]: entry["kind"] for entry in engine.attack_surface()} == {
+        "Program:<top-level>": "user_input",
+        "Program:Local": "api",
+    }
+    assert not engine.paths_between("Program:<top-level>", "Program:Local")
 
 
 def test_web_application_field_uses_declared_type_and_respects_shadowing(tmp_path: Path) -> None:
@@ -120,29 +129,46 @@ class Startup {
 
 
 @pytest.mark.parametrize(
-    "program",
+    ("program", "top_level"),
     [
-        'Other.CreateBuilder().Build().MapGet("/", () => 1);',
-        'WebApplication.CreateBuilder().MapGet("/", () => 1);',
-        'WebApplication.Create().Plugin().MapGet("/", () => 1);',
-        'var app = WebApplication.Create(); app = other; app.MapGet("/", () => 1);',
-        'WebApplication.Create().MapGet("/", () => 1); class WebApplication {}',
-        'class C { void F(Other.WebApplication app) { app.MapGet("/", () => 1); } }',
-        'class C { void F(WebApplication app) { xs.Select(app => app.MapGet("/", () => 1)); } }',
-        'var app = WebApplication.Create(); class C { void F() { app.MapGet("/", () => 1); } }',
-        'var app = WebApplication.Create(); void F(Other app) { app.MapGet("/", () => 1); }',
-        'var app = WebApplication.Create(); /* app.MapGet("/", () => 1); */',
-        'var app = WebApplication.Create(); app.MapGetSomething("/", () => 1);',
-        'class C { WebApplication app; void F() { app.MapGet("/", () => 1); } }',
-        "using Microsoft.AspNetCore.Builder; class WebApplication {} "
-        'class C { WebApplication app; void F() { app.MapGet("/", () => 1); } }',
-        "using Microsoft.AspNetCore.Builder; "
-        'class C { Other.WebApplication app; void F() { app.MapGet("/", () => 1); } }',
+        ('Other.CreateBuilder().Build().MapGet("/", () => 1);', True),
+        ('WebApplication.CreateBuilder().MapGet("/", () => 1);', True),
+        ('WebApplication.Create().Plugin().MapGet("/", () => 1);', True),
+        ('var app = WebApplication.Create(); app = other; app.MapGet("/", () => 1);', True),
+        ('WebApplication.Create().MapGet("/", () => 1); class WebApplication {}', True),
+        ('class C { void F(Other.WebApplication app) { app.MapGet("/", () => 1); } }', False),
+        (
+            "class C { void F(WebApplication app) { "
+            'xs.Select(app => app.MapGet("/", () => 1)); } }',
+            False,
+        ),
+        (
+            'var app = WebApplication.Create(); class C { void F() { app.MapGet("/", () => 1); } }',
+            True,
+        ),
+        (
+            'var app = WebApplication.Create(); void F(Other app) { app.MapGet("/", () => 1); }',
+            True,
+        ),
+        ('var app = WebApplication.Create(); /* app.MapGet("/", () => 1); */', True),
+        ('var app = WebApplication.Create(); app.MapGetSomething("/", () => 1);', True),
+        ('class C { WebApplication app; void F() { app.MapGet("/", () => 1); } }', False),
+        (
+            "using Microsoft.AspNetCore.Builder; class WebApplication {} "
+            'class C { WebApplication app; void F() { app.MapGet("/", () => 1); } }',
+            False,
+        ),
+        (
+            "using Microsoft.AspNetCore.Builder; "
+            'class C { Other.WebApplication app; void F() { app.MapGet("/", () => 1); } }',
+            False,
+        ),
     ],
 )
-def test_receiver_provenance(tmp_path: Path, program: str) -> None:
+def test_receiver_provenance(tmp_path: Path, program: str, top_level: bool) -> None:
     engine = _engine(tmp_path, program)
-    assert not engine.attack_surface()
+    expected = {"Program:<top-level>"} if top_level else set()
+    assert {e["node_id"] for e in engine.attack_surface()} == expected
     assert not [e for e in engine.entrypoint_evidence() if e["rule"] == "aspnet.route"]
 
 

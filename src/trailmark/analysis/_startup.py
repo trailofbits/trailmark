@@ -6,6 +6,8 @@ from pathlib import Path
 
 from trailmark._paths import lower_suffix
 from trailmark.analysis._entrypoint_declarations import DeclarationCache
+from trailmark.analysis._java_startup import java_mains
+from trailmark.models.graph import CodeGraph, source_manifests
 from trailmark.models.nodes import CodeUnit, NodeKind
 
 # These frontends have specific declaration roles. A field, private helper or
@@ -67,6 +69,65 @@ def is_script_entry(unit: CodeUnit, extension: str) -> bool:
             return False
         command = Path(args[0]).name
     return command in _INTERPRETERS[extension]
+
+
+def _csharp_programs(graph: CodeGraph, files: set[str]) -> dict[str, Path]:
+    """Group by the nearest unique project, or by directory for loose sources."""
+    roots = {Path(graph.root_path).absolute()}
+    for manifest in source_manifests(graph):
+        selected = manifest.get("roots")
+        if isinstance(selected, list):
+            roots.update(Path(r["path"]).absolute() for r in selected if isinstance(r, dict))
+    programs = {}
+    projects: dict[Path, list[Path]] = {}
+    for file in files:
+        path = Path(file).absolute()
+        programs[file] = path.parent
+        root = next((p for p in path.parents if p in roots), None)
+        if root is None:
+            continue
+        for directory in path.parents:
+            if directory not in projects:
+                projects[directory] = [
+                    p for p in directory.glob("*.csproj", case_sensitive=False) if p.is_file()
+                ]
+            if matches := projects[directory]:
+                # Multiple projects in one directory can select disjoint files.
+                programs[file] = matches[0] if len(matches) == 1 else path
+                break
+            if directory == root:
+                break
+    return programs
+
+
+def selected_mains(graph: CodeGraph, declarations: DeclarationCache) -> list[CodeUnit]:
+    """Apply startup precedence after checking individual declarations."""
+    candidates = [unit for unit in graph.nodes.values() if is_main(unit, declarations)]
+    java = [u for u in candidates if lower_suffix(u.location.file_path) == ".java"]
+    if java:
+        selected = java_mains(graph, declarations, java)
+        candidates = [
+            u
+            for u in candidates
+            if lower_suffix(u.location.file_path) != ".java" or u.id in selected
+        ]
+    top_level = {u.location.file_path for u in candidates if u.name == "<top-level>"}
+    if top_level:
+        programs = _csharp_programs(
+            graph,
+            {
+                u.location.file_path
+                for u in candidates
+                if lower_suffix(u.location.file_path) == ".cs"
+            },
+        )
+        implicit = {programs[file] for file in top_level}
+        candidates = [
+            u
+            for u in candidates
+            if u.name == "<top-level>" or programs.get(u.location.file_path) not in implicit
+        ]
+    return candidates
 
 
 def is_main(unit: CodeUnit, declarations: DeclarationCache) -> bool:
