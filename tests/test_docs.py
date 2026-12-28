@@ -748,6 +748,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
         "docs/parser-coverage.md",
         "unevaluated operands of `sizeof`, `decltype`, the `noexcept` operator",
     ),
+    ("docs/parser-coverage.md", "contributes no branches or failure events"),
     ("docs/parser-coverage.md", "C# groups direct top-level statements under `module:<top-level>`"),
     ("docs/parser-coverage.md", "Varargs add one array dimension"),
     ("docs/languages.md", "Stored functions and procedures are database entrypoints"),

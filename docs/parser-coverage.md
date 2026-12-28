@@ -466,7 +466,9 @@ C++ namespaces qualify declaration IDs, including file-local `$anonymous` owners
 Lambdas and local classes own their bodies. Lambda capture initializers stay with
 the enclosing function. The C++ frontend skips calls and callback references
 in unevaluated operands of `sizeof`, `decltype`, the `noexcept` operator and
-simple or compound requirements. A `noexcept` function still executes its body.
+simple or compound requirements. A GNU statement expression in these operands
+contributes no branches or failure events. A `noexcept` function still executes
+its body.
 An unevaluated lambda expression creates no deferred call, but its body retains
 its own calls because `decltype` can expose the closure type. This rule does
 not resolve `typeid` based on dynamic types or change C variable-length arrays.

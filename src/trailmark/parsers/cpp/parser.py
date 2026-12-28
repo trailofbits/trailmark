@@ -14,6 +14,7 @@ from tree_sitter_language_pack import get_language
 
 from trailmark.models._replace import replace
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
+from trailmark.models.exceptions import ExceptionEventKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import (
     BranchInfo,
@@ -63,7 +64,7 @@ from trailmark.parsers._declarations import (
     resolve_local_method_calls,
 )
 from trailmark.parsers._evidence import collect_source_evidence
-from trailmark.parsers._exceptions import exception_syntax
+from trailmark.parsers._exceptions import exception_syntax, with_exception_events
 from trailmark.parsers._nesting import bounded_nesting
 from trailmark.parsers._walk import walk_owned
 from trailmark.parsers.c._references import (
@@ -834,14 +835,30 @@ def _filter_operand_evidence(graph: CodeGraph) -> None:
         return
     for key, facts in graph.error_evidence.items():
         uses = tuple(use for use in facts.uses if not _unevaluated(use.call))
-        if uses != facts.uses:
-            graph.error_evidence[key] = replace(facts, uses=uses)
+        # GNU statement expressions can contain returns and entire try blocks.
+        returns = tuple(r for r in facts.returns if not _unevaluated(r.location))
+        exits = tuple(e for e in facts.exits if not _unevaluated(e.block))
+        if uses != facts.uses or returns != facts.returns or exits != facts.exits:
+            gaps = facts.gaps
+            if facts.returns and not returns:
+                gaps = tuple(g for g in gaps if g != "status_convention_unknown")
+            graph.error_evidence[key] = replace(
+                facts, uses=uses, returns=returns, exits=exits, gaps=gaps
+            )
         unit = graph.nodes[key]
+        events = [
+            e
+            for e in unit.exception_events
+            if e.kind == ExceptionEventKind.DECLARES or not _unevaluated(e.location)
+        ]
+        if len(events) != len(unit.exception_events):
+            unit = with_exception_events(unit, events, graph.language)
         branches = [b for b in unit.branches if not _unevaluated(b.location)]
         if len(branches) != len(unit.branches):
-            graph.nodes[key] = replace(
+            unit = replace(
                 unit, branches=tuple(branches), cyclomatic_complexity=compute_complexity(branches)
             )
+        graph.nodes[key] = unit
 
 
 def _add_call_edges(

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from tests.parse_work import parse_work
-from trailmark.models import EdgeConfidence, EdgeKind
+from trailmark.models import EdgeConfidence, EdgeKind, TypeRef
 from trailmark.parse import parse_file
 from trailmark.query.api import QueryEngine
 
@@ -238,6 +238,34 @@ int size(void) { return sizeof(int[invoke(&source)]); }
         ("app:size", "app:invoke", EdgeKind.CALLS),
         ("app:size", "app:source", EdgeKind.REFERENCES),
     ]
+
+
+def test_gnu_statement_expression_is_not_a_deferred_lambda_body(tmp_path: Path) -> None:
+    path = tmp_path / "app.cpp"
+    block = "({ try { if (source()) throw Err(); } catch (...) { return -1; } 4; })"
+    path.write_text(
+        "struct Err {};\nint source() { throw 1; }\n"
+        f"static int run() {{ return {block}; }}\n"
+        f"int size() {{ return sizeof({block}); }}\n"
+        "int main() { return run() + size(); }\n"
+    )
+    graph = parse_file(str(path), "cpp", strict=True)
+    run, size = graph.nodes["app:run"], graph.nodes["app:size"]
+    assert dict(run.attributes)["internal_linkage"] is True
+    assert [event.syntax for event in run.exception_events] == ["throw_statement", "catch_clause"]
+    assert run.exception_types == (TypeRef("Err"),)
+    assert len(run.branches) == 2
+    active = graph.error_evidence[run.id]
+    assert len(active.returns) == len(active.exits) == 1
+    assert [site.syntax for site in graph.call_sites.values() if site.caller_id == run.id] == [
+        "source()",
+        "Err()",
+    ]
+    assert not [site for site in graph.call_sites.values() if site.caller_id == size.id]
+    assert size.branches == size.exception_events == size.exception_types == ()
+    inactive = graph.error_evidence[size.id]
+    assert inactive.returns == inactive.exits == inactive.gaps == ()
+    assert not QueryEngine.from_graph(graph).error_trace(size.id)["origins"]
 
 
 @pytest.mark.parametrize(("guard", "enabled"), [("ifdef", "true"), ("ifndef", "false")])

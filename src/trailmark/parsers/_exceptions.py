@@ -391,12 +391,18 @@ def collect_exception_events(root: Node, file_path: str, graph: CodeGraph) -> No
         events.setdefault(owner.id, []).append(collector.event(node, classification))
     for identifier, collected in events.items():
         collected.sort(key=lambda event: (_start(event.location), _end(event.location)))
-        unit = graph.nodes[identifier]
-        graph.nodes[identifier] = replace(
-            unit,
-            exception_events=tuple(collected),
-            exception_types=_exception_types(unit, collected, graph.language),
+        graph.nodes[identifier] = with_exception_events(
+            graph.nodes[identifier], collected, graph.language
         )
+
+
+def with_exception_events(unit: CodeUnit, events: list[ExceptionEvent], language: str) -> CodeUnit:
+    """Keep legacy type hints consistent with the retained source events."""
+    return replace(
+        unit,
+        exception_events=tuple(events),
+        exception_types=_exception_types(unit, events, language),
+    )
 
 
 class _Collector:
