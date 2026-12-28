@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import replace
 
 from tree_sitter import Node
@@ -181,6 +182,16 @@ def _shadowed(receiver: Node, name: str, extra: dict[str, set[int]]) -> bool:
                 return True
             owner = owner.parent
     return False
+
+
+def java_bases(node: Node) -> Iterator[tuple[EdgeKind, str]]:
+    """Yield each written base name before any graph-wide name inference."""
+    for clause in node.named_children:
+        if clause.type not in {"superclass", "super_interfaces", "extends_interfaces"}:
+            continue
+        kind = EdgeKind.IMPLEMENTS if clause.type == "super_interfaces" else EdgeKind.INHERITS
+        for name in _base_names(clause):
+            yield kind, name
 
 
 def _base_names(node: Node) -> list[str]:

@@ -41,7 +41,7 @@ from trailmark.analysis._native_callbacks import detect_native_callbacks
 from trailmark.analysis._python_decorators import DecoratorFact, python_decorators
 from trailmark.analysis._python_php_entrypoints import detect_python_php_entrypoints
 from trailmark.analysis._script_handlers import detect_script_handlers
-from trailmark.analysis._startup import is_main, is_script_entry
+from trailmark.analysis._startup import is_main, is_script_entry, selected_mains
 from trailmark.analysis._swift_handlers import detect_swift_handlers
 from trailmark.models._parsing import CDeclarationIndex
 from trailmark.models.annotations import (
@@ -187,16 +187,7 @@ def detect_entrypoints(graph: CodeGraph, root_path: str) -> dict[str, Entrypoint
     ):
         detected.update(tags)
         for node_id, tag in tags.items():
-            graph.add_entrypoint_evidence(
-                EntrypointEvidence(
-                    node_id,
-                    "heuristic",
-                    rule,
-                    graph.nodes[node_id].location,
-                    details=(("kind", tag.kind.value), ("description", tag.description)),
-                    unresolved=("runtime_activation",),
-                )
-            )
+            graph.add_entrypoint_evidence(_tag_evidence(graph.nodes[node_id], tag, rule))
     for selected, root in _configuration_scopes(graph, root_path):
         repo_root = _find_repo_root(root)
         for tags in (
@@ -206,6 +197,37 @@ def detect_entrypoints(graph: CodeGraph, root_path: str) -> dict[str, Entrypoint
             detected.update(tags)
         graph.entrypoint_evidence.update(selected.entrypoint_evidence)
     return detected
+
+
+def _tag_evidence(unit: CodeUnit, tag: EntrypointTag, rule: str) -> EntrypointEvidence:
+    """Keep launch assumptions distinct from framework registration evidence."""
+    unresolved = ["runtime_activation"]
+    if rule == "main_name" and unit.name == "<top-level>":
+        rule = "csharp.top_level"
+        unresolved.append("project_membership")
+    elif rule == "main_name" and lower_suffix(unit.location.file_path) == ".java":
+        rule = "java.main"
+        flags = dict(unit.attributes)
+        unresolved.append("classpath")
+        if (
+            not unit.parameters
+            or not flags.get("java_static")
+            or flags.get("java_package_private")
+            or flags.get("java_protected")
+        ):
+            unresolved.append("launcher_version")
+        if not flags.get("java_static"):
+            unresolved.append("instance_construction")
+        if flags.get("java_native"):
+            unresolved.append("native_implementation")
+    return EntrypointEvidence(
+        unit.id,
+        "heuristic",
+        rule,
+        unit.location,
+        details=(("kind", tag.kind.value), ("description", tag.description)),
+        unresolved=tuple(unresolved),
+    )
 
 
 def _configuration_scopes(graph: CodeGraph, root_path: str) -> list[tuple[CodeGraph, Path]]:
@@ -1388,13 +1410,13 @@ def _detect_main_functions(
     Users who want a stricter posture can override via the override file.
     """
     result: dict[str, EntrypointTag] = {}
-    for node_id, unit in graph.nodes.items():
-        if not is_main(unit, declarations):
-            continue
-        result[node_id] = EntrypointTag(
+    for unit in selected_mains(graph, declarations):
+        result[unit.id] = EntrypointTag(
             kind=EntrypointKind.USER_INPUT,
             trust_level=TrustLevel.TRUSTED_INTERNAL,
-            description="CLI main() entrypoint",
+            description="C# top-level statements"
+            if unit.name == "<top-level>"
+            else "CLI main() entrypoint",
             asset_value=AssetValue.LOW,
         )
     return result

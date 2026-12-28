@@ -65,7 +65,14 @@ def _at_site(fact: Row, path: Path, line: int) -> bool:
         Path(loc["file_path"]) == path
         and loc["start_line"] <= line <= loc["end_line"]
         and not fact["rule"].endswith(".callable_reference")
-        and fact["rule"] not in {"source_pattern", "main_name", "executable_file_body"}
+        and fact["rule"]
+        not in {
+            "source_pattern",
+            "main_name",
+            "executable_file_body",
+            "java.main",
+            "csharp.top_level",
+        }
     )
 
 

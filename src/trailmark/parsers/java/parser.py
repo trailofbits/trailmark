@@ -26,6 +26,7 @@ from trailmark.parsers._common import (
     add_module_node,
     compute_complexity,
     extract_type_parameters,
+    first_child_by_type,
     link_type_relationships,
     make_location,
     module_id_from_path,
@@ -39,7 +40,7 @@ from trailmark.parsers._declarations import (
     callable_scope,
 )
 from trailmark.parsers._evidence import collect_source_evidence
-from trailmark.parsers._jvm import QualifiedCalls
+from trailmark.parsers._jvm import QualifiedCalls, java_bases
 from trailmark.parsers._nesting import bounded_nesting
 from trailmark.parsers._walk import walk_owned
 
@@ -180,6 +181,13 @@ def _extract_class(
     class_id = f"{parent_id}.{class_name}" if parent_id else f"{module_id}:{class_name}"
     kind = _CLASS_NODE_KINDS.get(node.type, NodeKind.CLASS)
     location = make_location(node, file_path)
+    flags = _modifiers(node)
+    inner = (
+        kind == NodeKind.CLASS
+        and parent_id is not None
+        and graph.nodes[parent_id].kind in {NodeKind.CLASS, NodeKind.ENUM}
+        and "static" not in flags
+    )
 
     class_unit = CodeUnit(
         id=class_id,
@@ -189,17 +197,15 @@ def _extract_class(
         type_parameters=extract_type_parameters(node),
         docstring=_extract_docstring(node),
         attributes=(("java_servlet_base", _servlet_base(node)),)
-        + (
-            (("java_package_private", True),)
-            if parent_id is None and "public" not in _modifiers(node)
-            else ()
-        ),
+        + ((("java_package_private", True),) if _package_private(node, flags) else ())
+        + ((("java_abstract", True),) if "abstract" in flags else ())
+        + ((("java_private", True),) if "private" in flags else ())
+        + ((("java_inner", True),) if inner else ()),
     )
     add_type(graph, class_unit)
     add_contains_edge(graph, parent_id or module_id, class_id)
 
     _extract_inheritance(node, class_id, module_id, graph)
-    _extract_implements(node, class_id, module_id, graph)
     _visit_class_body(node, file_path, module_id, class_id, graph)
 
 
@@ -241,7 +247,7 @@ def _extract_inheritance(
     module_id: str,
     graph: CodeGraph,
 ) -> None:
-    """Extract INHERITS edge from superclass field."""
+    """Record each superclass and interface relationship."""
     if node.type == "object_creation_expression":
         base = node.child_by_field_name("type")
         if base is not None:
@@ -258,56 +264,15 @@ def _extract_inheritance(
                 )
             )
         return
-    superclass = node.child_by_field_name("superclass")
-    if superclass is None:
-        return
-    for child in superclass.children:
-        if child.type in {"type_identifier", "scoped_type_identifier", "generic_type"}:
-            base_name = node_text(child)
-            base_id = f"{module_id}:{base_name}"
-            graph.edges.append(
-                CodeEdge(
-                    source_id=class_id,
-                    target_id=base_id,
-                    kind=EdgeKind.INHERITS,
-                    confidence=EdgeConfidence.INFERRED,
-                )
+    for kind, name in java_bases(node):
+        graph.edges.append(
+            CodeEdge(
+                source_id=class_id,
+                target_id=f"{module_id}:{name}",
+                kind=kind,
+                confidence=EdgeConfidence.INFERRED,
             )
-            return
-
-
-def _extract_implements(
-    node: Node,
-    class_id: str,
-    module_id: str,
-    graph: CodeGraph,
-) -> None:
-    """Extract IMPLEMENTS edges from interfaces field."""
-    interfaces = node.child_by_field_name("interfaces")
-    if interfaces is None:
-        return
-    for child in interfaces.children:
-        iface_name = _interface_type_name(child)
-        if iface_name:
-            iface_id = f"{module_id}:{iface_name}"
-            graph.edges.append(
-                CodeEdge(
-                    source_id=class_id,
-                    target_id=iface_id,
-                    kind=EdgeKind.IMPLEMENTS,
-                    confidence=EdgeConfidence.INFERRED,
-                )
-            )
-
-
-def _interface_type_name(node: Node) -> str:
-    """Extract interface name from a type_list child."""
-    if node.type in ("type_identifier", "generic_type"):
-        return node_text(node)
-    for child in node.children:
-        if child.type in ("type_identifier", "generic_type"):
-            return node_text(child)
-    return ""
+        )
 
 
 @bounded_nesting
@@ -534,7 +499,7 @@ def _extract_parameters(node: Node) -> list[Parameter]:
 
     params: list[Parameter] = []
     for child in params_node.children:
-        if child.type == "formal_parameter":
+        if child.type in {"formal_parameter", "spread_parameter"}:
             param = _parse_single_param(child)
             if param is not None:
                 params.append(param)
@@ -542,25 +507,57 @@ def _extract_parameters(node: Node) -> list[Parameter]:
 
 
 def _parse_single_param(node: Node) -> Parameter | None:
-    """Parse a single formal_parameter node into a Parameter."""
-    name_node = node.child_by_field_name("name")
-    type_node = node.child_by_field_name("type")
+    """Preserve array rank across type, declarator and varargs syntax."""
+    if node.type == "spread_parameter":
+        # The grammar nests the name under a variable declarator for varargs.
+        declarator = first_child_by_type(node, "variable_declarator")
+        name_node = declarator.child_by_field_name("name") if declarator is not None else None
+        type_node = next(
+            (
+                c
+                for c in node.named_children
+                if not c.is_extra and c.type not in {"modifiers", "variable_declarator"}
+            ),
+            None,
+        )
+        rank = 1
+    else:
+        name_node = node.child_by_field_name("name")
+        type_node = node.child_by_field_name("type")
+        rank = _array_rank(node)
     if name_node is None:
         return None
     name = node_text(name_node)
     type_ref = _parse_type_node(type_node) if type_node else None
+    if rank and type_ref is not None:
+        type_ref = replace(type_ref, name=type_ref.name + "[]" * rank)
     return Parameter(name=name, type_ref=type_ref)
+
+
+def _array_rank(node: Node) -> int:
+    dimensions = node.child_by_field_name("dimensions")
+    return sum(c.type == "[" for c in dimensions.children) if dimensions is not None else 0
 
 
 def _parse_type_node(type_node: Node) -> TypeRef:
     """Parse a Java type node into a TypeRef."""
     if type_node.type == "generic_type":
         return _parse_generic_type(type_node)
+    if type_node.type == "scoped_type_identifier":
+        parts = [
+            node_text(c)
+            for c in walk_owned(
+                type_node,
+                boundaries=frozenset({"annotation", "marker_annotation", "type_arguments"}),
+            )
+            if c.type == "type_identifier"
+        ]
+        return TypeRef(name=".".join(parts))
     if type_node.type == "array_type":
-        inner = type_node.children[0] if type_node.children else None
+        inner = type_node.child_by_field_name("element")
         if inner:
             base = _parse_type_node(inner)
-            return TypeRef(name=f"{base.name}[]")
+            return replace(base, name=base.name + "[]" * _array_rank(type_node))
         return TypeRef(name=node_text(type_node))
     return TypeRef(name=node_text(type_node))
 
@@ -570,8 +567,8 @@ def _parse_generic_type(node: Node) -> TypeRef:
     name = ""
     args: list[TypeRef] = []
     for child in node.children:
-        if child.type == "type_identifier":
-            name = node_text(child)
+        if child.type in {"type_identifier", "scoped_type_identifier"}:
+            name = _parse_type_node(child).name
         elif child.type == "type_arguments":
             for sub in child.children:
                 if sub.is_named and sub.type != ",":
@@ -959,6 +956,7 @@ def _function_unit(
             ("java_private", "private" in flags),
             ("java_static", "static" in flags),
         )
+        + ((("java_native", True),) if "native" in flags else ())
         + ((("java_package_private", True),) if _package_private(node, flags) else ())
         + ((("java_protected", True),) if "protected" in flags else ()),
     )

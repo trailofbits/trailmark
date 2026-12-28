@@ -351,7 +351,7 @@ class _Owners:
                 unit.kind == NodeKind.MODULE,
                 unit.location.end_line - unit.location.start_line,
                 _end(unit.location)[1] - _start(unit.location)[1],
-                unit.name in {"<chunk>", "<script>"},
+                unit.name in {"<chunk>", "<script>", "<top-level>"},
                 unit.id,
             ),
         )

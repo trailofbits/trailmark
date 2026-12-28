@@ -197,14 +197,49 @@ def _visit_module(
     walking and route subsequent children through ``_visit_ns_child``,
     mirroring what ``_extract_namespace`` does with a braced body.
     """
+    statements: list[Node] = []
     ns_id = None
     for child in root.children:
         if child.type == "file_scoped_namespace_declaration":
             ns_id = _create_namespace_unit(child, file_path, module_id, graph)
         elif ns_id is not None:
             _visit_ns_child(child, file_path, module_id, ns_id, graph)
+        elif child.type == "global_statement":
+            statements.append(child)
         else:
             _visit_top_level(child, file_path, module_id, graph)
+    if statements:
+        _extract_top_level(statements, file_path, module_id, graph)
+
+
+def _extract_top_level(
+    statements: list[Node], file_path: str, module_id: str, graph: CodeGraph
+) -> None:
+    """Represent the implicit entry method without inventing a Program class."""
+    branches: list[BranchInfo] = []
+    exceptions: list[TypeRef] = []
+    calls: list[tuple[str, Node]] = []
+    for statement in statements:
+        _visit_node(statement, file_path, branches, exceptions, calls)
+    end = statements[-1].end_point
+    unit = CodeUnit(
+        id=f"{module_id}:<top-level>",
+        name="<top-level>",
+        kind=NodeKind.FUNCTION,
+        location=replace(
+            make_location(statements[0], file_path), end_line=end.row + 1, end_col=end.column
+        ),
+        exception_types=tuple(exceptions),
+        cyclomatic_complexity=compute_complexity(branches),
+        branches=tuple(branches),
+        attributes=(("csharp_main", True),),
+    )
+    owner = add_callable(graph, unit)
+    add_contains_edge(graph, module_id, owner)
+    # Preserve the existing module-relative IDs for local functions and callbacks.
+    for statement in statements:
+        _extract_nested_functions(statement, file_path, module_id, None, graph)
+    _add_call_edges(calls, owner, module_id, None, file_path, graph)
 
 
 def _visit_top_level(
@@ -216,9 +251,6 @@ def _visit_top_level(
     """Dispatch a single top-level node."""
     if child.type == "namespace_declaration":
         _extract_namespace(child, file_path, module_id, graph)
-    elif child.type == "global_statement":
-        # Keep top-level callbacks and local functions under their source module.
-        _extract_nested_functions(child, file_path, module_id, None, graph)
     elif child.type in _CLASS_NODE_KINDS:
         _extract_class(child, file_path, module_id, graph)
     elif child.type in _FUNCTION_TYPES:
