@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.parse_work import count_work
 from trailmark.models import EdgeKind, NodeKind
 from trailmark.parse import parse_directory
 from trailmark.query.api import QueryEngine
@@ -26,6 +27,15 @@ def _write_package(tmp_path: Path) -> Path:
     (root / "word.masm").write_text("pub proc check\n    adv_pushw u32assertw\nend\n")
     (tmp_path / "decoy.masm").write_text("pub proc check\n    nop\nend\n")
     return root
+
+
+@pytest.mark.mutation_fast
+def test_module_cannot_declare_itself_as_a_child(tmp_path: Path) -> None:
+    # Check the parent relation before any qualified call needs to walk it.
+    (tmp_path / "mod.masm").write_text("pub mod mod\n")
+    graph = parse_directory(str(tmp_path), "masm", strict=True)
+    assert "mod" in graph.nodes
+    assert not any(edge.kind == EdgeKind.IMPORTS for edge in graph.edges)
 
 
 @pytest.mark.mutation_fast
@@ -73,7 +83,9 @@ def test_masm_unproved_qualified_calls_stay_unresolved(
 ) -> None:
     path = _write_package(tmp_path) / file
     path.write_text(path.read_text().replace(before, after))
-    graph = parse_directory(str(tmp_path), "masm", strict=True)
+    graph, _ = count_work(
+        lambda: parse_directory(str(tmp_path), "masm", strict=True), max_work=100_000
+    )
     calls = [edge for edge in graph.edges if edge.kind == EdgeKind.CALLS]
     assert len(calls) == 3
     assert all(graph.nodes[e.target_id].kind == NodeKind.PROXY for e in calls)
