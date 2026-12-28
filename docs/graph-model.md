@@ -351,6 +351,11 @@ IDs have the form `module:function`, `module:Class`, or `module:Class.method`.
   keeps the base ID.
   Nested declarations inherit their owner's final positioned ID. JavaScript and
   TypeScript getter/setter bodies also retain distinct positioned callable IDs.
+- **Go initializers** keep `file:init` when a file declares one. Repeated
+  `init` functions in a file get separate `@line_column` suffixes, as do
+  repeated blank functions and methods. Each body owns its calls and failure
+  evidence. Bare calls cannot select these declarations. The graph does
+  not model Go's initialization order.
 - **Rust local items** keep their enclosing function in the ID, and repeated
   local names gain a byte-offset suffix. See [Rust](languages.md#rust-and-verus).
 - **Declared package IDs** (for example, Protobuf packages) are not renamed.
