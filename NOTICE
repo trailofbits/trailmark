@@ -50,7 +50,8 @@ This product bundles the following third-party components:
   Copyright (c) 2020 nonsense0202
   Full MIT notices: src/trailmark/tree_sitter_custom/move/NOTICE
   Trailmark adds inline/package modifiers, Aptos-style function-type returns,
-  acquires clauses, for ranges, and compound assignment operators.
+  acquires clauses, for ranges, compound assignment operators, and optional
+  function signatures on specification blocks.
 
 - tree-sitter-dafny grammar (src/trailmark/tree_sitter_custom/dafny/)
   Copyright (c) 2026 tree-sitter-dafny contributors

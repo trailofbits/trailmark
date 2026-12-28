@@ -151,11 +151,32 @@ def _add_contracts(node: Node, source: Source, owner: str) -> None:
     head = node.child_by_field_name("function")
     if node.type != "application_expression" or head is None:
         return
+    arguments = node.children_by_field_name("argument")
+    # Lemma p abbreviates Lemma (ensures p). A measure or SMT trigger
+    # following p has its own syntax and lies outside the postcondition.
+    if (
+        node_text(head) == "Lemma"
+        and arguments
+        and _predicate(arguments[0])
+        and all(
+            _unparenthesized(a).type in {"decreases_expression", "list_expression"}
+            for a in arguments[1:]
+        )
+    ):
+        add_contract(
+            source.graph,
+            owner,
+            head,
+            source.path,
+            AnnotationKind.POSTCONDITION,
+            keyword="Lemma",
+            data=source.data,
+            last=arguments[0],
+        )
     if head.type == "qualified_identifier":
         head = head.named_children[-1]
     if head.type != "constructor_identifier":
         return
-    arguments = node.children_by_field_name("argument")
     if arguments and node_text(head) in {"Tot", "GTot", "Pure", "Ghost"}:
         _refinement(arguments[0], source, owner, signature, "result")
     for argument in arguments:

@@ -44,7 +44,15 @@ _PROOF = {
         ("assert_statement", "assert_expression", "fn_assert_expression"), AnnotationKind.ASSERTION
     ),
     **dict.fromkeys(
-        ("assume_statement", "assume_expression", "fn_assume_expression"), AnnotationKind.ASSUMPTION
+        (
+            "assume_statement",
+            "assume_expression",
+            "fn_assume_expression",
+            "expect_statement",
+            "expect_expression",
+            "fn_expect_expression",
+        ),
+        AnnotationKind.ASSUMPTION,
     ),
 }
 
@@ -339,6 +347,12 @@ class DafnyParser(FormalParser):
                 attributes=(("ghost", "ghost" in modifiers), ("executable", False)),
             )
             bindings = _type_contract(node, env.source, owner) if kind == NodeKind.STRUCT else ()
+            if node.type == "constant_field_decl" and not node.has_error:
+                parts = iter(node.children)
+                if any(part.type == ":=" for part in parts):
+                    initializer = next((p for p in parts if p.is_named and not p.is_extra), None)
+                    if initializer is not None:
+                        _body_contracts(initializer, env.source, owner)
             self._references(node, owner, env, bindings=bindings, context="initializer")
 
     def _function(self, node: Node, env: Namespace, modifiers: set[str]) -> None:

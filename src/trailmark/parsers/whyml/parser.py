@@ -318,7 +318,15 @@ class WhyMLParser(FormalParser):
         typed = node.child_by_field_name("type")
         if typed is not None:
             unit = source.graph.nodes[owner]
-            source.graph.nodes[owner] = replace(unit, return_type=TypeRef(node_text(typed)))
+            result = node_text(typed)
+            if typed.type == "named_results" and not typed.has_error:
+                types = [
+                    node_text(t)
+                    for part in typed.named_children
+                    if (t := part.child_by_field_name("type")) is not None
+                ]
+                result = types[0] if len(types) == 1 else f"({', '.join(types)})"
+            source.graph.nodes[owner] = replace(unit, return_type=TypeRef(result))
         for child in node.named_children:
             if child.type == "recursive_binding":
                 self._declaration(child, env, group=group)

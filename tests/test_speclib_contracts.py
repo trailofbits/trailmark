@@ -326,3 +326,127 @@ def extra_comma(): pass
         a.kind == AnnotationKind.CONTRACT_CANDIDATE for a in graph.annotations["sample:unknown"]
     )
     assert not any(n.kind == NodeKind.SPECIFICATION for n in graph.nodes.values())
+
+
+def test_speclib_member_writes_follow_receiver_and_source_order(tmp_path: Path) -> None:
+    graph = parse_clauses(
+        tmp_path / "sample.py",
+        """\
+import speclib as sp
+import other
+def unrelated(pre, post):
+    return lambda f: f
+saved = sp.contract3
+other.contract3 = unrelated
+@sp.contract3(p, q)
+def before(): pass
+alias = sp
+alias.contract3 = unrelated
+@sp.contract3(p, q)
+def after(): pass
+@saved(p, q)
+def earlier_binding(): pass
+from speclib import contract3
+@contract3(p, q)
+def later_import(): pass
+sp.contract3 = saved
+@sp.contract3(p, q)
+def restored(): pass
+class Swap:
+    replacement = unrelated
+    sp.contract3 = replacement
+@sp.contract3(p, q)
+def after_class(): pass
+""",
+    )
+    assert set(graph.annotations) == {"sample:before", "sample:earlier_binding", "sample:restored"}
+    for owner in graph.annotations:
+        assert clauses(graph, owner) == [
+            ("precondition", None, "p"),
+            ("postcondition", None, "q"),
+        ]
+
+
+def test_conditional_speclib_aliases_preserve_candidates(tmp_path: Path) -> None:
+    graph = parse_clauses(
+        tmp_path / "sample.py",
+        """\
+from __future__ import annotations
+if enabled:
+    from speclib import contract3 as spec
+    import lib.speclib as sp
+else:
+    from other import contract3 as spec
+    import other as sp
+@spec(p, q)
+def decorated(): pass
+def annotated() -> sp.contract(int, p, q): pass
+import speclib as s
+if debug:
+    s.contract3 = other
+@s.contract3(p, q)
+def conditional(): pass
+if enabled:
+    from other import contract3 as unrelated
+@unrelated(p, q)
+def unrelated_source(): pass
+""",
+    )
+    assert set(graph.annotations) == {"sample:decorated", "sample:annotated", "sample:conditional"}
+    for pair in graph.annotations.values():
+        assert [a.possible_kind for a in pair] == [
+            AnnotationKind.PRECONDITION,
+            AnnotationKind.POSTCONDITION,
+        ]
+        assert all(a.confidence == "uncertain" for a in pair)
+    engine = QueryEngine.from_graph(graph)
+    assert not engine.nodes_with_annotation(AnnotationKind.PRECONDITION)
+    assert not engine.nodes_with_annotation(AnnotationKind.POSTCONDITION)
+    assert len(engine.nodes_with_annotation(AnnotationKind.CONTRACT_CANDIDATE)) == 3
+
+
+def test_assigned_speclib_aliases_and_class_definition_order(tmp_path: Path) -> None:
+    graph = parse_clauses(
+        tmp_path / "sample.py",
+        """\
+import speclib as sp
+import other
+class Verified:
+    @sp.contract3(first, second)
+    def before(self): pass
+factory = sp.contract3
+if debug:
+    factory = other.contract3
+@factory(a, b)
+def invoked(): pass
+if debug:
+    alias = sp
+else:
+    alias = other
+alias.contract3 = other.contract3
+@sp.contract3(c, d)
+def reassigned(): pass
+import other as sp
+@sp.contract3(e, f)
+def ignored(): pass
+""",
+    )
+    assert set(graph.annotations) == {
+        "sample:Verified.before",
+        "sample:invoked",
+        "sample:reassigned",
+    }
+    assert clauses(graph, "sample:Verified.before") == [
+        ("precondition", None, "first"),
+        ("postcondition", None, "second"),
+    ]
+    for name in ("invoked", "reassigned"):
+        rows = graph.annotations[f"sample:{name}"]
+        assert [a.possible_kind for a in rows] == [
+            AnnotationKind.PRECONDITION,
+            AnnotationKind.POSTCONDITION,
+        ]
+        assert all(
+            a.kind == AnnotationKind.CONTRACT_CANDIDATE and a.confidence == "uncertain"
+            for a in rows
+        )

@@ -136,6 +136,7 @@ class _Value:
     method: str | None = None
     member_access: bool = False
     imported_module: str = ""
+    possible_imports: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -231,6 +232,7 @@ def expression_bindings(
     expressions: list[Node],
     *,
     star_exports: _StarExports | None = None,
+    track_members: frozenset[str] = frozenset(),
 ) -> dict[Node, _Value]:
     """Resolve eager expressions through the same lexical bindings as decorators.
 
@@ -238,10 +240,14 @@ def expression_bindings(
     enclosing scope, rather than the class or function being defined.
     For a star import, a set records possible names. A mapping supplies the
     qualified paths of known exports from a direct module-level import.
+    Tracked members also retain conditional import paths and explicit stores
+    through aliases of an imported module.
     """
     if not expressions:
         return {}
     analyzer = _Analyzer(path, root, star_exports)
+    if track_members:
+        analyzer.track_members(track_members)
     return {
         expression: analyzer._evaluate(expression, scope, expression.start_byte, 0)
         for expression, scope in analyzer._call_scopes(expressions)
@@ -264,6 +270,8 @@ class _Analyzer:
         self._root = root
         self._scopes = _build_scopes(root)
         self._module = self._scopes[root.id]
+        self._tracked: frozenset[str] = frozenset()
+        self._remaining_aliases = 0
         # A literal __all__ limits which names a star import can hide. Only
         # explicitly supplied paths also establish the provenance of a name.
         if star_exports:
@@ -305,6 +313,82 @@ class _Analyzer:
         while parent is not None and parent.id not in self._scopes:
             parent = parent.parent
         return self._module if parent is None else self._scopes[parent.id]
+
+    def track_members(self, names: frozenset[str]) -> None:
+        """Index explicit writes under qualified names so module aliases share them."""
+        self._tracked = names
+        # _walk uses a LIFO stack, so reverse it to see sibling stores in source order.
+        for node in reversed(_walk(self._root)):
+            if node.type not in _STORE_FIELDS and node.type != "delete_statement":
+                continue
+            target = (
+                node
+                if node.type == "delete_statement"
+                else node.child_by_field_name(_STORE_FIELDS[node.type])
+            )
+            if target is None:
+                continue
+            right = node.child_by_field_name("right") if node.type == "assignment" else None
+            if node.type == "assignment" and right is None:
+                continue
+            pending = [target]
+            while pending:
+                part = pending.pop()
+                if part.type in {
+                    "tuple_pattern",
+                    "list_pattern",
+                    "pattern_list",
+                    "delete_statement",
+                    "expression_list",
+                    "parenthesized_expression",
+                }:
+                    pending.extend(part.named_children)
+                    continue
+                attr = part.child_by_field_name("attribute")
+                receiver = part.child_by_field_name("object")
+                if attr is None or receiver is None or _text(attr) not in names:
+                    continue
+                scope = self._owner(node)
+                # Resolve the receiver alone so successive writes to the
+                # same member share an address even after its value changes.
+                value = self._evaluate(receiver, scope, node.start_byte, 0)
+                known = value.binding in _IMPORTS and value.path is not None
+                paths = (value.path,) if known else value.possible_imports
+                # Class bodies execute immediately. Store the effect in the
+                # enclosing execution scope, keeping its original position.
+                direct = known and _statement_block(node) == scope.body
+                while scope.is_class and scope.parent is not None:
+                    direct &= _statement_block(scope.body) == scope.parent.body
+                    scope = scope.parent
+                store = _Binding(
+                    "assign", node.start_byte, direct, right if part == target else None
+                )
+                for path in paths:
+                    scope.bindings.setdefault(f"{path}.{_text(attr)}", []).append(store)
+
+    def _stored(self, value: _Value, scope: _Scope, position: int | None, depth: int) -> _Value:
+        """A saved member sees the write history at capture time, not at its later use."""
+        if value.method not in self._tracked or value.binding not in _IMPORTS or not value.path:
+            return value
+        current: _Scope | None = scope
+        while current is not None:
+            stores = current.bindings.get(value.path, ())
+            for store in reversed(stores):
+                if position is not None and store.start >= position:
+                    continue
+                if store.direct and isinstance(store.target, Node):
+                    if store.target.type == "lambda":
+                        return _Value("enclosing_local")
+                    replacement = self._evaluate(
+                        store.target, self._owner(store.target), store.start, depth + 1
+                    )
+                    if replacement.binding not in _UNRESOLVED:
+                        return replacement
+                return _Value(
+                    "ambiguous", method=value.method, possible_imports=frozenset({value.path})
+                )
+            current = _enclosing(current)
+        return value
 
     def _call_scopes(self, calls: list[Node]) -> Iterator[tuple[Node, _Scope]]:
         """Assign call scopes by source range without climbing long receiver chains."""
@@ -416,6 +500,9 @@ class _Analyzer:
     def _evaluate(self, node: Node, scope: _Scope, position: int | None, depth: int) -> _Value:
         if depth >= _MAX_DEPTH:
             return _Value("ambiguous")
+        if depth == 0 and self._tracked:
+            # Conditional aliases can form a branching graph of earlier assignments.
+            self._remaining_aliases = _MAX_DEPTH
         if node.type == "identifier":
             return self._resolve(_text(node), scope, position, depth)
         if node.type == "parenthesized_expression" and node.named_child_count == 1:
@@ -427,7 +514,8 @@ class _Analyzer:
         if node.type == "call":
             return _called(value)
         attribute = node.child_by_field_name("attribute")
-        return self._member(value, _text(attribute) if attribute is not None else "")
+        member = self._member(value, _text(attribute) if attribute is not None else "")
+        return self._stored(member, scope, position, depth)
 
     def _resolve(self, name: str, scope: _Scope, position: int | None, depth: int) -> _Value:
         binding, owner = self._lookup(name, scope, position)
@@ -440,7 +528,10 @@ class _Analyzer:
             if binding.kind == "import_name":
                 # The separator also carries the relative level in `from .. import name`.
                 module = prefix if prefix.strip(".") else prefix + "."
-            return _Value(_IMPORTS[binding.kind], target, method=member, imported_module=module)
+            value = _Value(_IMPORTS[binding.kind], target, method=member, imported_module=module)
+            if binding.kind == "import_name" and owner is not None:
+                return self._stored(value, owner, binding.start, depth)
+            return value
         if binding.kind == "parameter":
             return _Value("parameter", method=name)
         if binding.kind == "definition" and isinstance(target, Node):
@@ -450,7 +541,30 @@ class _Analyzer:
             start = binding.start if binding.direct else None
             value = self._evaluate(target, owner, start, depth + 1)
             return value if value.method is not None else replace(value, method=name)
-        return _Value("ambiguous", method=name)
+        possible: set[str] = set()
+        if self._tracked and owner is not None:
+            for option in reversed(owner.bindings.get(name, [])):
+                if (
+                    (owner is scope or scope.is_class)
+                    and position is not None
+                    and option.start >= position
+                ):
+                    continue
+                if option.kind in _IMPORTS and isinstance(option.target, str):
+                    possible.add(option.target)
+                elif (
+                    option.kind == "assign"
+                    and isinstance(option.target, Node)
+                    and self._remaining_aliases
+                ):
+                    self._remaining_aliases -= 1
+                    alias = self._evaluate(option.target, owner, option.start, depth + 1)
+                    if alias.binding in _IMPORTS and alias.path:
+                        possible.add(alias.path)
+                    possible.update(alias.possible_imports)
+                if option.direct:
+                    break
+        return _Value("ambiguous", method=name, possible_imports=frozenset(possible))
 
     def _lookup(
         self, name: str, scope: _Scope, position: int | None
@@ -465,13 +579,15 @@ class _Analyzer:
                 return (_OPAQUE if _star_shadows(current, binding, position) else binding), current
             if current.star_imports:
                 return _OPAQUE, current
+            if not (self._tracked and current.is_class):
+                position = None
             current = _enclosing(current)
-            position = None
         return None, None
 
     def _member(self, value: _Value, attribute: str) -> _Value:
         if value.binding in _UNRESOLVED:
-            return replace(value, method=attribute, member_access=True)
+            paths = frozenset(f"{path}.{attribute}" for path in value.possible_imports)
+            return replace(value, method=attribute, member_access=True, possible_imports=paths)
         # Only a single undecorated def in a local class body proves the member.
         scope = self._scopes.get(value.node.id) if value.node is not None else None
         found = scope.bindings.get(attribute, []) if scope is not None and scope.is_class else []

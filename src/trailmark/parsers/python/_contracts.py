@@ -175,24 +175,32 @@ def extract_contracts(root: Node, source: bytes, path: str, module: str, graph: 
         path,
         [site.head for site in sites],
         star_exports=_wildcard(root),
+        track_members=frozenset(_ARGUMENTS),
     )
     for site in sites:
         value = bindings[site.head]
         name = value.method
-        if name is None or name not in site.forms:
-            continue
         if value.binding in {"import_name", "import_module"}:
             if value.path is None or value.path.rpartition(".")[0] not in _MODULES:
                 continue
             candidate = False
         elif value.binding in {"unbound", "ambiguous"}:
-            if (
+            possible = {
+                member
+                for prefix, _, member in (path.rpartition(".") for path in value.possible_imports)
+                if prefix in _MODULES and member in site.forms
+            }
+            if len(possible) == 1:
+                name = possible.pop()
+            elif possible or (
                 site.head.type == "attribute"
                 and node_text(site.head).rpartition(".")[0] not in _MODULES
             ):
                 continue
             candidate = True
         else:
+            continue
+        if name is None or name not in site.forms:
             continue
         args = _arguments(site.call, name)
         if args is None:

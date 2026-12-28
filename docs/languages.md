@@ -275,7 +275,9 @@ same-name local macro definition prevent alias resolution.
 - Loop clauses stay on the function with `scope="loop"`, including
   `invariant`, `invariant_ensures`, `invariant_except_break`, `ensures`,
   and `decreases`. Assertions and assumptions carry `scope="body"`.
-  Closure contracts remain separate from the enclosing function.
+  Rust and Verus closures own their clauses on the `$lambda@` node.
+  Verus clauses retain `cfg` guards from enclosing Rust modules, the macro
+  invocation and the declaration, followed by any local guards.
 - A `#[verifier::type_invariant]` spec predicate can appear in an impl or
   as a free function. Trailmark attaches its body to a unique local struct
   or enum identified by the receiver or a direct type argument.
@@ -710,6 +712,9 @@ Trailmark also records `reads`, `modifies`, `decreases`, loop invariants,
 subset and newtype predicates, and explicit assertions and assumptions.
 For a statement-expression such as `assert P(x); f(x)`, the assertion ends
 at the semicolon and the call to `f` retains its computational context.
+Constant initializers can also own assertions and assumptions.
+Dafny assumes `expect` conditions during verification and checks them at
+runtime. Trailmark records an assumption with `keyword="expect"`.
 Lambda requirements and quantified statement postconditions do not describe
 the enclosing declaration. Receiver-dependent discriminators and export-set
 lookup remain incomplete.
@@ -730,6 +735,8 @@ that signature into its unique implementation, pass
 records source evidence rather than another runtime call.
 Explicit `requires` and `ensures` in the result computation type remain
 [source contracts](python-api.md#source-contracts) on the declaration that states them.
+The shorthand `Lemma p` supplies a postcondition with `keyword="Lemma"`.
+Its span ends after the predicate, before any measure or SMT trigger.
 Trailmark records `decreases` and direct parameter and result refinements,
 including result types of `Tot`, `GTot`, `Pure`, and `Ghost`. Type aliases
 and record fields can supply invariants. An `assert` or `assume` expression
@@ -789,6 +796,9 @@ Explicit `requires` and `ensures` clauses retain optional names as
 [source contracts](python-api.md#source-contracts). Each `returns` or
 `raises` clause with one or more pattern-condition pairs supplies a single
 postcondition. Bare exception lists supply an `exceptional_condition`.
+Named results such as `: (r:int)` and `: (left:int, right:int)` bind names
+in postconditions. They do not add input parameters or shadow functions
+in the precondition or executable body.
 Trailmark records `reads`, `writes`, and `alias` even for empty effects.
 It also records `variant`, `diverges`, type and loop invariants, and
 `assert`, `check`, and `assume` expressions.

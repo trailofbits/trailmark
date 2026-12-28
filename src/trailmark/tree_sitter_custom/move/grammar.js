@@ -317,10 +317,16 @@ module.exports = grammar({
     ),
     _spec_block_target: $ => choice(
       $.identifier,
+      $.spec_block_target_fun,
       alias('module', $.spec_block_target_module),
       $.spec_block_target_schema,
     ),
-    spec_block_target_fun: $ => seq('fun', $._function_identifier),
+    spec_block_target_fun: $ => seq(
+      field('name', $._function_identifier),
+      optional(field('type_parameters', $.type_parameters)),
+      field('parameters', $.function_parameters),
+      optional(field('return_type', $.ret_type)),
+    ),
     spec_block_target_struct: $ => seq('struct', $._struct_identifier),
     spec_block_target_schema: $ => seq(
       'schema',

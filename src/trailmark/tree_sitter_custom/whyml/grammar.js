@@ -184,7 +184,7 @@ module.exports = grammar({
         repeat(choice("ghost", "lemma", "function", "predicate", "constant", "ref")),
         field("name", choice($.identifier, $.operator_name)),
         repeat(field("parameter", choice($.binder, $.identifier, $.unit))),
-        optional(seq(":", field("type", $._type))),
+        optional(seq(":", field("type", $._result))),
         repeat($.contract),
         "=",
         repeat($.contract),
@@ -196,9 +196,13 @@ module.exports = grammar({
         repeat(choice("ghost", "function", "predicate", "constant", "ref")),
         field("name", choice($.identifier, $.operator_name)),
         repeat(field("parameter", choice($.binder, $.unit))),
-        optional(seq(":", field("type", $._type))),
+        optional(seq(":", field("type", $._result))),
         repeat($.contract),
       ),
+    _result: ($) => choice($._type, $.named_results),
+    named_results: ($) => seq("(", comma($.named_result), ")"),
+    named_result: ($) =>
+      seq(optional("ghost"), field("name", $.identifier), ":", field("type", $._type)),
     proposition: ($) =>
       seq(
         choice("axiom", "lemma", "goal"),

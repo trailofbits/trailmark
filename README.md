@@ -99,6 +99,7 @@ print(engine.module_cycles())
   and assumptions. Coverage includes Dafny, F*, WhyML, Verus, Move, Kani,
   Hax, Prusti, Creusot, Anodized, and Rust and Python hacspec. Verus
   specifications without bodies have distinct, non-callable owners.
+  Rust and Verus closures own their verification clauses.
   Query unresolved contract candidates separately.
 - [**Review input constraints**](https://github.com/trailofbits/trailmark/blob/main/docs/constraints.md).
   Save portable claims and typed preconditions;

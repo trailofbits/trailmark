@@ -1,6 +1,6 @@
 """Source-level Verus specifications in parsed verus! blocks."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 from tree_sitter import Node
 
@@ -64,7 +64,16 @@ _PROOF_SCOPES = VALUE_SCOPES | {"quantifier_expression", "assert_forall_expressi
 
 
 def verus_item(node: Node) -> bool:
+    if node.type == "closure_expression":
+        node = _enclosing_function(node)
     return node.parent is not None and node.parent.type == "declaration_with_attrs"
+
+
+def _enclosing_function(node: Node) -> Node:
+    """Include captures in a Verus closure's local binding index."""
+    while node.type != "function_item" and node.parent is not None:
+        node = node.parent
+    return node
 
 
 def type_invariant(node: Node, source: bytes) -> bool:
@@ -117,7 +126,7 @@ def _proof_regions(node: Node, source: bytes) -> Iterator[tuple[Node, str]]:
     if type_invariant(node, source):
         yield body, "contract"
         return
-    for part in walk_owned(body, boundaries=_PROOF_REGIONS):
+    for part in walk_owned(body, boundaries=_PROOF_REGIONS, root_is_owner=False):
         if part.type in _CLAUSES:
             yield part, "contract"
         elif part.type in _PROOF or part.type == "proof_block":
@@ -138,7 +147,7 @@ def _proof_heads(region: Node) -> Iterator[Node]:
 
 def proof_callees(node: Node, source: bytes) -> Iterator[tuple[Node, tuple[str, ...], str]]:
     """Yield direct dependencies once, even for nested proof blocks and assertions."""
-    if node.type != "function_item" or not verus_item(node):
+    if node.type not in {"function_item", "closure_expression"} or not verus_item(node):
         return
     bindings = None
     for region, context in _proof_regions(node, source):
@@ -149,7 +158,7 @@ def proof_callees(node: Node, source: bytes) -> Iterator[tuple[Node, tuple[str, 
             if len(path) == 1:
                 # The file-wide Rust index sees only the outer macro's token tree.
                 if bindings is None:
-                    bindings = ScopeIndex(node, _PROOF_SCOPES, VALUE_BINDINGS)
+                    bindings = ScopeIndex(_enclosing_function(node), _PROOF_SCOPES, VALUE_BINDINGS)
                 if shadowed_callee(head, path[0], bindings):
                     continue
             yield head, path, context
@@ -167,7 +176,13 @@ def declaration_clauses(node: Node, source: bytes) -> list[Node]:
 
 
 def record_clause(
-    graph: CodeGraph, owner: str, clause: Node, path: str, *, loop: Node | None = None
+    graph: CodeGraph,
+    owner: str,
+    clause: Node,
+    path: str,
+    *,
+    guards: tuple[str, ...],
+    loop: Node | None = None,
 ) -> None:
     scope: ContractScope | None = "loop" if loop else None
     keyword = clause.type.removesuffix("_clause")
@@ -181,15 +196,21 @@ def record_clause(
         keyword=None if loop is None and keyword in {"requires", "ensures"} else keyword,
         scope=scope,
         enclosing=loop,
+        guards=guards,
     )
 
 
 def body_contracts(
-    graph: CodeGraph, owner: str, body: Node | None, path: str, source: bytes
+    graph: CodeGraph,
+    owner: str,
+    body: Node | None,
+    path: str,
+    source: bytes,
+    guards: Callable[[Node], tuple[str, ...]],
 ) -> None:
     if body is None:
         return
-    for node in walk_owned(body, boundaries=_BOUNDARIES):
+    for node in walk_owned(body, boundaries=_BOUNDARIES, root_is_owner=False):
         if node.type not in _PROOF and node.type not in _CLAUSES:
             continue
         if node.has_error or node.text != source[node.start_byte : node.end_byte]:
@@ -201,7 +222,7 @@ def body_contracts(
                 and loop.type in {"while_expression", "for_expression", "loop_expression"}
                 and _complete(node)
             ):
-                record_clause(graph, owner, node, path, loop=loop)
+                record_clause(graph, owner, node, path, loop=loop, guards=guards(loop))
         else:
             start = next(c for c in node.children if c.type in {"assert", "assume"})
             add_contract(
@@ -214,6 +235,7 @@ def body_contracts(
                 keyword=start.type,
                 scope="body",
                 enclosing=body,
+                guards=guards(node),
                 data=source,
                 last=node.children[-1],
             )

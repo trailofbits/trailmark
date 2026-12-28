@@ -131,7 +131,7 @@ def _nested(tree: Node, guards: tuple[str, ...], data: bytes) -> Iterator[Attrib
             path = path[1:]
         if len(path) % 2 != 1 or any(n.type != "::" for n in path[1::2]):
             continue
-        if any(n.type != "identifier" for n in path[::2]):
+        if any(n.type not in {"identifier", "self", "super", "crate"} for n in path[::2]):
             continue
         names = tuple(node_text(n).removeprefix("r#") for n in path[::2])
         yield Attribute(("", *names) if absolute else names, args, item[0], item[-1], guards)
@@ -140,7 +140,11 @@ def _nested(tree: Node, guards: tuple[str, ...], data: bytes) -> Iterator[Attrib
 def attributes(node: Node, data: bytes) -> list[Attribute]:
     """Collect contiguous outer attributes, crossing only comments."""
     parent = node.parent
-    if parent is not None and parent.type == "expression_statement":
+    if (
+        parent is not None
+        and parent.type == "expression_statement"
+        and node.prev_named_sibling is None
+    ):
         node = parent
     previous = node.prev_named_sibling
     pending: list[Attribute] = []

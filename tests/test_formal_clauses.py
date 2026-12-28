@@ -427,7 +427,10 @@ verus! {
 """
     graph = parse_clauses(tmp_path / "sample.rs", source)
     references = [e for e in graph.edges if e.kind == EdgeKind.REFERENCES]
-    assert {e.source_id for e in references} == {"sample:run"}
+    (closure,) = [e for e in graph.edges if e.kind == EdgeKind.CALLS]
+    assert closure.target_id.startswith("sample:run.$lambda@16_")
+    assert clauses(graph, closure.target_id) == [("assertion", "body", "assert(positive(x))")]
+    assert {e.source_id for e in references} == {"sample:run", closure.target_id}
     assert [
         (e.location.start_line, e.target_id, dict(e.attributes)["reference_context"])
         for e in references
@@ -441,9 +444,9 @@ verus! {
         (13, "sample:positive", "proof"),
         (13, "sample:lemma", "proof"),
         (15, "sample:positive", "proof"),
+        (16, "sample:positive", "proof"),
     ]
-    (closure,) = [e for e in graph.edges if e.kind == EdgeKind.CALLS]
-    assert closure.target_id.startswith("sample:run.$lambda@16_")
+    assert references[-1].source_id == closure.target_id
 
 
 def test_verus_references_respect_local_patterns_and_named_results(tmp_path: Path) -> None:
@@ -571,3 +574,159 @@ verus! {
     assert clauses(graph, "sample:g") == [("assumption", "body", "assume(false)")]
     assert not any(e.kind == EdgeKind.REFERENCES for e in graph.edges)
     assert not graph.call_sites
+
+
+def test_verus_guards_cross_module_macro_and_nested_owners(tmp_path: Path) -> None:
+    source = """\
+#[cfg(feature = "proofs")]
+mod proof {
+    #[cfg(unix)]
+    verus! {
+        #[cfg(test)]
+        fn run(x: u32) requires x > 0, {
+            #[cfg(debug_assertions)] assert(x > 0);
+            #[cfg(check)] while x > 0 invariant x > 0, { assume(x > 0); }
+            let f = |y: u32| requires y > 0, { assert(y > 0); y };
+        }
+        #[cfg(api)] trait T { fn f() ensures true; }
+        struct S {}
+        #[cfg(inv)] #[verifier::type_invariant]
+        spec fn valid(x: S) -> bool { true }
+    }
+    verus! { fn separate() requires true, {} }
+}
+"""
+    graph = parse_clauses(tmp_path / "sample.rs", source)
+    outer = ('feature = "proofs"', "unix")
+    function = (*outer, "test")
+    assert [(a.description, a.guards) for a in graph.annotations["sample.proof:run"]] == [
+        ("requires x > 0,", function),
+        ("assert(x > 0)", (*function, "debug_assertions")),
+        ("invariant x > 0,", (*function, "check")),
+        ("assume(x > 0)", (*function, "check")),
+    ]
+    (closure,) = [owner for owner in graph.annotations if ".$lambda@" in owner]
+    assert [a.guards for a in graph.annotations[closure]] == [function, function]
+    assert graph.annotations["sample.proof:T.f#specification"][0].guards == (*outer, "api")
+    assert graph.annotations["sample.proof:S"][0].guards == (*outer, "inv")
+    assert graph.annotations["sample.proof:separate"][0].guards == outer[:1]
+
+
+def test_dafny_expect_and_initializer_expressions(tmp_path: Path) -> None:
+    source = """\
+predicate Ok(x: int) { x > 0 }
+const P: int := /* π */ (assert Ok(1); 1)
+const Q := (assume Ok(1); 2)
+function Value(x: int): int { expect Ok(x); x }
+method Check(x: int) {
+    expect Ok(x), "positive";
+    assert Ok(x);
+}
+"""
+    graph = parse_clauses(tmp_path / "D.dfy", source)
+    assert clauses(graph, "D:P") == [("assertion", "body", "assert Ok(1);")]
+    assert clauses(graph, "D:Q") == [("assumption", "body", "assume Ok(1);")]
+    assert clauses(graph, "D:Value") == [("assumption", "body", "expect Ok(x);")]
+    assert clauses(graph, "D:Check") == [
+        ("assumption", "body", 'expect Ok(x), "positive";'),
+        ("assertion", "body", "assert Ok(x);"),
+    ]
+    assert graph.annotations["D:Check"][0].keyword == "expect"
+    assert ("D:Check", "Ok(x)") in {(s.caller_id, s.syntax) for s in graph.call_sites.values()}
+
+
+def test_fstar_lemma_shorthand_retains_only_the_postcondition(tmp_path: Path) -> None:
+    source = """\
+module M
+let same (x:int) : Lemma (* π *) (x == x) = ()
+val result : x:int -> Lemma (x == x) (decreases x)
+val trivial : Lemma True
+val trigger : x:int -> Lemma (ok x) [SMTPat (ok x)]
+val explicit : Lemma (ensures True)
+val missing : Lemma _
+val nested : (x:int -> Lemma True) -> Tot int
+val unknown : Other.Lemma True
+val extra : Lemma foo bar
+"""
+    graph = parse_clauses(tmp_path / "M.fst", source)
+    assert {owner: clauses(graph, owner) for owner in graph.annotations} == {
+        "M:M.same": [("postcondition", None, "Lemma (* π *) (x == x)")],
+        "M:M.result": [
+            ("postcondition", None, "Lemma (x == x)"),
+            ("termination", None, "decreases x"),
+        ],
+        "M:M.trivial": [("postcondition", None, "Lemma True")],
+        "M:M.trigger": [("postcondition", None, "Lemma (ok x)")],
+        "M:M.explicit": [("postcondition", None, "ensures True")],
+    }
+    assert graph.annotations["M:M.result"][0].keyword == "Lemma"
+
+
+def test_whyml_named_results_bind_only_in_postconditions(tmp_path: Path) -> None:
+    source = """\
+module M
+use int.Int
+let r (x:int) : int = x
+let f (x:int) : (r:int)
+    requires { r x >= 0 }
+    ensures { r = x } = r x
+val pair (x:int) : (left:int, ghost right: int)
+    requires { x >= 0 }
+    ensures { left = right }
+let rec first (x:int) : (a:int) ensures { a = x } = x
+with second (x:int) : (b:int) ensures { b = x } = x
+end
+"""
+    graph = parse_clauses(tmp_path / "M.mlw", source)
+    assert clauses(graph, "M:M.f") == [
+        ("precondition", None, "requires { r x >= 0 }"),
+        ("postcondition", None, "ensures { r = x }"),
+    ]
+    assert clauses(graph, "M:M.pair") == [
+        ("precondition", None, "requires { x >= 0 }"),
+        ("postcondition", None, "ensures { left = right }"),
+    ]
+    assert clauses(graph, "M:M.first") == [("postcondition", None, "ensures { a = x }")]
+    assert clauses(graph, "M:M.second") == [("postcondition", None, "ensures { b = x }")]
+    assert [p.name for p in graph.nodes["M:M.pair"].parameters] == ["x"]
+    assert [
+        (e.kind, e.location.start_line)
+        for e in graph.edges
+        if e.source_id == "M:M.f" and e.target_id == "M:M.r" and e.location
+    ] == [
+        (EdgeKind.REFERENCES, 5),
+        (EdgeKind.REFERENCES, 6),
+        (EdgeKind.CALLS, 6),
+    ]
+    single, pair = graph.nodes["M:M.f"].return_type, graph.nodes["M:M.pair"].return_type
+    assert single and single.name == "int"
+    assert pair and pair.name == "(int, int)"
+
+
+def test_nested_verus_closure_owns_its_references_and_preserves_captures(tmp_path: Path) -> None:
+    graph = parse_clauses(
+        tmp_path / "sample.rs",
+        """\
+verus! {
+    spec fn pred(x:int) -> bool { x > 0 }
+    spec fn captured(x:int) -> bool { true }
+    fn demo(captured: F) {
+        let f = |x:int| |y:int| {
+            assert(pred(y));
+            assert(captured(x));
+            y
+        };
+    }
+}
+""",
+    )
+    (owner,) = graph.annotations
+    assert owner.startswith("sample:demo.$lambda@") and owner.count("$lambda") == 2
+    assert clauses(graph, owner) == [
+        ("assertion", "body", "assert(pred(y))"),
+        ("assertion", "body", "assert(captured(x))"),
+    ]
+    assert [(e.source_id, e.target_id) for e in graph.edges if e.kind == EdgeKind.REFERENCES] == [
+        (owner, "sample:pred")
+    ]
+    assert not [s for s in graph.call_sites.values() if s.caller_id == owner and s.syntax]

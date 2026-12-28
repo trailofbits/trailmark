@@ -42,11 +42,9 @@ from trailmark.parsers.rust._scopes import resolve_calls, verus_aliases
 from trailmark.parsers.rust._templates import extract_templates, finalize_templates
 from trailmark.parsers.rust._verus import (
     PROOF_NODES,
-    body_contracts,
     declaration_clauses,
     record_clause,
     type_invariant,
-    verus_item,
 )
 from trailmark.tree_sitter_custom.rust import language as rust_language
 
@@ -167,6 +165,8 @@ class RustParser:
                 continue
             if child.type == "macro_invocation" and has_verus and owner is None:
                 tree = self._parse_macro(source, child, file_path, graph)
+                if tree is not None and contracts is not None:
+                    contracts.inherit_verus_context(tree.root_node, child)
                 declarations = _declarations_in(tree.root_node) if tree is not None else []
             else:
                 self._record_use(child, module_id, container_id, graph)
@@ -694,12 +694,6 @@ def _extract_function(
     )
     graph.nodes[func_id] = unit
     add_contains_edge(graph, owner, func_id)
-    if name_node is not None and name_node.type == "identifier":
-        for clause in declaration_clauses(node, source):
-            record_clause(graph, func_id, clause, file_path)
-        if verus_item(node):
-            body_contracts(graph, func_id, body, file_path, source)
-
     _add_call_edges(calls, func_id, module_id, file_path, graph)
     return func_id
 
@@ -747,9 +741,9 @@ def _specification(
         docstring=_extract_docstring(node),
     )
     add_contains_edge(graph, owner or module, key)
-    for clause in clauses:
-        record_clause(graph, key, clause, path)
     if contracts is not None:
+        for clause in clauses:
+            record_clause(graph, key, clause, path, guards=contracts.guards(node))
         contracts.attach(key, attributes)
 
 

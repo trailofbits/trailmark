@@ -134,6 +134,25 @@ def _module(node: Node, module: str, path: str, graph: CodeGraph, counts: Counte
         _module_contracts(body, specs, context)
 
 
+def _signature_part(node: Node, field: str) -> tuple[str, ...]:
+    """Compare syntax tokens, ignoring whitespace, comments and trailing commas."""
+    part = node.child_by_field_name(field)
+    if part is None:
+        return ()
+    tokens = tuple(
+        node_text(token)
+        for token in walk_owned(part, named_only=False)
+        if not token.child_count and not token.is_extra
+    )
+    if field == "return_type" and tokens == (":", "(", ")"):
+        return ()
+    return tuple(
+        spelling
+        for i, spelling in enumerate(tokens)
+        if spelling != "," or i + 1 == len(tokens) or tokens[i + 1] not in {")", ">"}
+    )
+
+
 def _module_contracts(body: Node, specs: list[Node], context: _Module) -> None:
     """A named module-level spec can precede its function or name a type instead."""
     declarations: dict[str, Node | None] = {}
@@ -150,15 +169,24 @@ def _module_contracts(body: Node, specs: list[Node], context: _Module) -> None:
         if target.type == "spec_block_target_module":
             _conditions(conditions, context.owner, context, "module")
             continue
-        if target.type != "identifier":
+        name = target if target.type == "identifier" else target.child_by_field_name("name")
+        if name is None or target.type not in {"identifier", "spec_block_target_fun"}:
             continue
-        key = node_text(target)
+        key = node_text(name)
         declaration = declarations.get(key)
         if (
             declaration is None
             or declaration.type
             not in {"function_definition", "native_function_definition"} | _TYPES
             or declaration.has_error
+        ):
+            continue
+        if target.type == "spec_block_target_fun" and (
+            declaration.type not in _FUNCTIONS
+            or any(
+                _signature_part(target, part) != _signature_part(declaration, part)
+                for part in ("type_parameters", "parameters", "return_type")
+            )
         ):
             continue
         owner = f"{context.owner}:{key}"

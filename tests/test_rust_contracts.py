@@ -494,7 +494,9 @@ fn next() {}
 trait NoContract { fn missing(); }
 """,
     )
-    assert not graph.annotations
+    (closure,) = graph.annotations
+    assert closure.startswith("sample:empty.$lambda@")
+    assert clauses(graph, closure) == [("assertion", "body", "prusti_assert!(false)")]
     assert not any(u.kind == NodeKind.SPECIFICATION for u in graph.nodes.values())
 
 
@@ -713,3 +715,296 @@ fn wrong_loop() {
         ("postcondition", None, "#[kani::ensures(true)]")
     ]
     assert clauses(graph, "sample:good") == [("precondition", None, "requires: true")]
+
+
+@pytest.mark.parametrize(
+    "library,attr,source",
+    [
+        ("kani", "requires(x > 0)", "kani"),
+        ("hax_lib", "requires(x > 0)", "hax"),
+        ("prusti_contracts", "requires(x > 0)", "prusti"),
+        ("creusot_std", "requires(x > 0)", "creusot"),
+        ("hacspec_attributes", "hacspec_unsafe(outside)", "hacspec_rust"),
+        ("anodized", "spec(requires: x > 0)", "anodized"),
+    ],
+)
+def test_relative_framework_paths(tmp_path: Path, library: str, attr: str, source: str) -> None:
+    graph = parse_clauses(
+        tmp_path / "lib.rs",
+        f"""\
+use {library} as k;
+mod proof {{
+    use crate::k;
+    #[k::{attr}] fn imported(x: u32) {{}}
+    #[self::k::{attr}] fn relative(x: u32) {{}}
+    #[crate::k::{attr}] fn root(x: u32) {{}}
+    fn f() {{
+        use other as k;
+        #[self::k::{attr}] fn nested(x: u32) {{}}
+        #[k::{attr}] fn hidden(x: u32) {{}}
+    }}
+}}
+""",
+    )
+    assert {owner: [a.source for a in rows] for owner, rows in graph.annotations.items()} == {
+        f"lib.proof:{name}": [f"parser:{source}"]
+        for name in ("imported", "relative", "root", "f.nested")
+    }
+
+
+def test_conditional_framework_aliases_stay_candidates(tmp_path: Path) -> None:
+    graph = parse_clauses(
+        tmp_path / "lib.rs",
+        """\
+#[cfg(test)] use kani as k;
+#[cfg(not(test))] use prusti_contracts as k;
+use k::requires as pre;
+#[pre(true)] fn one() {}
+#[k::requires(true)] fn two() {}
+mod child {
+    use crate::k::requires;
+    #[requires(true)] fn three() {}
+}
+#[cfg(test)] use unrelated as u;
+#[u::requires(true)] fn ignored() {}
+""",
+    )
+    assert set(graph.annotations) == {"lib:one", "lib:two", "lib.child:three"}
+    for rows in graph.annotations.values():
+        (a,) = rows
+        assert a.kind == AnnotationKind.CONTRACT_CANDIDATE
+        assert a.possible_kind == AnnotationKind.PRECONDITION
+        assert a.confidence == "uncertain"
+    assert not QueryEngine.from_graph(graph).nodes_with_annotation(AnnotationKind.PRECONDITION)
+
+
+def test_rust_raw_module_macro_and_import_names(tmp_path: Path) -> None:
+    graph = parse_clauses(
+        tmp_path / "lib.rs",
+        """\
+mod r#kani { pub fn assume(_: bool) {} }
+fn local() { kani::assume(true); }
+use ::kani::assume;
+fn external() { assume(true); }
+mod tests {
+    use super::*;
+    fn hidden() { kani::assume(true); }
+}
+#[crate::kani::requires(true)] fn local_attr() {}
+mod inner {
+    use r#kani::requires as r#pre;
+    #[r#pre(true)] fn check() {}
+    macro_rules! r#assert { ($p:expr) => {}; }
+    #[kani::proof] fn harness() { assert!(false); }
+}
+""",
+    )
+    assert set(graph.annotations) == {"lib.inner:check", "lib:external"}
+    assert clauses(graph, "lib.inner:check") == [("precondition", None, "#[r#pre(true)]")]
+    assert clauses(graph, "lib:external") == [("assumption", "body", "assume(true)")]
+
+
+def test_closures_own_body_clauses_without_losing_outer_bindings(tmp_path: Path) -> None:
+    graph = parse_clauses(
+        tmp_path / "lib.rs",
+        """\
+use kani::assume;
+#[cfg(test)]
+#[kani::proof]
+fn run() {
+    let check = |x: u32| {
+        kani::assume(x > 0);
+        kani::assert(x > 0, "ok");
+        assert!(x > 0);
+        #[kani::loop_invariant(x > 0)]
+        while x > 0 { break; }
+    };
+    let nested = || || kani::check(true, "nested");
+    let shadowed = |assume| assume(false);
+    let assume = |_| {};
+    let captures = || assume(false);
+}
+""",
+    )
+    check, nested = sorted(graph.annotations, key=lambda k: graph.nodes[k].location.start_line)
+    assert check.startswith("lib:run.$lambda@5_")
+    assert nested.startswith("lib:run.$lambda@12_") and nested.count("$lambda") == 2
+    assert clauses(graph, check) == [
+        ("assumption", "body", "kani::assume(x > 0)"),
+        ("assertion", "body", 'kani::assert(x > 0, "ok")'),
+        ("assertion", "body", "assert!(x > 0)"),
+        ("invariant", "loop", "#[kani::loop_invariant(x > 0)]"),
+    ]
+    assert clauses(graph, nested) == [("assertion", "body", 'kani::check(true, "nested")')]
+    assert all(a.guards == ("test",) for rows in graph.annotations.values() for a in rows)
+    assert [s.syntax for s in graph.call_sites.values() if s.caller_id == check and s.syntax] == [
+        "kani::assume(x > 0)",
+        'kani::assert(x > 0, "ok")',
+    ]
+
+
+def test_relative_imports_across_blocks_and_inline_modules(tmp_path: Path) -> None:
+    graph = parse_clauses(
+        tmp_path / "lib.rs",
+        """\
+use kani as k;
+#[cfg_attr(test, self::k::requires(true))]
+fn outer() {
+    use k::requires as pre;
+    #[pre(true)] fn nested() {}
+}
+mod proof {
+    pub use prusti_contracts as p;
+    pub use hax_lib::requires as contract;
+    mod tests {
+        use super::*;
+        #[p::requires(true)] fn glob() {}
+        #[contract(true)] fn inherited() {}
+    }
+}
+mod other {
+    use crate::proof::{p, contract};
+    #[p::requires(true)] fn grouped() {}
+    #[contract(true)] fn direct() {}
+    #[crate::proof::p::ensures(true)] fn absolute() {}
+}
+mod local {
+    pub mod kani {
+        pub fn assume(_: bool) {}
+    }
+    fn call() { self::kani::assume(false); }
+}
+""",
+    )
+    assert {owner: [a.source for a in rows] for owner, rows in graph.annotations.items()} == {
+        "lib:outer": ["parser:kani"],
+        "lib:outer.nested": ["parser:kani"],
+        "lib.proof.tests:glob": ["parser:prusti"],
+        "lib.proof.tests:inherited": ["parser:hax"],
+        "lib.other:grouped": ["parser:prusti"],
+        "lib.other:direct": ["parser:hax"],
+        "lib.other:absolute": ["parser:prusti"],
+    }
+    assert graph.annotations["lib:outer"][0].guards == ("test",)
+
+
+def test_relative_globs_do_not_confirm_conditional_or_competing_imports(tmp_path: Path) -> None:
+    graph = parse_clauses(
+        tmp_path / "lib.rs",
+        """\
+use prusti_contracts as pc;
+mod gated {
+    #[cfg(test)] use super::*;
+    #[pc::requires(true)] fn f() {}
+}
+mod mixed {
+    use super::*;
+    use other::*;
+    #[pc::requires(true)] fn g() {}
+}
+mod unknown {
+    use crate::missing::*;
+    use kani::*;
+    #[requires(true)] fn h() {}
+}
+mod prelude { pub use hax_lib as h; }
+#[prelude::h::requires(true)] fn known() {}
+#[prelude::kani::requires(false)] fn absent() {}
+#[cfg(proof)] mod hooks { pub use kani as k; }
+#[hooks::k::requires(true)] fn conditional() {}
+use prelude::*;
+#[h::requires(true)] fn imported() {}
+""",
+    )
+    assert {n: [a.kind.value for a in rows] for n, rows in graph.annotations.items()} == {
+        "lib.gated:f": ["contract_candidate"],
+        "lib.mixed:g": ["contract_candidate"],
+        "lib.unknown:h": ["contract_candidate"],
+        "lib:known": ["precondition"],
+        "lib:conditional": ["contract_candidate"],
+        "lib:imported": ["precondition"],
+    }
+
+
+def test_malformed_kani_call_does_not_obscure_a_later_clause(tmp_path: Path) -> None:
+    graph = parse_clauses(
+        tmp_path / "lib.rs",
+        'fn f() { kani::assume(x + ); kani::assert(true, "ok"); }',
+        strict=False,
+    )
+    assert graph.parse_diagnostics
+    assert clauses(graph, "lib:f") == [("assertion", "body", 'kani::assert(true, "ok")')]
+
+
+def test_conditional_calls_need_import_evidence(tmp_path: Path) -> None:
+    graph = parse_clauses(
+        tmp_path / "sample.rs",
+        """\
+#[cfg(test)] use kani as k;
+#[cfg(not(test))] use other as k;
+use k::assume as presume;
+#[cfg(test)] use hax_lib::{assert, assume};
+#[kani::proof]
+fn proof() {
+    presume(true);
+    k::check(true, "check");
+    assume!(true);
+    assert!(true);
+    let presume = |x| x;
+    presume(false);
+}
+mod plain {
+    fn ordinary() { check(false); assert!(false); assume!(false); }
+}
+""",
+    )
+    assert set(graph.annotations) == {"sample:proof"}
+    rows = graph.annotations["sample:proof"]
+    assert [(a.description, a.possible_kind) for a in rows] == [
+        ("presume(true)", AnnotationKind.ASSUMPTION),
+        ('k::check(true, "check")', AnnotationKind.ASSERTION),
+        ("assume!(true)", AnnotationKind.ASSUMPTION),
+        ("assert!(true)", AnnotationKind.ASSERTION),
+    ]
+    assert all(
+        a.kind == AnnotationKind.CONTRACT_CANDIDATE and a.confidence == "uncertain" for a in rows
+    )
+    engine = QueryEngine.from_graph(graph)
+    assert not engine.nodes_with_annotation(AnnotationKind.ASSUMPTION)
+    assert not engine.nodes_with_annotation(AnnotationKind.ASSERTION)
+
+
+def test_extern_crate_bypasses_local_names_and_unrelated_globs(tmp_path: Path) -> None:
+    graph = parse_clauses(
+        tmp_path / "sample.rs",
+        """\
+mod r#kani { pub fn assume(_: bool) {} }
+extern crate kani as real;
+fn f() { real::assume(true); kani::assume(false); }
+mod other;
+mod inner {
+    use super::other::*;
+    fn test() { kani::assume(true); }
+}
+""",
+    )
+    assert set(graph.annotations) == {"sample:f", "sample.inner:test"}
+    assert clauses(graph, "sample:f") == [("assumption", "body", "real::assume(true)")]
+    assert clauses(graph, "sample.inner:test") == [("assumption", "body", "kani::assume(true)")]
+
+
+def test_kani_harness_does_not_confirm_unresolved_proof_macros(tmp_path: Path) -> None:
+    graph = parse_clauses(
+        tmp_path / "sample.rs",
+        """\
+fn plain() { proof_assert!(ok()); assert!(false); }
+#[kani::proof]
+fn harness() { proof_assert!(ok()); assert!(true); }
+""",
+    )
+    candidate = ("contract_candidate", "body", "proof_assert!(ok())")
+    assert clauses(graph, "sample:plain") == [candidate]
+    assert clauses(graph, "sample:harness") == [candidate, ("assertion", "body", "assert!(true)")]
+    for rows in graph.annotations.values():
+        assert rows[0].possible_kind == AnnotationKind.ASSERTION
+        assert rows[0].confidence == "uncertain"

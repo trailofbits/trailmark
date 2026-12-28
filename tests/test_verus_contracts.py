@@ -120,7 +120,12 @@ verus! {
 """)
     graph = parse_file(str(path), "rust", strict=True)
     assert {"sample:regular", "sample:body", "sample:empty"} <= graph.nodes.keys()
-    assert set(graph.annotations) == {"sample:body"}
+    (closure,) = [key for key in graph.nodes if key.startswith("sample:body.$lambda@")]
+    assert set(graph.annotations) == {"sample:body", closure}
+    assert [(a.kind, a.description) for a in graph.annotations[closure]] == [
+        (AnnotationKind.PRECONDITION, "requires x >= 0,"),
+        (AnnotationKind.POSTCONDITION, "ensures true,"),
+    ]
     (loop,) = graph.annotations["sample:body"]
     assert (loop.scope, loop.kind, loop.description) == (
         "loop",

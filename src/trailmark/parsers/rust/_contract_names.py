@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from typing import Literal
 
 from tree_sitter import Node
 
@@ -25,12 +26,16 @@ _FRAMEWORKS: dict[Path, str] = {
         for suffix in ((), ("prelude",), ("macros",), ("invariant",))
     },
 }
+_RELATIVE = {"self", "super", "crate"}
+_MAX_PATH = max(map(len, _FRAMEWORKS)) + 1
+type BareName = Literal["candidate", "skip", "kani"]
 
 
 @dataclass
 class _Bindings:
     imports: dict[str, list[Path]] = field(default_factory=dict)
     globs: set[Path] = field(default_factory=set)
+    modules: dict[str, Node | None] = field(default_factory=dict)
     types: set[str] = field(default_factory=set)
     values: set[str] = field(default_factory=set)
     macros: set[str] = field(default_factory=set)
@@ -56,14 +61,25 @@ def _scopes(node: Node) -> Iterator[Node]:
         current = current.parent
 
 
-def _parent_module(scope: Node) -> Node | None:
-    """A super segment leaves a module, regardless of intervening blocks."""
-    module = scope.parent
-    while module is not None and module.type != "mod_item":
-        module = module.parent
-    if module is None:
-        return None
-    return next((outer for outer in _scopes(module) if outer.type != "block"), None)
+def _module_scope(scope: Node, qualifier: str) -> Node | None:
+    """Resolve relative paths from modules, skipping function, trait and impl scopes."""
+    current: Node | None = scope
+    while current is not None:
+        if current.type == "source_file" or (
+            current.type == "declaration_list"
+            and current.parent is not None
+            and current.parent.type == "mod_item"
+        ):
+            if qualifier == "self" or (qualifier == "crate" and current.type == "source_file"):
+                return current
+            if qualifier == "super":
+                qualifier = "self"
+        current = current.parent
+    return None
+
+
+def _conditional(item: Node, data: bytes) -> bool:
+    return item.has_error or any(a.guards or a.path == ("cfg",) for a in attributes(item, data))
 
 
 def _bindings(scope: Node, data: bytes) -> _Bindings:
@@ -83,31 +99,44 @@ def _bindings(scope: Node, data: bytes) -> _Bindings:
             "static_item",
         }:
             if name is not None:
+                spelling = node_text(name).removeprefix("r#")
                 if item.type == "macro_definition":
-                    result.macros.add(node_text(name))
+                    result.macros.add(spelling)
                 elif item.type in {"function_item", "const_item", "static_item"}:
-                    result.values.add(node_text(name))
+                    result.values.add(spelling)
                 else:
-                    result.types.add(node_text(name))
+                    if item.type == "mod_item":
+                        if _conditional(item, data):
+                            result.conditional.add(spelling)
+                        result.modules[spelling] = (
+                            item.child_by_field_name("body")
+                            if spelling not in result.types
+                            else None
+                        )
+                    result.types.add(spelling)
             continue
         if item.type == "use_declaration" and (argument := item.child_by_field_name("argument")):
             entries = _use_paths(argument)
+            absolute = (argument.text or b"").startswith(b"::")
         elif item.type == "extern_crate_declaration" and name is not None:
+            absolute = True
             entries = iter(
                 [((node_text(name),), node_text(item.child_by_field_name("alias") or name))]
             )
         else:
             continue
-        conditional = item.has_error or any(
-            a.guards or a.path == ("cfg",) for a in attributes(item, data)
-        )
+        conditional = _conditional(item, data)
         for path, alias in entries:
+            path = tuple(part.removeprefix("r#") for part in path)
+            alias = alias.removeprefix("r#")
             if not path or alias == "_":
                 continue
             if path[-1] == "self" and len(path) > 1:
                 path = path[:-1]
                 if alias == "self":
                     alias = path[-1]
+            if absolute:
+                path = ("", *path)
             if alias == "*":
                 result.globs.add(path[:-1] if path[-1] == "*" else path)
             else:
@@ -129,28 +158,75 @@ class Names:
             self._bindings[scope] = _bindings(scope, self.source)
         return self._bindings[scope]
 
-    def _expand(self, scope: Node, path: Path) -> Path:
-        """Follow simple crate aliases, including explicit imports from a parent module."""
-        seen: set[tuple[Node, str]] = set()
+    def _module_path(self, scope: Node, path: Path) -> tuple[Node, Path, bool] | None:
+        """Consume the part of a path that names visible modules in this file."""
+        conditional = False
         while path:
-            prefix = path[0]
-            if prefix == "super":
-                parent = _parent_module(scope)
-                if parent is None:
-                    return ()
-                scope, path = parent, path[1:]
+            if path[0] in _RELATIVE:
+                target = _module_scope(scope, path[0])
+                if target is None:
+                    return None
+            else:
+                index = self._index(scope)
+                target = index.modules.get(path[0])
+                if target is None:
+                    break
+                conditional |= path[0] in index.conditional
+            scope, path = target, path[1:]
+        return scope, path, conditional
+
+    def _expand(self, scope: Node, path: Path) -> Iterator[tuple[Path, bool]]:
+        """Carry uncertainty through alias chains, including relative imports."""
+        pending = [(scope, path, False)]
+        seen: set[tuple[Node, Path]] = set()
+        while pending:
+            scope, path, uncertain = pending.pop()
+            if path and not path[0]:
+                yield path[1:], uncertain
                 continue
+            target = self._module_path(scope, path)
+            if target is None:
+                continue
+            relative = target[1] != path
+            scope, path, conditional = target
+            uncertain |= conditional
+            # Expanding an alias never shortens the suffix after its first name.
+            # Bound growing cycles such as "use a::b as a".
+            if not path or len(path) > _MAX_PATH or (scope, path) in seen:
+                continue
+            seen.add((scope, path))
+            prefix = path[0]
             index = self._index(scope)
-            if prefix in index.types or prefix in index.conditional:
-                return ()
-            imported = index.imports.get(prefix)
-            if not imported or imported == [(prefix,)]:
-                return path
-            if len(imported) != 1 or (scope, prefix) in seen:
-                return ()
-            seen.add((scope, prefix))
-            path = (*imported[0], *path[1:])
-        return ()
+            if prefix in index.types:
+                continue
+            options = index.imports.get(prefix)
+            if not options:
+                # An explicit self/crate/super path must name a local binding.
+                if not relative:
+                    outer = next(_scopes(scope), None)
+                    if outer is not None:
+                        pending.append((outer, path, uncertain))
+                    else:
+                        yield path, uncertain
+                continue
+            uncertain |= prefix in index.conditional or len(options) > 1
+            for imported in options:
+                if imported == (prefix,):
+                    yield path, uncertain
+                else:
+                    pending.append((scope, (*imported, *path[1:]), uncertain))
+
+    def _imported(
+        self, scope: Node, path: Path, allowed: dict[str, set[str]]
+    ) -> tuple[str | None, str] | None:
+        names: set[str] = set()
+        for expanded, uncertain in self._expand(scope, path):
+            match = self._qualified(expanded, allowed)
+            if match is not None:
+                if not uncertain:
+                    return match
+                names.add(match[1])
+        return (None, names.pop()) if len(names) == 1 else None
 
     def resolve(
         self,
@@ -159,6 +235,7 @@ class Names:
         allowed: dict[str, set[str]],
         *,
         hax_context: bool = False,
+        bare: BareName = "candidate",
     ) -> tuple[str | None, str] | None:
         if not path:
             return None
@@ -169,28 +246,46 @@ class Names:
         globs: set[str] = set()
         uncertain = False
         for scope in _scopes(node):
-            if first == "super":
-                return self._qualified(self._expand(scope, path), allowed)
+            if first in _RELATIVE:
+                return self._imported(scope, path, allowed)
             bindings = self._index(scope)
+            if rest and first in bindings.modules:
+                return self._imported(scope, path, allowed)
             if bindings.shadows(first, node, qualified=bool(rest)):
                 return None
-            if paths := bindings.imports.get(first):
-                matches = {
-                    m
-                    for imported in paths
-                    if (m := self._qualified(self._expand(scope, (*imported, *rest)), allowed))
-                }
-                if len(paths) == 1 and first not in bindings.conditional:
-                    return next(iter(matches), None)
-                names = {m[1] for m in matches}
+            if first in bindings.imports:
+                return self._imported(scope, path, allowed)
+            # In a child module, "use super::*" can import a named alias
+            # (including an alias for the framework itself).
+            inherited = set()
+            shadowed = False
+            for glob in bindings.globs:
+                target = self._module_path(scope, glob)
+                if target is None or target[1]:
+                    continue
+                origin = self._index(target[0])
+                if first in origin.imports or origin.shadows(first, node, qualified=bool(rest)):
+                    shadowed = True
+                    match = self._imported(scope, (*glob, *path), allowed)
+                    if match is not None:
+                        inherited.add(match)
+            if inherited:
+                if len(bindings.globs) == 1 and "*" not in bindings.conditional:
+                    return inherited.pop()
+                names = {match[1] for match in inherited}
                 return (None, names.pop()) if len(names) == 1 else None
+            if shadowed:
+                return None
             if not rest and name in allowed:
                 for glob in bindings.globs:
-                    framework = _FRAMEWORKS.get(self._expand(scope, glob))
-                    if framework in allowed[name]:
-                        globs.add(framework)
-                    elif framework is None:
+                    options = list(self._expand(scope, glob))
+                    if not options:
                         uncertain = True
+                    for expanded, conditional in options:
+                        framework = _FRAMEWORKS.get(expanded)
+                        if framework in allowed[name]:
+                            globs.add(framework)
+                        uncertain |= conditional or framework is None
                 uncertain |= "*" in bindings.conditional
                 if globs:
                     break
@@ -202,7 +297,9 @@ class Names:
             globs.add("hax")
         if len(globs) == 1 and not uncertain:
             return globs.pop(), name
-        return None, name
+        if globs or bare == "candidate":
+            return None, name
+        return ("kani", name) if bare == "kani" else None
 
     @staticmethod
     def _qualified(path: Path, allowed: dict[str, set[str]]) -> tuple[str, str] | None:

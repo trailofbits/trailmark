@@ -372,6 +372,9 @@ An unresolved `#[requires(...)]` or `@contract3(...)` produces a
 Its source is `parser:rust` or `parser:python`. Unfiltered `annotations_of()`
 includes candidates. A precondition search excludes them. To inspect them
 separately, use the same API on a Rust or Python graph.
+Conditional imports can leave a framework ambiguous even through an alias.
+When the alternatives identify the same clause kind, the alias also produces
+a candidate.
 
 ```python
 kind = AnnotationKind.CONTRACT_CANDIDATE

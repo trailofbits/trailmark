@@ -14,7 +14,7 @@ from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import SourceLocation
 from trailmark.parsers._contracts import add_contract, span
 from trailmark.parsers._walk import walk_owned
-from trailmark.parsers.rust._contract_names import Names
+from trailmark.parsers.rust._contract_names import BareName, Names
 from trailmark.parsers.rust._contract_syntax import (
     Attribute,
     attributes,
@@ -23,16 +23,22 @@ from trailmark.parsers.rust._contract_syntax import (
     shadowed_callee,
     spec_fields,
 )
-from trailmark.parsers.rust._verus import invariant_target, type_invariant, verus_item
+from trailmark.parsers.rust._verus import (
+    body_contracts,
+    declaration_clauses,
+    invariant_target,
+    record_clause,
+    type_invariant,
+    verus_item,
+)
 
-_FUNCTIONS = {"function_item", "function_signature_item"}
+_FUNCTIONS = {"function_item", "function_signature_item", "closure_expression"}
 _TYPES = {"struct_item", "enum_item"}
 _LOOPS = {"for_expression", "while_expression", "loop_expression"}
 _BOUNDARIES = frozenset(
     _FUNCTIONS
     | _TYPES
     | {
-        "closure_expression",
         "macro_invocation",
         "macro_definition",
         "trait_item",
@@ -52,6 +58,7 @@ _CONTAINERS = (
         "impl_item",
         "mod_item",
         "foreign_mod_item",
+        "source_file",
         "block",
         "if_expression",
         "match_expression",
@@ -140,6 +147,7 @@ _MACROS = {
     "assert_secret_seq_eq": {"hacspec_rust"},
 }
 _CALLS = {"assume": {"kani"}, "assert": {"kani"}, "check": {"kani"}}
+_ASSERT_MACROS = {"assert", "assert_eq", "assert_ne"}
 _LOOP_MACROS = {
     "loop_invariant": Kind.INVARIANT,
     "loop_decreases": Kind.TERMINATION,
@@ -224,6 +232,13 @@ class RustContracts:
             guards.extend(predicates)
         guards.extend(cfg_guards(self._attributes(node), self.source))
         return hax, tuple(guards)
+
+    def inherit_verus_context(self, root: Node, invocation: Node) -> None:
+        """Connect the independently parsed Verus tree to its Rust invocation."""
+        self._containers[root] = self._context(invocation)
+
+    def guards(self, node: Node) -> tuple[str, ...]:
+        return self._context(node)[1]
 
     def declaration(
         self, node: Node, scope: ContractScope | None = None, *, end: Node | None = None
@@ -315,10 +330,27 @@ class RustContracts:
             if not verus_item(node):
                 self.attach(owner, self.declaration(node, "type"))
                 self._fields(node, owner)
-        elif node.type == "function_item":
-            self._type_invariant(node, owner)
-            if not verus_item(node):
-                self.attach(owner, self.declaration(node))
+        elif node.type in {"function_item", "closure_expression"}:
+            if node.type == "function_item":
+                self._type_invariant(node, owner)
+            if verus_item(node):
+                name = node.child_by_field_name("name")
+                if node.type == "function_item" and (name is None or name.type != "identifier"):
+                    return
+                for clause in declaration_clauses(node, self.source):
+                    record_clause(self.graph, owner, clause, self.path, guards=self.guards(node))
+                if not type_invariant(node, self.source):
+                    body_contracts(
+                        self.graph,
+                        owner,
+                        node.child_by_field_name("body"),
+                        self.path,
+                        self.source,
+                        self.guards,
+                    )
+            else:
+                if node.type == "function_item":
+                    self.attach(owner, self.declaration(node))
                 if self._check_bodies:
                     self._body(node, owner)
 
@@ -384,15 +416,18 @@ class RustContracts:
         body = node.child_by_field_name("body")
         if body is None:
             return
+        function = node
+        if node.type == "closure_expression":
+            function = next((n for n in _context(node) if n.type == "function_item"), node)
         harness = next(
             (
                 attr
-                for attr in self._attributes(node)
+                for attr in self._attributes(function)
                 if (match := self.names.resolve(node, attr.path, _MARKERS)) and match[0] == "kani"
             ),
             None,
         )
-        for part in walk_owned(body, boundaries=_BOUNDARIES):
+        for part in walk_owned(body, boundaries=_BOUNDARIES, root_is_owner=False):
             if part.type in _LOOPS:
                 self.attach(owner, self.declaration(part, "loop"))
             elif not part.has_error and (
@@ -407,17 +442,18 @@ class RustContracts:
         if head is None or head.type not in {"identifier", "scoped_identifier"}:
             return
         path = path_parts(head)
-        resolved = self.names.resolve(node, path, _MACROS if macro else _CALLS)
+        # Unqualified calls like check(x) need some evidence of a framework.
+        # Only fall back to the harness for an otherwise unbound assertion.
+        bare: BareName = "candidate"
+        if not macro or path == ("assume",):
+            bare = "skip"
+        elif len(path) == 1 and path[0] in _ASSERT_MACROS:
+            bare = "kani" if harness is not None else "skip"
+        resolved = self.names.resolve(node, path, _MACROS if macro else _CALLS, bare=bare)
         if resolved is None:
             return
         framework, name = resolved
-        extra_guards = ()
-        if macro and framework is None and name in {"assert", "assert_eq", "assert_ne"}:
-            if harness is None:
-                return
-            framework, extra_guards = "kani", harness.guards
-        if framework is None and (not macro or name == "assume"):
-            return
+        extra_guards = harness.guards if macro and framework == "kani" and harness else ()
         if not macro and len(path) == 1 and shadowed_callee(node, path[0]):
             return
         tree = next((c for c in node.named_children if c.type in {"arguments", "token_tree"}), None)
