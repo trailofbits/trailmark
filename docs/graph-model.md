@@ -52,6 +52,12 @@ classDiagram
         description: str
         source: str
         location: SourceLocation | None
+        keyword: str | None
+        scope: ContractScope | None
+        enclosing_location: SourceLocation | None
+        guards: tuple
+        possible_kind: AnnotationKind | None
+        confidence: str | None
     }
 
     class EntrypointTag {
@@ -133,7 +139,7 @@ stay unverified. JSON exports retain these profiles alongside nonempty events.
 | `state_variable` | Persistent contract storage (Solidity) |
 | `library` | Solidity libraries |
 | `template` | Circom templates |
-| `specification` | Verus signatures and external specifications with explicit preconditions or postconditions |
+| `specification` | Rust and Verus signatures with clauses, Verus external specifications, named F* assumptions, and named Python speclib refinements |
 | `schema` | SQL schemas |
 | `table` | SQL tables |
 | `view` | SQL views |
@@ -474,6 +480,14 @@ module proxies. Language adapters establish binder scopes and declaration order.
 Parser annotations preserve each explicit contract clause and its source span.
 `Annotation.location` is optional. Snapshots and annotation queries omit that field
 for unlocated annotations. A source contract carries no `requirement` payload.
+An optional `scope` identifies a nested clause on its existing owner.
+The optional `enclosing_location` spans the containing syntax in the same
+file. A declaration can omit `scope` and still report the surrounding
+attribute or call when it contains several clauses.
+An optional `keyword` and ordered `guards` preserve the source form and
+configuration predicates. Only a `contract_candidate` carries `possible_kind`
+and `confidence="uncertain"`. Evidence diffs compare these details and occurrence
+counts while ignoring both source positions.
 See [Source contracts](python-api.md#source-contracts) for the supported parsers.
 
 Nested applications gain calls only when every enclosing callee resolves to an

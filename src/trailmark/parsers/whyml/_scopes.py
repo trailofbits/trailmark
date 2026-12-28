@@ -39,6 +39,23 @@ def _parameters(node: Node) -> list[Scope]:
     return result
 
 
+def _named_results(node: Node) -> list[Scope]:
+    names = [
+        name
+        for result in node.named_children
+        if (name := result.child_by_field_name("name")) is not None
+    ]
+    bound = frozenset(node_text(name) for name in names)
+    scopes = [Scope(bound, name.start_byte, name.end_byte) for name in names]
+    if node.parent is not None:
+        scopes.extend(
+            Scope(bound, clause.start_byte, clause.end_byte)
+            for clause in node.parent.named_children
+            if clause.type == "contract" and clause.children[0].type in {"ensures", "alias"}
+        )
+    return scopes
+
+
 def _local(node: Node) -> list[Scope]:
     names = frozenset(node_text(n) for n in node.children_by_field_name("name"))
     result = [Scope(names, n.start_byte, n.end_byte) for n in node.children_by_field_name("name")]
@@ -86,7 +103,7 @@ def _quantifier(node: Node) -> list[Scope]:
 
 
 def _proof(node: Node) -> list[Scope]:
-    return [
+    result = [
         Scope(
             frozenset({"result"}),
             node.start_byte,
@@ -94,6 +111,13 @@ def _proof(node: Node) -> list[Scope]:
             context="contract" if node.type == "contract" else "proof",
         )
     ]
+    if node.children[0].type in {"raises", "returns"}:
+        for arm in node.children_by_field_name("body"):
+            parts = [c for c in arm.children if not c.is_extra]
+            if len(parts) == 3 and parts[1].type == "->":
+                names = frozenset(node_text(n) for n in walk(parts[0]) if n.type == "identifier")
+                result.append(Scope(names, arm.start_byte, arm.end_byte))
+    return result
 
 
 def _arguments(node: Node) -> list[Scope]:
@@ -104,6 +128,7 @@ def _arguments(node: Node) -> list[Scope]:
 
 
 _HANDLERS = {
+    "named_results": _named_results,
     "let_expression": _local,
     "for_expression": _for,
     "match_case": _pattern,

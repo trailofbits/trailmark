@@ -248,6 +248,16 @@ callees retain proxy dependencies; repetition and arms that cannot be parsed as
 literal Rust declarations remain opaque with diagnostics. No macro expansion or
 generated runtime dispatch is inferred.
 
+### Rust verification libraries
+
+The Rust frontend reads Kani, Hax, hacspec, Prusti, Creusot and Anodized
+syntax in ordinary `.rs` files. The [verification coverage table](parser-coverage.md#verification-clauses)
+lists the supported clauses and the evidence needed to identify each library.
+An annotated trait or foreign signature gets its own non-callable `specification` node.
+Kani calls such as `kani::assume(x > 0)` retain their call sites alongside
+the annotation. Predicate text inside attributes and macro token trees creates
+no call sites.
+
 ### Verus
 
 The Rust parser extracts ordinary, `spec`, and `proof` functions with bodies
@@ -259,7 +269,26 @@ same-name local macro definition prevent alias resolution.
 
 - Explicit `requires` and `ensures` clauses retain their text and locations
   as [source contracts](python-api.md#source-contracts). A function with a
-  body owns its clauses. Loop clauses and closures are excluded.
+  body owns its clauses. `returns` supplies a postcondition. `recommends`
+  supplies a recommendation. `decreases`, `opens_invariants`, and `no_unwind`
+  record termination, frame, and exceptional behavior.
+- Loop clauses stay on the function with `scope="loop"`, including
+  `invariant`, `invariant_ensures`, `invariant_except_break`, `ensures`,
+  and `decreases`. Assertions and assumptions carry `scope="body"`.
+  Rust and Verus closures own their clauses on the `$lambda@` node.
+  Verus clauses retain `cfg` guards from enclosing Rust modules, the macro
+  invocation and the declaration, followed by any local guards.
+- A `#[verifier::type_invariant]` spec predicate can appear in an impl or
+  as a free function. Trailmark attaches its body to a unique local struct
+  or enum identified by the receiver or a direct type argument.
+- Direct calls in contracts, type invariants, assertions and proof blocks
+  become `references` edges when the callee resolves to a unique function
+  or method in the file. The edge records the callee's spelling and location
+  with `reference_context` set to `contract` or `proof`. This includes calls
+  inside quantifiers and closures in a proof or contract. Local parameters
+  can shadow a callee, including throughout an `assert forall` proof.
+  Calls in the ordinary bodies of `proof fn` and `spec fn` declarations
+  retain their existing edges.
 - A bodyless signature, `axiom fn` or `assume_specification` with explicit
   clauses gets its own `specification` node. Its `declaration_role` is
   `signature`, `axiom` or `assume_specification`. Named signatures use
@@ -280,10 +309,8 @@ same-name local macro definition prevent alias resolution.
 - Trailmark does not expand arbitrary macros. Literal Verus invocations inside
   opaque macros or function bodies are skipped with a warning, and uninvoked
   `macro_rules!` definitions are not expanded.
-- Trailmark omits bodyless signatures that lack explicit preconditions
-  or postconditions.
-- Expressions inside `requires` and `ensures` remain in the clause text.
-  They create no runtime call edges.
+- Trailmark omits bodyless signatures that lack recognized clauses.
+- Verus contract and proof expressions create no runtime call edges.
 
 ## Zig
 
@@ -681,6 +708,13 @@ does not assemble a full refinement chain or infer member dispatch.
 
 Explicit `requires` and `ensures` clauses, including iterator yield clauses,
 stay on their declaring owner as [source contracts](python-api.md#source-contracts).
+Trailmark also records `reads`, `modifies`, `decreases`, loop invariants,
+subset and newtype predicates, and explicit assertions and assumptions.
+For a statement-expression such as `assert P(x); f(x)`, the assertion ends
+at the semicolon and the call to `f` retains its computational context.
+Constant initializers can also own assertions and assumptions.
+Dafny assumes `expect` conditions during verification and checks them at
+runtime. Trailmark records an assumption with `keyword="expect"`.
 Lambda requirements and quantified statement postconditions do not describe
 the enclosing declaration. Receiver-dependent discriminators and export-set
 lookup remain incomplete.
@@ -701,6 +735,15 @@ that signature into its unique implementation, pass
 records source evidence rather than another runtime call.
 Explicit `requires` and `ensures` in the result computation type remain
 [source contracts](python-api.md#source-contracts) on the declaration that states them.
+The shorthand `Lemma p` supplies a postcondition with `keyword="Lemma"`.
+Its span ends after the predicate, before any measure or SMT trigger.
+Trailmark records `decreases` and direct parameter and result refinements,
+including result types of `Tot`, `GTot`, `Pure`, and `Ghost`. Type aliases
+and record fields can supply invariants. An `assert` or `assume` expression
+belongs to the function body. A named `assume` formula gets a `specification`
+node. An `assume val` signature retains the assumption and its own clauses.
+Higher-order arguments and nested functions do not supply contracts to the
+enclosing declaration.
 Quantifier patterns (`{:pattern ...}`) record proof references to visible declarations.
 Proof and type uses remain references. Ghost effect abbreviations and erased results do not
 produce calls. Inspected interfaces bound exports, and later opens take precedence. Lexical binders, including local patterns
@@ -749,10 +792,16 @@ predicates, propositions, let/val declarations and contracts. Program applicatio
 distinguished from ghost and contract references. Unavailable program callees retain
 uncertain application sites; calls in their arguments also retain uncertain execution
 status. Known ghost callees and ghost argument positions suppress runtime calls.
-Explicit `requires` and `ensures` clauses become
-[source contracts](python-api.md#source-contracts). Single-pattern `returns`
-and `raises` clauses with an explicit result condition supply postconditions.
-Bare exception lists and ambiguous alternatives are excluded.
+Explicit `requires` and `ensures` clauses retain optional names as
+[source contracts](python-api.md#source-contracts). Each `returns` or
+`raises` clause with one or more pattern-condition pairs supplies a single
+postcondition. Bare exception lists supply an `exceptional_condition`.
+Named results such as `: (r:int)` and `: (left:int, right:int)` bind names
+in postconditions. They do not add input parameters or shadow functions
+in the precondition or executable body.
+Trailmark records `reads`, `writes`, and `alias` even for empty effects.
+It also records `variant`, `diverges`, type and loop invariants, and
+`assert`, `check`, and `assume` expressions.
 Custom infix applications and parenthesized operator names retain both
 operands. Calls in contracts, lemmas and metas produce logical references.
 A nonrecursive declaration cannot capture an opened predicate in its own

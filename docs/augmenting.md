@@ -127,12 +127,16 @@ engine.nodes_with_annotation(AnnotationKind.INVARIANT)
 engine.clear_annotations("Vault.withdraw", AnnotationKind.INVARIANT)
 ```
 
-Kinds: `assumption`, `precondition`, `postcondition`, `invariant`,
-`blast_radius`, `privilege_boundary`, `taint_propagation`, `finding`, and
-`audit_note`. The structured `constraint` kind requires a typed payload; use
-[`annotate_constraint()`](constraints.md), rather than the prose-only `annotate()`
-method, to create it. The `source` string is free-form. By convention it is `manual`,
-`llm`, or `docstring` for annotations you add; Trailmark itself uses
+Use `annotate()` for `assumption`, `precondition`, `postcondition`, `invariant`,
+`assertion`, `frame`, `termination`, `exceptional_condition`, `recommendation`,
+`pledge`, `verification_boundary`, `blast_radius`, `privilege_boundary`,
+`taint_propagation`, `finding`, and `audit_note`. Use
+[`annotate_constraint()`](constraints.md) for the structured `constraint` kind.
+The parser reserves `contract_candidate` for [unresolved clauses](python-api.md#source-contracts)
+with a possible kind and explicit uncertainty.
+
+The `source` string is free-form. By convention it is `manual`, `llm`, or
+`docstring` for annotations you add. Trailmark uses `parser:<frontend>`,
 `preanalysis`, `sarif:<tool>`, and `weaudit:<author>`.
 
 Annotations are not included in `to_json()` output.

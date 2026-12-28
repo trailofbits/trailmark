@@ -966,6 +966,42 @@ class TestAnnotationToDict:
 
 class TestQueryEngineAnnotate:
     @pytest.mark.mutation_fast
+    def test_candidates_require_a_separate_query(self, tmp_path: Path) -> None:
+        path = tmp_path / "app.rs"
+        path.write_text(
+            "#[cfg_attr(verify, requires(x > 0))]\nfn maybe(x:i32) {}\n"
+            "#[kani::requires(x > 0)]\nfn known(x:i32) {}\n"
+        )
+        engine = QueryEngine.from_directory(str(tmp_path), language="rust")
+        (confirmed,) = engine.nodes_with_annotation(AnnotationKind.PRECONDITION)
+        assert confirmed["id"] == "app:known"
+        (candidate,) = engine.nodes_with_annotation(AnnotationKind.CONTRACT_CANDIDATE)
+        assert candidate["id"] == "app:maybe"
+        assert engine.annotations_of("maybe", AnnotationKind.PRECONDITION) == []
+        assert engine.check_preconditions("known") == engine.check_preconditions("maybe") == []
+        clauses = engine.annotations_of("maybe")
+        assert clauses == [
+            {
+                "kind": "contract_candidate",
+                "description": "requires(x > 0)",
+                "source": "parser:rust",
+                "possible_kind": "precondition",
+                "confidence": "uncertain",
+                "keyword": "requires",
+                "guards": ["verify"],
+                "location": {
+                    "file_path": str(path),
+                    "start_line": 1,
+                    "end_line": 1,
+                    "start_col": 19,
+                    "end_col": 34,
+                },
+            }
+        ]
+        assert json.loads(json.dumps(clauses)) == clauses
+        assert engine.annotations_of("missing") == []
+
+    @pytest.mark.mutation_fast
     def test_contract_on_a_separate_verus_signature(self, tmp_path: Path) -> None:
         path = tmp_path / "sample.rs"
         path.write_text(

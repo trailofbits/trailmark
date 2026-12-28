@@ -326,6 +326,7 @@ class _Context:
             "kind": annotation.kind.value,
             "description": annotation.description,
             "source": annotation.source,
+            **annotation.clause_metadata(),
             "constraint": self.claim(owner, annotation.constraint)
             if annotation.constraint is not None
             else None,
@@ -369,7 +370,10 @@ def _multiset(before: list[_Record], after: list[_Record]) -> dict[str, Any]:
         indexed: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for payload, location in records:
             display = {"location": asdict(location)} if location is not None else {}
-            indexed[_key(payload)].append({**payload, **display})
+            identity = payload
+            if "enclosing_location" in payload:
+                identity = {k: v for k, v in payload.items() if k != "enclosing_location"}
+            indexed[_key(identity)].append({**payload, **display})
         return indexed
 
     old, new = index(before), index(after)

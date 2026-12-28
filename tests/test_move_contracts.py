@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.contract_helpers import clauses, parse_clauses
 from trailmark.models import Annotation, AnnotationKind, SourceLocation
 from trailmark.parse import parse_directory, parse_file
 from trailmark.query.api import QueryEngine
@@ -39,6 +40,13 @@ module std::test {
                 "parser:move",
                 location=SourceLocation(str(path), 4, 5, 8, 21),
             ),
+            Annotation(
+                AnnotationKind.EXCEPTIONAL_CONDITION,
+                "aborts_if x == 0;",
+                "parser:move",
+                location=SourceLocation(str(path), 6, 6, 8, 25),
+                keyword="aborts_if",
+            ),
         ]
     }
     engine = QueryEngine.from_graph(graph)
@@ -64,14 +72,14 @@ module std::test {
     }
 
 
-def test_move_excludes_inline_module_schema_and_ambiguous_specs(tmp_path: Path) -> None:
+def test_move_rejects_misplaced_clauses_schemas_and_ambiguous_specs(tmp_path: Path) -> None:
     path = tmp_path / "sample.move"
     path.write_text("""\
 module std::test {
     fun run() { spec { requires false; ensures true; }; }
     spec module { requires true; ensures true; }
     spec schema Ignored { requires true; ensures true; }
-    spec run { requires module true; assert true; assume true; aborts_if false; }
+    spec run { requires module true; assert true; assume true; decreases 1; aborts_if false; }
     spec fun aux(): bool { true }
     spec aux { ensures true; }
     struct Box {}
@@ -87,7 +95,9 @@ module std::test {
 """)
     graph = parse_file(str(path), "move", strict=True)
     assert "sample:std::test:run" in graph.nodes
-    assert not graph.annotations
+    assert {k: [a.description for a in v] for k, v in graph.annotations.items()} == {
+        "sample:std::test:run": ["aborts_if false;"]
+    }
 
 
 @pytest.mark.parametrize("declaration", ["struct run {}", "fun run() {}"])
@@ -104,7 +114,7 @@ def test_move_repeated_module_cannot_reassign_a_contract(tmp_path: Path, declara
 @pytest.mark.parametrize(
     "spec",
     [
-        "spec run(x: u64) { ensures true; }",
+        "spec run(x: ) { ensures true; }",
         "spec fun run { ensures true; }",
         "spec run { requires; }",
     ],
@@ -115,3 +125,54 @@ def test_move_does_not_guess_through_a_malformed_spec(tmp_path: Path, spec: str)
     graph = parse_file(str(path), "move")
     assert "sample:std::test:run" in graph.nodes
     assert not graph.annotations
+
+
+def test_move_spec_targets_with_repeated_signatures(tmp_path: Path) -> None:
+    graph = parse_clauses(
+        tmp_path / "sample.move",
+        """\
+module std::m {
+    spec increment(a: address) {
+        requires true;
+        aborts_if false;
+        ensures true;
+    }
+    public fun increment(a: address) {}
+    native public fun id<T: copy>(x: T): T;
+    spec id<T:copy>(/* π */ x:T):T { ensures result == x; }
+    fun empty() {}
+    spec empty() { ensures true; }
+}
+""",
+    )
+    assert clauses(graph, "sample:std::m:increment") == [
+        ("precondition", None, "requires true;"),
+        ("exceptional_condition", None, "aborts_if false;"),
+        ("postcondition", None, "ensures true;"),
+    ]
+    assert clauses(graph, "sample:std::m:id") == [("postcondition", None, "ensures result == x;")]
+    assert clauses(graph, "sample:std::m:empty") == [("postcondition", None, "ensures true;")]
+    assert not graph.call_sites
+
+
+def test_move_mismatched_signatures_never_claim_a_declaration(tmp_path: Path) -> None:
+    graph = parse_clauses(
+        tmp_path / "sample.move",
+        """\
+module std::m {
+    fun f(x: u64): u64 { x }
+    spec f() { requires false; }
+    spec f(x: bool): u64 { requires false; }
+    spec f(x: u64): bool { requires false; }
+    spec f<T>(x: u64): u64 { requires false; }
+    struct S {}
+    spec S() { invariant false; }
+    fun duplicate() {}
+    fun duplicate() {}
+    spec duplicate() { requires false; }
+    spec f { ensures true; }
+}
+""",
+    )
+    assert set(graph.annotations) == {"sample:std::m:f"}
+    assert clauses(graph, "sample:std::m:f") == [("postcondition", None, "ensures true;")]

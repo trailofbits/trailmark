@@ -51,6 +51,7 @@ def test_only_explicit_signature_clauses_get_contracts(tmp_path: Path, interface
     assert [(a.kind, a.description) for a in clauses] == [
         (AnnotationKind.PRECONDITION, "requires (x > 0)"),
         (AnnotationKind.POSTCONDITION, "ensures (fun r ->\n     r == x)"),
+        (AnnotationKind.TERMINATION, "decreases x"),
     ]
     assert clauses[0].location == SourceLocation(str(path), 3, 3, 3, 19)
     assert clauses[1].location == SourceLocation(str(path), 4, 5, 3, 12)
@@ -89,7 +90,14 @@ def test_nested_clauses_and_assertions_are_not_declaration_contracts(tmp_path: P
         "val holes : Lemma (requires _) (ensures _)\n"
         'let text = "ensures True"\n(* val ignored : Lemma (requires True) *)\n'
     )
-    assert not parse_file(str(path), strict=True).annotations
+    annotations = parse_file(str(path), strict=True).annotations
+    assert list(annotations) == ["Scope:Scope.check"]
+    (proof,) = annotations["Scope:Scope.check"]
+    assert (proof.kind, proof.scope, proof.description) == (
+        AnnotationKind.ASSERTION,
+        "body",
+        "assert True",
+    )
 
 
 @pytest.mark.mutation_fast
