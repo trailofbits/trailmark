@@ -44,7 +44,7 @@ from trailmark.parsers._declarations import add_callable, add_type, callable_sco
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._walk import walk_owned
 from trailmark.parsers.c._callbacks import resolve_constant_callbacks
-from trailmark.parsers.c._calls import syntax_error_context, typedef_cast
+from trailmark.parsers.c._calls import grouped_identifier, syntax_error_context, typedef_cast
 from trailmark.parsers.c._conditional import conditional_views
 from trailmark.parsers.c._headers import HeaderSources
 from trailmark.parsers.c._macros import DeclarationMacros, MacroSignature
@@ -460,8 +460,15 @@ def _extract_function(
     func_id = add_callable(graph, unit)
     add_contains_edge(graph, module_id, func_id)
     for call_name, site in calls:
+        # Keep the original spelling for macro forwarding. A closing parenthesis
+        # after an identifier suppresses invocation of a function-like macro.
+        target = call_name
+        if call_name.startswith("(") and not recovered and not declaration.unresolved:
+            name = grouped_identifier(site)
+            if name is not None and (macros is None or not macros.blocks_grouped_call(site, name)):
+                target = name
         edge = _call_edge(
-            call_name,
+            target,
             site,
             func_id,
             module_id,

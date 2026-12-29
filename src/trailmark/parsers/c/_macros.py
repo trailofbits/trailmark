@@ -186,6 +186,18 @@ class DeclarationMacros:
             text = pattern.sub(lambda _, replacement=body: replacement, text)
         return text
 
+    def blocks_grouped_call(self, site: Node, name: str) -> bool:
+        """An object-like macro can replace a name inside parentheses."""
+        self._load()
+        if self._conditional_names is None:
+            self._conditional_names = self._conditional_header_macros()
+        return (
+            name in self._opaque_objects
+            or name in self._conditional_names
+            or (name in self._object_macros and self._macros[name][1] < site.start_byte)
+            or self.blocks_forwarding(site, name)
+        )
+
     def forwarded_call(self, name: str, site: Node) -> str | None:
         """Resolve one argument-preserving wrapper at its physical invocation."""
         self._load()

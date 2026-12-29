@@ -3,6 +3,8 @@
 from tree_sitter import Node
 
 from trailmark.parsers._binding_index import inside_error, lexical_declaration
+from trailmark.parsers._callable_syntax import unwrap_callable
+from trailmark.parsers._common import node_text
 
 _ORDINARY_SCOPES = frozenset(
     {"translation_unit", "function_definition", "compound_statement", "for_statement"}
@@ -18,9 +20,9 @@ _ORDINARY_DECLARATIONS = (
 
 def typedef_cast(function: Node, site: Node, parameters: frozenset[str]) -> bool:
     """Recognize a C typedef cast parsed as a parenthesized call."""
-    if function.type != "parenthesized_expression" or function.named_child_count != 1:
+    if function.type != "parenthesized_expression":
         return False
-    name = function.named_children[0]
+    name = unwrap_callable(function)
     if name.type != "identifier" or not name.text or syntax_error_context(site):
         return False
     spelling = name.text.decode(errors="replace")
@@ -33,6 +35,21 @@ def typedef_cast(function: Node, site: Node, parameters: frozenset[str]) -> bool
         declarations=_ORDINARY_DECLARATIONS,
     )
     return declaration is not None and declaration.type == "type_definition"
+
+
+def grouped_identifier(site: Node) -> str | None:
+    """Do not promote a computed designator or a possible typedef cast."""
+    function = site.child_by_field_name("function")
+    if (
+        function is None
+        or function.type != "parenthesized_expression"
+        or syntax_error_context(site)
+    ):
+        return None
+    inner = unwrap_callable(function)
+    if inner.type != "identifier" or typedef_cast(function, site, frozenset()):
+        return None
+    return node_text(inner)
 
 
 def syntax_error_context(node: Node) -> bool:

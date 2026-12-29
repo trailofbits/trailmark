@@ -546,6 +546,12 @@ PowerShell shebang. Syntax errors warn that the graph may be incomplete.
 
 ## C call extraction
 
+Grouping a function name preserves the direct target. For example,
+`(serve)(value)` calls the function without invoking a function-like macro
+named `serve`. The call site retains its parentheses. A visible object-like
+macro can still replace `serve`, and a local callback can hide the function.
+Both cases block the direct match.
+
 In C input with no unresolved preprocessing directives, a visible typedef can
 disambiguate a parenthesized cast from an indirect call. GCC diagnostic pragmas
 can remain in a preprocessed translation unit. Calls inside the cast operand

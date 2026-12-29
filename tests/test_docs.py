@@ -468,6 +468,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
         "docs/parser-coverage.md",
         "Known declaration wrappers take precedence over type-like arguments",
     ),
+    ("docs/languages.md", "Grouping a function name preserves the direct target"),
+    ("docs/languages.md", "The call site retains its parentheses"),
     ("docs/languages.md", "disambiguate a parenthesized cast from an indirect call"),
     ("CONTRIBUTING.md", "tests/release_preflight.py --tag vX.Y.Z --dist dist/release"),
     ("CONTRIBUTING.md", "CI tests Python 3.12 through 3.15."),
