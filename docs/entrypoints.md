@@ -327,7 +327,9 @@ whether a route is mounted or a server starts.
   own server even when `runGadget` also receives a `server` argument.
   See [R registration examples](entrypoint-patterns.md#plumber-routes).
 - **Perl.** Dancer, Dancer2 and Mojolicious::Lite routes accept anonymous
-  subs or qualified references to unique imported package functions.
+  subs or [qualified references](entrypoint-patterns.md#perl) to functions
+  in a uniquely identified package. The route DSL must be imported, but
+  the referenced function need only be loaded.
   Dancer2 also supports `require_login` from `Dancer2::Plugin::Auth::Extensible`.
   A Mojolicious application can register an inline callback on
   `$self->routes` or a local router assigned directly from it. A literal

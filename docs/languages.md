@@ -463,9 +463,17 @@ scope. A preceding top-level `use` can identify a unique package at its
 matching `.pm` path. Qualified calls can then reach a declared subroutine.
 Bare named imports also require an explicit list, Exporter's `import` and
 a stable literal `our @EXPORT_OK`. Competing imports, dynamic exports,
-typeglob writes and custom import functions block this inference. Coderefs,
-receiver methods and AUTOLOAD remain uncertain. Typeglob assignment,
-subroutine undefinition and `eval` disable local inference throughout the file.
+typeglob writes and custom import functions block this inference.
+
+A literal qualified code reference such as `\&Pages::show` in a top-level
+expression can produce an inferred `references` edge. The package must
+have a unique inspected `.pm` file and the function must have one stable
+top-level definition. Top-level `use Pages ()` loads the package without
+exporting symbols. A direct bareword `require Pages` can also link the
+`imports` edge, but it must precede the code reference to establish its
+target. Indirect calls through code references, receiver methods and
+AUTOLOAD remain uncertain. Typeglob assignment, subroutine undefinition
+and `eval` disable local inference throughout the file.
 Trailmark treats heredoc contents as data and never executes Perl or generated
 assembly. It recognizes a Perl shebang in `.pl` scripts and named `main`
 functions. [Mojolicious and Dancer registrations](entrypoints.md#registrations-and-bindings)

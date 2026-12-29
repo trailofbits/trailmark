@@ -772,8 +772,23 @@ launch <- function(ui) {
 ## Perl
 
 Dancer, Dancer2 and Mojolicious::Lite require a framework import in the
-declaring package. For a qualified callback such as `\&Pages::show`, a
-preceding `use Pages` must resolve to a unique package and subroutine.
+declaring package. A qualified callback can refer to an inspected package
+without importing its symbols.
+
+```perl
+use Dancer2;
+use Pages ();
+get '/status' => \&Pages::show;
+```
+
+With one `Pages.pm` declaring `package Pages` and one `sub show` body,
+`script.handler` points to the route and a `references` edge points from
+the script to `Pages::show`. A top-level [`use`](https://perldoc.perl.org/functions/use)
+loads the package at compile time, even below the route. A direct
+[`require Pages`](https://perldoc.perl.org/functions/require) must appear
+before the reference. Trailmark cannot determine whether a later runtime
+load completes before the callback runs. An empty import list on the
+framework itself, as in `use Dancer2 ()`, does not import the route verbs.
 
 ### Mojolicious routers
 

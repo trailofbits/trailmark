@@ -233,10 +233,17 @@ get '/duplicate' => \&App::Pages::duplicate;
 other '/elsewhere' => \&App::Pages::helper;
 """,
     )
-    assert [e["node_id"] for e in engine.attack_surface()] == ["App.Pages:App.Pages.show"]
-    [site] = [e for e in engine.entrypoint_evidence() if e["rule"] == "script.handler"]
-    assert site["location"]["start_line"] == 6
-    assert site["location"]["file_path"].endswith("app.pm")
+    # The provider loads at compile time, including for the earlier registration.
+    assert {e["node_id"] for e in engine.attack_surface()} == {
+        "App.Pages:App.Pages.show",
+        "App.Pages:App.Pages.helper",
+    }
+    sites = [e for e in engine.entrypoint_evidence() if e["rule"] == "script.handler"]
+    assert sorted((e["location"]["start_line"], e["node_id"]) for e in sites) == [
+        (4, "App.Pages:App.Pages.helper"),
+        (6, "App.Pages:App.Pages.show"),
+    ]
+    assert all(e["location"]["file_path"].endswith("app.pm") for e in sites)
 
 
 @pytest.mark.mutation_fast
