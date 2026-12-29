@@ -119,7 +119,7 @@ registration evidence and remaining gaps separately.
 | --- | --- |
 | Python | Flask, FastAPI, aiohttp, Starlette, Django and Django REST Framework, Pyramid, gRPC servicers, Click, Typer, Celery, `lambda_handler(event, context)`, script guards |
 | R | Plumber route comments, Shiny server functions and Rscript bodies |
-| JavaScript | Express, Fastify, Koa, Hono and Elysia HTTP registrations, Node.js HTTP and HTTPS listeners, Deno and Bun servers, Cloudflare Workers, Lambda exports, Next.js and SvelteKit file routes |
+| JavaScript | Module launch guards, Express, Fastify, Koa, Hono and Elysia HTTP registrations, Node.js HTTP and HTTPS listeners, Deno and Bun servers, Cloudflare Workers, Lambda exports, Next.js and SvelteKit file routes |
 | TypeScript | JavaScript conventions plus typed Fastify and Hono receivers and NestJS HTTP, WebSocket and message decorators |
 | PHP | Symfony Route attributes and annotations, Laravel routes, WordPress AJAX and admin-post hooks, PHP CLI scripts |
 | Perl | Mojolicious routers, Mojolicious::Lite, Dancer and Dancer2 routes, Perl scripts |
@@ -308,6 +308,22 @@ Other executable bodies remain candidates unless another rule applies.
 Python recognizes direct calls to uniquely resolved functions in a module-level
 `if __name__ == "__main__"` guard, including calls wrapped by `sys.exit`,
 `SystemExit` or `asyncio.run`. Existing `main` and framework tags take precedence.
+
+JavaScript and TypeScript recognize direct calls in a module-level
+`if (import.meta.main)` guard, including `await run()`. The
+`ecmascript.main_guard` evidence links each call site to its function.
+Trailmark accepts a function declaration, an earlier callable `const`
+or a direct relative import of either. It skips nested conditions,
+callbacks, generators and reassigned names. Existing `main` and framework
+tags keep their priority.
+
+[Node.js](https://nodejs.org/api/esm.html#importmetamain) added the flag
+in 22.18 and 24.2. [Bun](https://bun.com/docs/runtime/module-resolution)
+and [Deno](https://docs.deno.com/api/web/~/ImportMeta.main) also expose it.
+The rule includes JSX and TSX for hosts that can load them, and skips
+`.cjs`. Trailmark leaves `module_loader`, `launcher_version` and
+`runtime_activation` unresolved. It does not infer a module system from
+`package.json` or choose a runtime.
 
 C# [top-level statements](https://learn.microsoft.com/en-us/dotnet/csharp/fundamentals/program-structure/top-level-statements)
 take precedence over static `Main`. For example, `Program.cs` gets a

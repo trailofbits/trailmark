@@ -367,6 +367,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/entrypoints.md", "the exact inspected file takes precedence"),
     ("docs/entrypoints.md", "`export const GET = wrap(localHandler)`"),
     ("docs/entrypoints.md", "Legacy Deno standard library `serve` imports"),
+    ("docs/entrypoints.md", "`if (import.meta.main)` guard"),
+    ("docs/entrypoints.md", "`ecmascript.main_guard` evidence links each call site"),
     ("docs/entrypoints.md", "`@MessagePattern` and `@EventPattern` mark `third_party`"),
     ("docs/entrypoint-patterns.md", "`http`, `https`, `node:http` and `node:https`"),
     ("docs/entrypoint-patterns.md", "exported handlers in `+server.js` and `+server.ts`"),
