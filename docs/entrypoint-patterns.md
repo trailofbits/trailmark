@@ -1258,20 +1258,40 @@ API types in a DSL (`type API = "users" :> Capture "id" Int :> Get '[JSON] User`
 
 - **Scope:** function (the handler)
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- A Servant import and a `Server` or `ServerT` result identify the server binding.
-  Qualified `Servant.Server` also matches. Resolving individual endpoints
-  inside the composed server would require more type information.
+- A result of type `Server api` or `ServerT api m` identifies the server
+  binding when the module imports that type from `Servant`, `Servant.Server`
+  or `Servant.Server.Internal`. Qualified `Servant.Server` also matches
+  when the import exposes it. Trailmark follows aliases, explicit import
+  lists, `hiding`, grouping parentheses and shared signatures. For example,
+  after `import qualified Servant as Http`, both names in
+  `a, b :: Config -> (Http.Server Api)` match. A server in argument position
+  does not. Trailmark does not expand type synonyms or project re-exports
+  or resolve individual endpoints inside a composed server.
 - **Source:** <https://docs.servant.dev/>
 
 ### Yesod
 
-Handlers follow the naming convention `get<Resource>R`, `post<Resource>R`, etc.
-Trailmark checks for a Yesod import. In modules under `Handler.*` that
-import the project prelude `Import`, it also checks for a `Handler` result.
+For a single inline `mkYesod` declaration with a flat `parseRoutes` table,
+Trailmark uses the listed resources and methods. A route without a method
+uses the `handle` prefix. Resource names need no final `R`.
+
+```haskell
+import Yesod.Core
+mkYesod "Site" [parseRoutes|
+/health Health GET
+/ping   PingR
+|]
+```
+
+This table selects `getHealth` and `handlePingR`. A helper named `getPingR`
+does not match. With an external route file, subsites, multiple splices or
+an unsupported table, Trailmark falls back to the verb naming convention
+and a Yesod import. In modules under `Handler.*` that import the project
+prelude `Import`, it also checks for a `Handler` result.
 
 - **Scope:** function
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** functions named `(get|post|put|delete|patch)\w+R\b` in a Yesod app.
+- **Fallback pattern:** functions named `(get|post|put|delete|patch|head|options)[A-Z]\w*R`.
 - **Source:** <https://www.yesodweb.com/book/routing-and-handlers>
 
 ---
