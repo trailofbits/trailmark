@@ -40,6 +40,9 @@ establish execution or authentication. The evidence model and source-selection
 contract apply to every supported frontend; automatic reference extraction is
 currently bounded to the forms described below.
 
+- [Lua](languages.md#lua) records `lua.dofile` candidates at direct
+  literal loads. A source-root match leaves `working_directory`,
+  `builtin_binding` and `runtime_activation` unresolved.
 - Python decorator lookup follows imports, aliases, enclosing bindings and
   literal path constants. Unrelated key-based decorators and provable local
   identity decorators are excluded. Existing HTTP method conventions retain

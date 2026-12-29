@@ -159,6 +159,7 @@ class ParseState:
     c_headers: dict[str, CHeaderFacts] = field(default_factory=dict)
     objc_visibility: dict[str, ObjCVisibility] = field(default_factory=dict)
     julia_main_markers: dict[SourceLocation, SourceLocation] = field(default_factory=dict)
+    lua_loads: dict[SourceLocation, tuple[str, str | None]] = field(default_factory=dict)
     swift_implicit_initializers: set[str] = field(default_factory=set)
     go_shadowed_types: set[tuple[str, str, str]] = field(default_factory=set)
 
@@ -187,6 +188,7 @@ class ParseState:
         self.c_headers.update(other.c_headers)
         self.objc_visibility.update(other.objc_visibility)
         self.julia_main_markers.update(other.julia_main_markers)
+        self.lua_loads.update(other.lua_loads)
         self.swift_implicit_initializers.update(other.swift_implicit_initializers)
         self.go_shadowed_types.update(other.go_shadowed_types)
 

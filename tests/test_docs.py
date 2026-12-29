@@ -832,6 +832,9 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/languages.md", "opaque macros or function bodies"),
     ("docs/languages.md", "file:<chunk>"),
     ("docs/languages.md", "A shadowed `require` does not create an import"),
+    ("docs/languages.md", "The process working directory determines which file Lua opens"),
+    ("docs/languages.md", "The evidence adds no call to the chunk or entrypoint tag"),
+    ("docs/entrypoints.md", "records `lua.dofile` candidates at direct literal loads"),
     ("docs/languages.md", "syntax errors produce a warning"),
     # Solidity persistent state
     ("docs/entrypoints.md", "`solidity.getter` evidence on the existing state variable"),

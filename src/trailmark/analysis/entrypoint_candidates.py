@@ -66,6 +66,37 @@ def record_native_initializers(graph: CodeGraph, unit: CodeUnit) -> None:
         )
 
 
+def _lua_chunks(graph: CodeGraph) -> None:
+    """A relative dofile path depends on the process working directory."""
+    loads = graph._parse_state.lua_loads
+    if not loads:
+        return
+    chunks = {
+        unit.location.file_path: unit.id
+        for unit in graph.nodes.values()
+        if unit.name == "<chunk>" and unit.kind == NodeKind.FUNCTION
+    }
+    for edge in graph.edges:
+        if edge.kind != EdgeKind.CALLS or not edge.location or edge.location not in loads:
+            continue
+        raw, path = loads[edge.location]
+        target = chunks.get(path) if path else None
+        graph.add_entrypoint_evidence(
+            EntrypointEvidence(
+                target,
+                "reference",
+                "lua.dofile",
+                edge.location,
+                source_id=edge.source_id,
+                symbol=raw,
+                details=(("path_base", "source_root"),),
+                binding="resolved" if target else "unresolved",
+                unresolved=("working_directory", "builtin_binding", "runtime_activation")
+                + (() if target else ("target_not_in_selected_sources",)),
+            )
+        )
+
+
 def discover_entrypoint_candidates(graph: CodeGraph) -> None:
     """Collect references and file bodies; candidates do not become entrypoint tags."""
     from trailmark.analysis._callable_references import discover_callable_references
@@ -86,6 +117,7 @@ def discover_entrypoint_candidates(graph: CodeGraph) -> None:
                     unresolved=("invocation_context",),
                 )
             )
+    _lua_chunks(graph)
     discover_callable_references(graph)
     discover_pyramid_includes(graph)
     record_contract_hooks(graph)
