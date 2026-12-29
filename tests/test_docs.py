@@ -185,6 +185,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/entrypoints.md", "tests/fixtures/entrypoints/README.md"),
     ("docs/entrypoints.md", "`vapor.route` checks typed router parameters"),
     ("docs/entrypoints.md", "`swiftui.open_url` binds"),
+    ("docs/entrypoints.md", "`swiftui.app` records the attribute on the type"),
+    ("docs/entrypoints.md", "An explicit zero-argument type method `main` takes precedence"),
     ("docs/entrypoints.md", "Regal `report contains` rules"),
     ("docs/entrypoints.md", "`HTTP.listen` or `HTTP.listen!`"),
     ("docs/entrypoints.md", "`love.run`, `love.update` and `love.draw`"),

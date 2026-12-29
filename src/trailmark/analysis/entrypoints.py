@@ -323,7 +323,7 @@ def _detect_framework_entrypoints(
     if ".cs" in extensions:
         result.update(detect_minimal_api(graph, cache.declarations))
     if ".swift" in extensions:
-        result.update(detect_swift_handlers(graph, cache.declarations))
+        result.update(detect_swift_handlers(graph, cache.declarations, cache.owners))
     if extensions & {".jl", ".r", ".pl", ".pm", ".ps1", ".psm1"}:
         result.update(detect_script_handlers(graph, cache.declarations))
     _annotate_overridden_solidity_entrypoints(graph, result)

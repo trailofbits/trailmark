@@ -1,13 +1,14 @@
-"""Bind SwiftUI view callbacks and Vapor routes in inspected source."""
+"""Bind SwiftUI startup, view callbacks and Vapor routes in inspected source."""
 
 from collections.abc import Iterator
+from pathlib import Path
 
 from tree_sitter import Node
 
 from trailmark._paths import lower_suffix
 from trailmark.analysis._entrypoint_declarations import DeclarationCache
 from trailmark.analysis._framework_attributes import api_tag
-from trailmark.models.annotations import EntrypointTag
+from trailmark.models.annotations import AssetValue, EntrypointKind, EntrypointTag, TrustLevel
 from trailmark.models.entrypoints import EntrypointEvidence
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import NodeKind
@@ -180,22 +181,112 @@ def _vapor_handlers(owner: Node) -> Iterator[tuple[Node, Node]]:
                 yield from _vapor_routes(fn, methods)
 
 
+def _app_shadows(roots: dict[str, Node]) -> dict[Path, set[str]]:
+    """Use the source directory as a bound on unqualified module lookup."""
+    shadows: dict[Path, set[str]] = {}
+    for path, root in roots.items():
+        for item in root.named_children:
+            if item.type not in {
+                "class_declaration",
+                "protocol_declaration",
+                "typealias_declaration",
+            }:
+                continue
+            name = _field(item, "name")
+            if name not in {"App", "SwiftUI"} or any(c.type == "extension" for c in item.children):
+                continue
+            modifiers = first_child_type(item, {"modifiers"})
+            local = modifiers and any(
+                node_text(m) in {"private", "fileprivate"} for m in modifiers.named_children
+            )
+            shadows.setdefault(Path(path) if local else Path(path).parent, set()).add(name)
+    return shadows
+
+
+def _app_startup(root: Node, shadows: set[str]) -> Iterator[tuple[Node, Node]]:
+    """Require a direct SwiftUI import, conformance spelling and owned @main."""
+    imports = set()
+    for item in root.named_children:
+        if item.type != "import_declaration":
+            continue
+        identifier = first_child_type(item, {"identifier"})
+        if identifier is None:
+            continue
+        path = node_text(identifier)
+        if path == "SwiftUI.App" and not any(c.type == "protocol" for c in item.children):
+            continue
+        imports.add(path)
+    if not imports & {"SwiftUI", "SwiftUI.App"}:
+        return
+    names = set()
+    if "SwiftUI" not in shadows:
+        names.add("SwiftUI.App")
+    if "App" not in shadows and not any(i.endswith(".App") and i != "SwiftUI.App" for i in imports):
+        names.add("App")
+    for item in root.named_children:
+        if item.type != "class_declaration" or not any(
+            _field(base, "inherits_from") in names
+            for base in item.named_children
+            if base.type == "inheritance_specifier"
+        ):
+            continue
+        modifiers = first_child_type(item, {"modifiers"})
+        if modifiers:
+            for marker in modifiers.named_children:
+                if marker.type == "attribute" and node_text(marker) == "@main":
+                    yield item, marker
+
+
 def detect_swift_handlers(
-    graph: CodeGraph, declarations: DeclarationCache
+    graph: CodeGraph, declarations: DeclarationCache, owners: dict[str, str]
 ) -> dict[str, EntrypointTag]:
     files: dict[str, dict[tuple[int, int | None], str]] = {}
+    explicit = set()
     for unit in graph.nodes.values():
         loc = unit.location
-        if (
-            unit.kind in {NodeKind.FUNCTION, NodeKind.METHOD}
-            and lower_suffix(loc.file_path) == ".swift"
-        ):
-            files.setdefault(loc.file_path, {})[loc.start_line, loc.start_col] = unit.id
-    result = {}
-    for path, targets in files.items():
-        root = declarations.syntax_root(path)
-        if root is None:
+        if lower_suffix(loc.file_path) != ".swift":
             continue
+        targets = files.setdefault(loc.file_path, {})
+        if unit.kind in {
+            NodeKind.FUNCTION,
+            NodeKind.METHOD,
+            NodeKind.STRUCT,
+            NodeKind.CLASS,
+            NodeKind.ENUM,
+        }:
+            targets[loc.start_line, loc.start_col] = unit.id
+        if (
+            unit.name == "main"
+            and unit.id in owners
+            and dict(unit.attributes).get("swift_static_labels") == ""
+        ):
+            explicit.add(owners[unit.id])
+    roots = {path: root for path in files if (root := declarations.syntax_root(path)) is not None}
+    shadows = _app_shadows(roots)
+    result = {}
+    for path, root in roots.items():
+        targets = files[path]
+        hidden = shadows.get(Path(path), set()) | shadows.get(Path(path).parent, set())
+        for app, marker in _app_startup(root, hidden):
+            target = targets.get((app.start_point.row + 1, app.start_point.column))
+            if target is None or target in explicit:
+                continue
+            result[target] = EntrypointTag(
+                kind=EntrypointKind.USER_INPUT,
+                trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
+                description="SwiftUI App startup candidate",
+                asset_value=AssetValue.HIGH,
+            )
+            graph.add_entrypoint_evidence(
+                EntrypointEvidence(
+                    target,
+                    "heuristic",
+                    "swiftui.app",
+                    make_location(marker, path),
+                    symbol="SwiftUI.App.main",
+                    unresolved=("protocol_conformance", "runtime_activation"),
+                )
+            )
         imports = {node_text(c) for c in root.named_children if c.type == "import_declaration"}
         rules = []
         if "import SwiftUI" in imports:
