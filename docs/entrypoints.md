@@ -310,6 +310,17 @@ whether a route is mounted or a server starts.
 
 ### Startup and callback limits
 
+Dart requires a top-level [`main` function](https://dart.dev/language/functions#the-main-function).
+Trailmark checks that the [first positional parameter](https://dart.dev/tools/diagnostics/main_first_positional_parameter_type)
+can receive a `List<String>`, even when that parameter is optional.
+Recognized forms include untyped arguments, `Object`, `Iterable<String>`
+and simple file-local aliases. A launcher can have
+[at most two required positional parameters](https://dart.dev/tools/diagnostics/main_has_too_many_required_positional_parameters)
+and [no required named parameters](https://dart.dev/tools/diagnostics/main_has_required_named_parameters).
+An explicit native callback marker remains independent. Imported aliases,
+generic instantiation and the runtime value of a second argument need
+separate verification.
+
 A matching interpreter shebang marks the outer script body in Bash, Julia,
 Lua, Perl, PHP, PowerShell and R. Direct interpreter paths, `env` and `env -S`
 are recognized. A PowerShell `.ps1` with script parameters also qualifies.

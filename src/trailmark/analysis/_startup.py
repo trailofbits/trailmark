@@ -8,6 +8,7 @@ from pathlib import Path
 import rustworkx as rx
 
 from trailmark._paths import lower_suffix
+from trailmark.analysis._dart_startup import dart_main
 from trailmark.analysis._entrypoint_declarations import DeclarationCache
 from trailmark.analysis._java_startup import java_mains
 from trailmark.models.edges import EdgeKind
@@ -265,6 +266,12 @@ def is_main(unit: CodeUnit, declarations: DeclarationCache) -> bool:
         return unit.kind == NodeKind.FUNCTION and (
             node is None or node.parent == declarations.syntax_root(unit.location.file_path)
         )
-    if extension in {".dart", ".hs"}:
+    if extension == ".dart":
+        return (
+            unit.kind == NodeKind.FUNCTION
+            and unit.id.endswith(":main")
+            and dart_main(declarations.declaration(unit))
+        )
+    if extension == ".hs":
         return unit.kind == NodeKind.FUNCTION and unit.id.endswith(":main")
     return True
