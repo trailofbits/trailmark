@@ -23,6 +23,7 @@ _LANGUAGES = {
     ".r": "r",
     ".jl": "julia",
     ".hs": "haskell",
+    ".lua": "lua",
     ".erl": "erlang",
     ".pl": "perl",
     ".pm": "perl",

@@ -36,6 +36,7 @@ from trailmark.analysis._framework_attributes import (
     ktor_route,
 )
 from trailmark.analysis._go_rust_routes import detect_go_rust_entrypoints
+from trailmark.analysis._love import love_callbacks
 from trailmark.analysis._minimal_api import detect_minimal_api
 from trailmark.analysis._native_callbacks import detect_native_callbacks
 from trailmark.analysis._python_decorators import DecoratorFact, python_decorators
@@ -461,31 +462,7 @@ def _detect_for_unit(
         and _unit_attr(unit, "lean_declaration") in {"def", "opaque", "abbrev"}
     ):
         return api_tag("Lean exported function")
-    if (
-        extension == ".lua"
-        and Path(path).name == "main.lua"
-        and unit.kind == NodeKind.METHOD
-        and unit.id.endswith(f":love.{unit.name}")
-        and unit.name
-        in {
-            "load",
-            "run",
-            "update",
-            "draw",
-            "quit",
-            "resize",
-            "focus",
-            "keypressed",
-            "keyreleased",
-            "textinput",
-            "mousepressed",
-            "mousereleased",
-            "touchpressed",
-            "gamepadpressed",
-            "filedropped",
-            "directorydropped",
-        }
-    ):
+    if extension == ".lua" and Path(path).name == "main.lua" and cache.love_callback(unit):
         return api_tag("LÖVE application callback")
     if extension == ".ak" and _unit_attr(unit, "aiken_handler"):
         return api_tag("Aiken validator handler")
@@ -1323,10 +1300,18 @@ class _SourceCache:
         self.owners: dict[str, str] = {}
         self.bases: dict[str, list[str]] = {}
         self.ktor: KtorBindings | None = None
+        self._love: dict[str, dict[SourceLocation, str]] = {}
         self._haskell: dict[str, tuple[set[str], bool]] = {}
         self._behaviours: dict[str, set[str]] = {}
         self._python_decorators: dict[str, list[DecoratorFact]] = {}
         self.declarations = DeclarationCache(language, prepared)
+
+    def love_callback(self, unit: CodeUnit) -> bool:
+        path = unit.location.file_path
+        if path not in self._love:
+            self._love[path] = love_callbacks(self.declarations.syntax_root(path), path)
+        name = self._love[path].get(unit.location)
+        return name is not None and unit.id.rpartition(":")[2].partition("@")[0] == name
 
     def python_decorators(self, path: str) -> list[DecoratorFact]:
         if path not in self._python_decorators:

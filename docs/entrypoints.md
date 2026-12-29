@@ -298,6 +298,39 @@ whether a route is mounted or a server starts.
   import. A `Handler.*` module using the project prelude `Import` must
   also declare a `Handler` result.
 
+### LÖVE callbacks
+
+In `main.lua`, Trailmark matches direct function declarations and assignments
+on the LÖVE table. A local capture such as `local game = love` or
+`local love = require("love")` keeps the table identity. A fresh table named
+`love` does not qualify. If a field is redefined, the last unconditional
+definition owns the tag. The earlier body keeps its own calls.
+
+```lua
+local game = love
+function game.draw() render() end
+local love = {}
+function love.draw() preview() end
+```
+
+Here only `game.draw` receives a LÖVE tag. A conditional replacement,
+a dynamic field write or a later assignment of `nil` can remove a match.
+Trailmark skips nested function bodies and files with syntax errors for this
+rule. It does not execute the game, follow metatables or infer assignments
+made by other modules. A custom run loop may never invoke a registered name.
+
+The recognized names come from the [LÖVE 11.5 event handlers and default loop](https://github.com/love2d/love/blob/11.5/src/modules/love/callbacks.lua).
+
+- The loop uses `run`, `load`, `update`, `draw` and `quit`.
+- Window and system handlers include `resize`, `focus`, `visible`, `displayrotated`,
+  `filedropped`, `directorydropped`, `lowmemory` and `threaderror`.
+- Keyboard and text handlers include `keypressed`, `keyreleased`, `textinput` and `textedited`.
+- Pointer handlers include `mousepressed`, `mousereleased`, `mousemoved`, `mousefocus`,
+  `wheelmoved`, `touchpressed`, `touchreleased` and `touchmoved`.
+- Controller handlers include `gamepadpressed`, `gamepadreleased`, `gamepadaxis`,
+  `joystickpressed`, `joystickreleased`, `joystickaxis`, `joystickhat`,
+  `joystickadded` and `joystickremoved`.
+
 ### Startup and callback limits
 
 A matching interpreter shebang marks the outer script body in Bash, Julia,
