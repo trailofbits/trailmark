@@ -191,6 +191,12 @@ specification, then a proxy. An exact ID always takes precedence.
 Reachability queries (`ancestors_of`, `reachable_from`, path queries) follow
 only `calls` edges unless a method takes an `edge_kinds` argument.
 
+For [Java resource cleanup](exceptions.md#failure-mechanisms), a located
+`references` edge can link the owner to a candidate `close()` implementation.
+It has `uncertain` confidence, `reference_context="java_resource_close"`,
+the `resource` name and a zero-based `close_order` within the resource list.
+Order excludes literal nulls and assumes successful initialization.
+
 Lean emits `references` for uniquely resolved explicit symbol uses in signatures
 and term bodies, including fields of explicitly typed receivers. These edges
 represent syntactic dependencies, without claiming runtime execution or complete
