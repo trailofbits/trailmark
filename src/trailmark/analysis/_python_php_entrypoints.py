@@ -11,6 +11,7 @@ from tree_sitter import Node
 from trailmark._paths import lower_suffix
 from trailmark.analysis._callable_references import (
     _PHP_NAME,
+    _PHP_OWNERS,
     _dotted,
     _GraphIndex,
     _php_literal,
@@ -37,7 +38,7 @@ from trailmark.models.nodes import NodeKind
 from trailmark.parsers._binding_index import syntax_nodes
 from trailmark.parsers._common import make_location, node_text
 from trailmark.parsers._php_names import PHP_SUFFIXES, PhpDeclarations, literal_method, php_key
-from trailmark.parsers.php._callables import unwrap_callable
+from trailmark.parsers.php._callables import acquisition_form, unwrap_callable
 
 # Use resolved import and constructor paths. A method name alone says little about
 # the role of its arguments (e.g. an HTTP client also has a get method).
@@ -140,11 +141,14 @@ def detect_python_php_entrypoints(
             routes = _python_routes(python, unit.id, path, root, bases)
         else:
             source = source.lower()
-            if not any(s in source for s in (b"route", b"add_action", b"add_filter")):
+            if not any(
+                s in source
+                for s in (b"route", b"add_action", b"add_filter", b"register_shutdown_function")
+            ):
                 continue
             index = index or _GraphIndex(graph)
             php = php or PhpDeclarations(graph, index.container)
-            routes = _php_routes(_PhpFile(index, php, unit.id, path, root))
+            routes = _php_registrations(_PhpFile(index, php, unit.id, path, root))
         for route in routes:
             _record(graph, path, route, result)
     if python is not None:
@@ -514,11 +518,17 @@ def _php_arguments(call: Node) -> list[Node]:
     return args
 
 
-def _php_routes(module: _PhpFile) -> Iterator[_Route]:
+def _php_registrations(module: _PhpFile) -> Iterator[_Route]:
     types = frozenset({"scoped_call_expression", "function_call_expression"})
     for call in syntax_nodes(module.root, types):
+        if call.has_error:
+            continue
+        function = _php_function(module, call)
+        if function == "register_shutdown_function" and function not in module.symbols.functions:
+            _record_shutdown(module, call)
+            continue
         args = _php_arguments(call)
-        if len(args) < 2 or call.has_error:
+        if len(args) < 2:
             continue
         if call.type == "scoped_call_expression":
             method = _laravel_method(module, call)
@@ -539,7 +549,9 @@ def _php_routes(module: _PhpFile) -> Iterator[_Route]:
             else:
                 targets = module.invokable(handler) or module.targets(handler)
             yield _Route("Laravel", call, args[position - 1], handler, targets)
-        elif _wordpress_hook(module, call, args[0]):
+        elif function in {"add_action", "add_filter"} and (_php_literal(args[0]) or "").startswith(
+            ("wp_ajax_", "admin_post_")
+        ):
             yield _Route("WordPress", call, args[0], args[1], module.targets(args[1]))
 
 
@@ -617,13 +629,62 @@ def _laravel_method(module: _PhpFile, call: Node) -> str | None:
     return None
 
 
-def _wordpress_hook(module: _PhpFile, call: Node, hook: Node) -> bool:
+def _php_function(module: _PhpFile, call: Node) -> str:
     function = call.child_by_field_name("function")
     if function is None or function.type not in {"name", "qualified_name"}:
-        return False
+        return ""
     name, fallback = module.names.function_name(node_text(function), call)
     if fallback and php_key(name) not in module.symbols.functions:
         name = node_text(function)
-    return php_key(name) in {"add_action", "add_filter"} and (_php_literal(hook) or "").startswith(
-        ("wp_ajax_", "admin_post_")
-    )
+    return php_key(name)
+
+
+def _record_shutdown(module: _PhpFile, call: Node) -> None:
+    """First-class and partial callable expressions acquire the registrar without invoking it."""
+    args = call.child_by_field_name("arguments")
+    if args is None or acquisition_form(call):
+        return
+    first = next((arg for arg in args.named_children if not arg.is_extra), None)
+    if first is None or first.type != "argument":
+        return
+    name = first.child_by_field_name("name")
+    if name is not None and node_text(name) != "callback":
+        return
+    values = [child for child in first.named_children if not child.is_extra and child != name]
+    if len(values) != 1 or values[0].type == "variadic_unpacking":
+        return
+    handler = unwrap_callable(values[0])
+    graph = module.index.graph
+    source = module.index.owner(call, module.path, module.module_id, _PHP_OWNERS)
+    if source == module.module_id:
+        body = "<template>" if lower_suffix(module.path) == ".phtml" else "<script>"
+        if f"{source}:{body}" in graph.nodes:
+            source = f"{source}:{body}"
+    targets = module.targets(handler)
+    ids = set()
+    for target in targets:
+        if target.node_id is None or target.dispatch:
+            continue
+        unit = graph.nodes[target.node_id]
+        attrs = dict(unit.attributes)
+        if unit.kind == NodeKind.FUNCTION or (
+            unit.kind == NodeKind.METHOD
+            and attrs.get("php_static")
+            and attrs.get("php_visibility") == "public"
+        ):
+            ids.add(unit.id)
+    resolved = bool(ids) and len(targets) == 1
+    for node_id in sorted(ids) or [None]:
+        graph.add_entrypoint_evidence(
+            EntrypointEvidence(
+                node_id,
+                "reference",
+                "php.register_shutdown_function",
+                make_location(call, module.path),
+                source_id=source,
+                symbol=node_text(handler)[:120],
+                binding="resolved" if resolved else "ambiguous" if ids else "unresolved",
+                unresolved=(() if resolved else ("callback_binding",))
+                + ("invocation_context", "callback_execution"),
+            )
+        )
