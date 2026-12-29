@@ -265,6 +265,24 @@ identifiers to lowercase and preserves quoted case. Recovered procedure bodies
 exclude comments, strings and later statements. SQL dependencies are
 `corresponds_to` edges, not runtime calls; search paths are not evaluated. Replacing
 a routine overload removes its previous body dependencies and containment edge.
+
+For SQL and PL/pgSQL functions and procedures, Trailmark infers relation
+dependencies from a single plain `AS '…'` literal on either side of the
+`LANGUAGE` clause. It decodes doubled apostrophes before scanning the body
+and skips nested strings and comments. This inference excludes dynamic SQL,
+escape strings and bodies split across adjacent literals. When the grammar
+already identifies relations, those edges retain their source locations.
+
+The routine scanner looks through `ONLY` and recognizes `USING` sources in
+`MERGE` and `DELETE`. Row locks, cursor positions, `DO UPDATE` actions,
+`IS DISTINCT FROM` operands and `SET work_mem FROM CURRENT` options do not
+introduce tables. A common table expression (CTE) can shadow an unqualified
+read within its query. In `WITH t AS (SELECT * FROM t) SELECT * FROM t`,
+only the inner read names the table. `WITH RECURSIVE` makes the CTE visible
+in its own definition. Schema-qualified reads and write targets still name
+relations. This check covers ordinary CTE lists and nested queries. It does
+not follow `SEARCH` or `CYCLE` clauses to later CTEs.
+
 SQL can recover grouped joins when a clean reparse covers a truncated view.
 The original diagnostics remain. Relation targets of `INSERT` and `DELETE`
 can produce dependencies. PL/pgSQL `SELECT INTO` variables and expression

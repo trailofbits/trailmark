@@ -226,6 +226,9 @@ whether a route is mounted or a server starts.
   uncertainty. Competing declarations can leave an ambiguous target.
   Trailmark records individual statements, including those inside a
   transaction. It does not apply migrations or infer whether they commit.
+  If a quoted routine hides the next trigger declaration during parsing,
+  Trailmark reparses the top-level trigger statement. It retains the original
+  diagnostics and requires a complete, error-free trigger declaration.
   Dynamic SQL, event triggers and database-qualified targets are outside
   this rule. Stored routine tags stay the same.
 - **[JavaScript and TypeScript](#javascript-and-typescript).** Trailmark

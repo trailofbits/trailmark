@@ -6,7 +6,8 @@ from typing import Any
 import pytest
 
 from trailmark.analysis.entrypoints import detect_entrypoints
-from trailmark.parse import parse_roots
+from trailmark.models.edges import EdgeKind
+from trailmark.parse import parse_directory, parse_roots
 from trailmark.query import QueryEngine
 from trailmark.source_policy import SourcePolicy, SourceRoot
 
@@ -35,6 +36,49 @@ def _inspect(root: Path, **files: str) -> QueryEngine:
 
 def _sites(engine: QueryEngine) -> list[dict[str, Any]]:
     return [e for e in engine.entrypoint_evidence() if e["rule"] == "postgresql.trigger"]
+
+
+@pytest.mark.parametrize("role", ["FUNCTION", "PROCEDURE"])
+@pytest.mark.parametrize("quote", ["'", "$$"])
+def test_trigger_after_quoted_overloads_keeps_the_site_and_both_owners(
+    tmp_path: Path, role: str, quote: str
+) -> None:
+    prefix = "/* café */ "
+    site = _trigger("app.changed", role=role, arguments="'3'")
+    path = tmp_path / "setup.sql"
+    path.write_text(
+        "CREATE SCHEMA app;\n"  # noqa: S608 -- test source
+        "CREATE TABLE app.items (id INT);\n"
+        "CREATE TABLE app.other_items (id INT);\n"
+        'CREATE TABLE app."Events"(id INT);\n'
+        "CREATE FUNCTION app.changed() RETURNS trigger LANGUAGE plpgsql AS "
+        f"{quote}BEGIN NEW.id := (SELECT id FROM app.items); RETURN NEW; END;{quote};\n"
+        "CREATE FUNCTION app.changed(x INT) RETURNS INT LANGUAGE SQL AS "
+        f"{quote}SELECT id+x FROM app.other_items{quote};\n" + prefix + site
+    )
+    graph = parse_directory(str(tmp_path), "sql")
+    graph.entrypoints.update(detect_entrypoints(graph, str(tmp_path)))
+    assert sorted(
+        (e.source_id, e.target_id) for e in graph.edges if e.kind == EdgeKind.CORRESPONDS_TO
+    ) == [
+        ("setup:app.changed@5_0", "setup:app.items"),
+        ("setup:app.changed@6_0", "setup:app.other_items"),
+    ]
+    engine = QueryEngine.from_graph(graph)
+    assert len(facts := _sites(engine)) == 1
+    [fact] = facts
+    assert (fact["node_id"], fact["binding"]) == ("setup:app.changed@5_0", "resolved")
+    assert fact["details"]["argument_count"] == 1
+    assert fact["location"] == {
+        "file_path": str(path),
+        "start_line": 7,
+        "end_line": 7,
+        "start_col": len(prefix.encode()),
+        "end_col": len((prefix + site.rstrip(";\n")).encode()),
+    }
+    assert engine.callers_of(fact["node_id"]) == []
+    assert _sites(QueryEngine.from_snapshot(engine.to_snapshot())) == [fact]
+    assert bool(engine.parse_diagnostics()) == (quote == "$$")
 
 
 @pytest.mark.parametrize("role", ["FUNCTION", "/* earlier syntax */ PROCEDURE"])

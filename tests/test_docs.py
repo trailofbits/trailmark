@@ -461,6 +461,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/entrypoints.md", "Registration does not create a call edge to the handler"),
     ("docs/entrypoints.md", "`postgresql.trigger` evidence to a stored function"),
     ("docs/entrypoints.md", "Trigger arguments do not select an overload"),
+    ("docs/entrypoints.md", "reparses the top-level trigger statement"),
     ("docs/entrypoints.md", "Unqualified names retain `search_path` uncertainty"),
     ("docs/entrypoints.md", "`group(prefix, options, run)`"),
     ("docs/entrypoints.md", "`guard(options, run)`"),
@@ -1936,6 +1937,9 @@ def test_zig_typed_local_navigation_contract() -> None:
         ("parser-coverage", "grouped imports and `use function` aliases"),
         ("parser-coverage", "the namespace gains a `#namespace` suffix"),
         ("parser-coverage", "Union definitions and extensions link each member"),
+        ("parser-coverage", "For SQL and PL/pgSQL functions and procedures"),
+        ("parser-coverage", "looks through `ONLY` and recognizes `USING` sources"),
+        ("parser-coverage", "A common table expression (CTE) can shadow"),
         ("parser-coverage", "SQL can recover grouped joins"),
         (
             "parser-coverage",
