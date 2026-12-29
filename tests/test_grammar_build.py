@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 import hatch_build as build
+from tests.ci_grammars import prepare
 
 
 @pytest.fixture(params=build.GRAMMARS)
@@ -119,3 +120,56 @@ def test_generator_version_matches_locked_build_dependency() -> None:
     lock = json.loads((root / "package-lock.json").read_text())
     assert package["devDependencies"]["tree-sitter-cli"] == build.GENERATOR_VERSION
     assert lock["packages"]["node_modules/tree-sitter-cli"]["version"] == build.GENERATOR_VERSION
+
+
+def test_ci_shares_only_validated_grammar_files(
+    source_tree: tuple[Path, Mock, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, generate, name = source_tree
+    monkeypatch.setattr(build, "GRAMMARS", {name: build.GRAMMARS[name]})
+    grammar = root / build.GRAMMAR_ROOT / name
+    bundle = root / "bundle"
+    (grammar / "binding.so").write_bytes(b"compiled")
+    prepare(root, bundle, restore=True, publish=True)
+    assert generate.call_count == 1
+    expected = {*build.GENERATED_FILES[name], ".generated.json"}
+    for relative in expected:
+        (grammar / relative).unlink()
+    (bundle / name / "grammar.js").write_text("foreign input")
+    (bundle / name / "binding.so").write_bytes(b"foreign code")
+    prepare(root, bundle, restore=True, publish=True)
+    assert generate.call_count == 1
+    assert (grammar / "grammar.js").read_text() == "original grammar"
+    assert (grammar / "binding.so").read_bytes() == b"compiled"
+    files = {p.relative_to(bundle / name).as_posix() for p in bundle.rglob("*") if p.is_file()}
+    assert files == expected
+    for relative in expected:
+        assert (bundle / name / relative).read_bytes() == (grammar / relative).read_bytes()
+
+
+@pytest.mark.parametrize("failure", ["miss", "stale", "missing", "corrupt", "stamp", "symlink"])
+def test_ci_regenerates_invalid_grammar_inputs(
+    source_tree: tuple[Path, Mock, str], monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    root, generate, name = source_tree
+    monkeypatch.setattr(build, "GRAMMARS", {name: build.GRAMMARS[name]})
+    grammar = root / build.GRAMMAR_ROOT / name
+    bundle = root / "bundle"
+    prepare(root, bundle, restore=False, publish=True)
+    parser = bundle / name / "src/parser.c"
+    (grammar / "src/parser.c").unlink()
+    if failure == "stale":
+        (grammar / "grammar.js").write_text("updated grammar")
+    elif failure == "missing":
+        parser.unlink()
+    elif failure == "corrupt":
+        parser.write_bytes(b"bad")
+    elif failure == "stamp":
+        (bundle / name / ".generated.json").write_bytes(b"bad")
+    elif failure == "symlink":
+        parser.rename(root / "outside")
+        parser.symlink_to(root / "outside")
+    prepare(root, bundle, restore=failure != "miss", publish=False)
+    assert generate.call_count == 2
+    assert (grammar / "src/parser.c").read_text() == "generated src/parser.c"
+    assert not bundle.exists()

@@ -28,6 +28,15 @@ manifest URL. Parser loading during tests uses these verified local assets.
 Package smokes resolve dependencies independently and stage assets for their
 installed language-pack version before loading parsers.
 
+Test and type-check jobs reuse generated C sources, headers and stamps from
+an exact cache key tied to the platform, generator, build scripts and grammar
+inputs. Only the first mutation baseline on a push to main writes this cache.
+In every campaign, the first baseline shares a fresh bundle with the shards.
+Each consumer verifies the stamps and
+file hashes and regenerates missing or stale grammars with the pinned CLI.
+Package and release builds generate their own sources. The bundle excludes
+compiled bindings, Python environments, test results and mutation evidence.
+
 ## Running Checks
 
 Run these checks before submitting changes:
