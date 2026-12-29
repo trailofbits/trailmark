@@ -68,6 +68,15 @@ def test_shard_cli_publishes_all_outcomes_and_defers_the_decision(
     rows = report["results"]
     rows[0]["status"] = "timeout"
     rows[2]["status"] = "survived"
+    profile = {
+        "pool_size": 1,
+        "prefix_process_seconds": 0,
+        "prefix_before_first_test_seconds": 0,
+        "actual_mutant_test_executions": 2,
+        "distinct_prefix_controls": 0,
+        "executed_neutral_tests": 0,
+    }
+    (tmp_path / "prefix-summary.json").write_text(json.dumps(profile))
     receipts = []
     output = tmp_path / "campaign.json"
     for index, count in ((1, 2), (2, 2), (1, 1)):
@@ -85,6 +94,7 @@ def test_shard_cli_publishes_all_outcomes_and_defers_the_decision(
         else:
             assert main() == 0
             receipts.append(json.loads(output.read_text()))
+            assert receipts[-1]["performance"]["full_pool_mutants"] == len(subset)
     assert combine(receipts, shards=2, scope="reviewed") == Counter(r["status"] for r in rows)
 
 

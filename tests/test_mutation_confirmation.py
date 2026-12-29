@@ -63,6 +63,7 @@ def test_longest_failure_prefix_covers_shorter_failures(tmp_path: Path) -> None:
     controls = json.loads((reports / "prefix-summary.json").read_text())
     assert controls["recorded_mutants"] == 5
     assert controls["actual_mutant_test_executions"] == 7
+    assert {"prefix_process_seconds", "prefix_before_first_test_seconds"} <= controls.keys()
     assert controls["prefixes_before_reuse"] == 2
     assert controls["distinct_prefix_controls"] == 1
     assert controls["executed_neutral_tests"] == 2

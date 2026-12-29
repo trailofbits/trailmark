@@ -310,6 +310,31 @@ def _campaign_report(
     }
 
 
+def _profile(directory: Path, report: dict[str, Any], run: dict[str, Any]) -> dict[str, Any] | None:
+    """Keep optional timing data outside the identity used for scoring."""
+    try:
+        metrics = json.loads((directory / "prefix-summary.json").read_text())
+        pool_size = metrics["pool_size"]
+        return {
+            "shard_seconds": run["wall_seconds"],
+            "full_pool_mutants": sum(
+                len(row["selected_tests"]) == pool_size for row in report["results"]
+            ),
+            **{
+                key: metrics[key]
+                for key in (
+                    "prefix_process_seconds",
+                    "prefix_before_first_test_seconds",
+                    "actual_mutant_test_executions",
+                    "distinct_prefix_controls",
+                    "executed_neutral_tests",
+                )
+            },
+        }
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shard", type=parse_shard, default=(1, 1))
@@ -327,6 +352,8 @@ def main() -> int:
             print(json.dumps(finding, sort_keys=True))
         receipt = _campaign_report(report, run, baseline)
         if args.shard[1] > 1:
+            if metrics := _profile(args.report_dir, report, run):
+                receipt["performance"] = metrics
             destination.write_text(json.dumps(receipt) + "\n")
             print(f"Validated shard {args.shard[0]}/{args.shard[1]}. The campaign sets the score.")
             return 0

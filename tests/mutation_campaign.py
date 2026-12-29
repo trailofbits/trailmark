@@ -10,6 +10,7 @@ from collections.abc import Iterable
 from fractions import Fraction
 from math import ceil, floor
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 # Confirmed kills / all mutations in the last green runs for each source scope.
@@ -89,6 +90,38 @@ def evaluate(counts: Counter[str], scope: str) -> tuple[str, bool]:
     return summary, passed
 
 
+def performance_summary(reports: list[dict[str, Any]]) -> str:
+    """Summarize completed work separately from the campaign score."""
+    if not reports or any("performance" not in report for report in reports):
+        return ""
+    metrics = [report["performance"] for report in reports]
+    durations = [row["shard_seconds"] for row in metrics]
+    prefix_seconds = sum(row["prefix_process_seconds"] for row in metrics)
+    startup = sum(row["prefix_before_first_test_seconds"] for row in metrics)
+
+    def total(key: str) -> int:
+        return sum(row[key] for row in metrics)
+
+    lines = [
+        "### Execution profile",
+        "",
+        f"- Mutation commands took {sum(durations) / 60:,.1f} runner minutes in total "
+        f"(median {median(durations) / 60:.1f} min, slowest {max(durations) / 60:.1f} min). "
+        "This excludes setup, the shared baseline and artifact transfer.",
+        f"- {total('full_pool_mutants'):,} mutants selected the full pool. "
+        f"Recorded {total('actual_mutant_test_executions'):,} mutant test executions.",
+        f"- {total('distinct_prefix_controls'):,} neutral prefix checks ran "
+        f"{total('executed_neutral_tests'):,} confirmed tests.",
+    ]
+    if prefix_seconds:
+        lines.append(
+            f"- Startup and collection used {startup / prefix_seconds:.1%} of "
+            f"{prefix_seconds / 60:,.1f} process minutes in successful prefix checks. "
+            "Parallel processes overlap."
+        )
+    return "\n".join(lines)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
@@ -96,13 +129,18 @@ def main() -> int:
     parser.add_argument("--scope", choices=REFERENCE, required=True)
     args = parser.parse_args()
     try:
-        reports = (json.loads(p.read_text()) for p in args.directory.rglob("campaign.json"))
+        reports = [json.loads(p.read_text()) for p in args.directory.rglob("campaign.json")]
         counts = combine(reports, shards=args.shards, scope=args.scope)
         summary, passed = evaluate(counts, args.scope)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f"Mutation campaign validation failed: {exc}", file=sys.stderr)
         return 1
     print(summary)
+    try:
+        if profile := performance_summary(reports):
+            print(profile)
+    except (KeyError, TypeError, ValueError):
+        print("Execution profile unavailable.", file=sys.stderr)
     return int(not passed)
 
 

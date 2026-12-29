@@ -436,7 +436,11 @@ def test_shared_baselines_preserve_mutant_results_and_reject_changed_tests(
     assert not (reports / "progress.jsonl").exists()
 
 
-def test_runner_instruments_spawned_children(tmp_path: Path) -> None:
+@pytest.mark.parametrize("precompile", ["0", "1"])
+def test_runner_instruments_spawned_children(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, precompile: str
+) -> None:
+    monkeypatch.setenv("TRAILMARK_MUTATION_PRECOMPILE", precompile)
     (tmp_path / "target.py").write_text("def checked():\n    return True\n")
     (tmp_path / "child_worker.py").write_text(
         "def evaluate(queue):\n    from target import checked\n    queue.put(checked())\n"

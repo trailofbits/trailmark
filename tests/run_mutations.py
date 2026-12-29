@@ -227,6 +227,16 @@ def _instrumented_writer(
             raise pytest.UsageError(f"Mutation instrumentation skipped files: {unwritable}")
         record_source_collection_exits(directory)
         record_test_execution(directory)
+        if (
+            args.test_selection == "coverage"
+            and os.environ.get("TRAILMARK_MUTATION_PRECOMPILE") == "1"
+        ):
+            from tests.mutation_precompile import precompile
+
+            started = time.perf_counter()
+            modules = precompile(directory)
+            args.timings["precompile_seconds"] = time.perf_counter() - started
+            print(f"Precompiled {modules} instrumented modules for this job", flush=True)
         started = time.perf_counter()
         receipts.append(
             _check_instrumented_orders(directory, instrumented_asts, args, fingerprint, plans)

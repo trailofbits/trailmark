@@ -138,21 +138,24 @@ class FailurePrefixControls:
         groups = dict(longest.values())
         command = test_command(directory, session)
 
-        def confirm(key: _ControlKey) -> None:
+        def confirm(key: _ControlKey) -> tuple[float, float]:
             selected, prefix = key
             identifier = hashlib.sha256(json.dumps(key).encode()).hexdigest()
             report = directory / f"prefix-{identifier}.json"
             env = baseline_environment(directory)
             env["TRAILMARK_PREFIX_LIMIT"] = str(len(prefix))
             env["TRAILMARK_PREFIX_REPORT"] = str(report)
+            argv = command_with_node_ids_file(command, selected, directory)
+            started = time.monotonic()
             control = subprocess.run(  # noqa: S603
-                command_with_node_ids_file(command, selected, directory),
+                argv,
                 env=env,
                 capture_output=True,
                 text=True,
                 timeout=session.mutant_timeout / 2,
                 check=False,
             )
+            finished = time.monotonic()
             try:
                 evidence = _read_execution(report)
             except (OSError, ValueError) as exc:
@@ -169,6 +172,8 @@ class FailurePrefixControls:
                     + control.stdout[-2000:]
                     + control.stderr[-2000:]
                 )
+            # Parent and child use the same monotonic clock on this runner.
+            return finished - started, evidence["first_test"] - started
 
         print(
             f"Confirming {len(groups)} actual failure prefixes for {len(self.pending)} kills",
@@ -177,13 +182,15 @@ class FailurePrefixControls:
         timed_out = 0
         unconfirmed = 0
         confirmed_tests = 0
+        process_seconds = 0.0
+        startup_seconds = 0.0
         pool = ThreadPoolExecutor(max_workers=self.workers)
         try:
             futures = {pool.submit(confirm, key): key for key in groups}
             for completed, future in enumerate(as_completed(futures), 1):
                 key = futures[future]
                 try:
-                    future.result()
+                    elapsed, before_first = future.result()
                 except subprocess.TimeoutExpired as exc:
                     # The same control can cover several shorter prefixes. None
                     # of those failures proves a kill without a passing control.
@@ -204,6 +211,8 @@ class FailurePrefixControls:
                         )
                         record(gremlin, selected, outcome, owner)
                 else:
+                    process_seconds += elapsed
+                    startup_seconds += before_first
                     confirmed_tests += len(key[1])
                     for row in groups[key]:
                         record(*row)
@@ -212,6 +221,9 @@ class FailurePrefixControls:
         finally:
             pool.shutdown(wait=True, cancel_futures=True)
         summary = {
+            "pool_size": len(session.test_node_ids),
+            "prefix_process_seconds": process_seconds,
+            "prefix_before_first_test_seconds": startup_seconds,
             "recorded_mutants": len(executions),
             "actual_mutant_test_executions": sum(len(e["tests"]) for e in executions.values()),
             "kills": len(self.pending) - unconfirmed,

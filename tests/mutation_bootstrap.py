@@ -77,15 +77,19 @@ def record_test_execution(directory: Path) -> None:
         "    recorder = SuiteLoadRecorder()\n"
         "    exit_code = pytest.main(pytest_args, plugins=[FinderFronter(), recorder])\n"
     )
-    replacement = """    class ExecutionRecorder:
+    replacement = """    import time
+    class ExecutionRecorder:
         def __init__(self):
             self.started = []
+            self.first_test = None
             self.failed = False
             self.failures = []
             self.stopped = False
             self.limit = int(os.environ.get('TRAILMARK_PREFIX_LIMIT', '0'))
 
         def pytest_runtest_logstart(self, nodeid):
+            if self.first_test is None:
+                self.first_test = time.monotonic()
             self.started.append(nodeid)
 
         def pytest_runtest_logreport(self, report):
@@ -118,6 +122,7 @@ def record_test_execution(directory: Path) -> None:
     if destination:
         with open(destination + '.tmp', 'w') as output:
             json.dump({'tests': execution.started, 'failed': execution.failed,
+                'first_test': execution.first_test,
                 'failures': execution.failures,
                 'stopped': execution.stopped, 'exit_code': int(exit_code)}, output)
         os.replace(destination + '.tmp', destination)
