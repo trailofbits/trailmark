@@ -285,11 +285,15 @@ whether a route is mounted or a server starts.
   `.grouped` bindings. It accepts `RoutesBuilder` directly, with `any`
   or `some`, or as a generic constraint. Routes can use a trailing closure
   or a `handler:` reference. The HTTP helpers `get`, `post`, `put`,
-  `patch`, `delete` and `on` also accept a final `use:` reference, as in
-  `routes.get(use: index)`. The `on` helper needs an HTTP method first.
-  Both labels require a unique method in the same type that takes one
-  `Request`. A local binding can hide `index` while `self.index` still
-  names the method. Each registration keeps its own source location.
+  `patch`, `delete` and `on` also accept a final `use:` closure or reference,
+  as in `routes.get(use: index)`. The `on` helper needs an HTTP method first.
+  Both labels require a unique same-type method taking one `Request` for
+  a named callback. For `webSocket`, `onUpgrade:` accepts a closure or a
+  unique same-type method taking `Request` then `WebSocket` and returning
+  `Void`. The registration cannot establish that an upgrade occurred.
+  Parentheses can group a callback. A local binding can hide `index` while
+  `self.index` still names the method. Each registration keeps its own source
+  location.
 - **Julia.** Script and module functions named `main` qualify for startup.
   A local function inside another function does not. For HTTP.jl,
   import HTTP before the registration. A module-level

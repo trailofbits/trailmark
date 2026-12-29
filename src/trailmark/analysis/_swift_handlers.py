@@ -113,8 +113,53 @@ def _generic_bounds(scope: Node) -> dict[str, str]:
     return generics
 
 
+def _callback_value(arg: Node) -> Node | None:
+    """Unwrap grouping parentheses, keeping tuples and computed values opaque."""
+    value = arg.child_by_field_name("value")
+    while value is not None and value.type == "tuple_expression":
+        if value.has_error or len([c for c in value.children if not c.is_extra]) != 3:
+            return None
+        value = value.child_by_field_name("value")
+    return value
+
+
+def _closure_arity_matches(value: Node, arity: int) -> bool:
+    """Shorthand closure arguments leave the parameter list implicit."""
+    signature = value.child_by_field_name("type")
+    if signature is None:
+        return True
+    params = first_child_type(signature, {"lambda_function_type_parameters"})
+    return (
+        params is not None
+        and sum(p.type == "lambda_parameter" for p in params.named_children) == arity
+    )
+
+
+def _takes_upgrade(method: Node, requests: set[str], sockets: set[str]) -> bool:
+    """An onUpgrade method accepts (Request, WebSocket) and returns Void."""
+    params = [p for p in method.named_children if p.type == "parameter"]
+    if len(params) != 2 or any(
+        c.type in {"type_parameters", "throws", "rethrows"} for c in method.children
+    ):
+        return False
+    for param, expected in zip(params, (requests, sockets), strict=True):
+        if any(c.type in {"parameter_modifiers", "..."} for c in param.children):
+            return False
+        typ = first_child_type(param, {"user_type"})
+        if typ is None or node_text(typ) not in expected:
+            return False
+    # Swift also assigns the name field to an explicit return type.
+    return all(
+        node_text(t) in {"Void", "Swift.Void", "()"}
+        for t in method.children_by_field_name("name")[1:]
+    )
+
+
+type _VaporMethods = dict[tuple[str, str], Node]
+
+
 def _vapor_routes(
-    fn: Node, methods: dict[str, Node], hidden: set[str], owner_bounds: dict[str, str]
+    fn: Node, methods: _VaporMethods, hidden: set[str], owner_bounds: dict[str, str]
 ) -> Iterator[tuple[Node, Node]]:
     """Track typed parameters and direct immutable groups in one function body."""
     body = fn.child_by_field_name("body")
@@ -147,7 +192,7 @@ def _vapor_routes(
 
 
 def _route_statements(
-    statements: Node, routers: set[str], local_names: set[str], methods: dict[str, Node]
+    statements: Node, routers: set[str], local_names: set[str], methods: _VaporMethods
 ) -> Iterator[tuple[Node, Node]]:
     """A do block can group routes and shadow names without changing the outer scope."""
     # A local function can be referenced before its declaration.
@@ -215,10 +260,22 @@ def _route_statements(
             # unlabeled method, even when the route has no path components.
             if verb == ".webSocket" or (verb == ".on" and _field(args[0], "name")):
                 continue
+        elif label == "onUpgrade":
+            if verb != ".webSocket":
+                continue
         elif label != "handler":
             continue
-        name = _field(arg, "value")
-        if name not in local_names and (handler := methods.get(name.removeprefix("self."))):
+        value = _callback_value(arg)
+        if value is None:
+            continue
+        if value.type == "lambda_literal":
+            arity = 2 if label == "onUpgrade" else 1
+            if label != "handler" and _closure_arity_matches(value, arity):
+                yield value, item
+            continue
+        name = node_text(value)
+        role = "use" if label == "handler" else label
+        if name not in local_names and (handler := methods.get((role, name.removeprefix("self.")))):
             yield handler, item
 
 
@@ -232,11 +289,15 @@ def _vapor_handlers(root: Node) -> Iterator[tuple[Node, Node]]:
         bounds = _generic_bounds(owner)
         hidden = local | _local_types(body) | bounds.keys()
         requests = _vapor_types({"Request"}, hidden)
-        methods = {
-            name: method
-            for name, method in _methods(body).items()
-            if method is not None and _takes_one(method, requests)
-        }
+        sockets = _vapor_types({"WebSocket"}, hidden)
+        methods: _VaporMethods = {}
+        for name, method in _methods(body).items():
+            if method is None:
+                continue
+            if _takes_one(method, requests):
+                methods["use", name] = method
+            elif _takes_upgrade(method, requests, sockets):
+                methods["onUpgrade", name] = method
         for fn in body.named_children:
             if fn.type == "function_declaration":
                 yield from _vapor_routes(fn, methods, hidden, bounds)
