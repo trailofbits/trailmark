@@ -1932,6 +1932,14 @@ def test_parser_plugin_contract_and_example(tmp_path: Path) -> None:
     QueryEngine.from_snapshot(QueryEngine.from_graph(graph).to_snapshot(), verify_sources=True)
 
 
+def test_dotnet_attribute_resolution_scope() -> None:
+    assert "local namespace and type aliases" in _flat("docs/entrypoints.md")
+    guide = _flat("docs/entrypoint-patterns.md")
+    assert "legacy in-process model uses `Microsoft.Azure.WebJobs.FunctionName`" in guide
+    assert "alias takes precedence over the local spelling" in guide
+    assert "does not reconstruct build-wide imports" in guide
+
+
 def test_javascript_and_typescript_handler_binding_limits() -> None:
     guide = _flat("docs/entrypoints.md")
     patterns = _flat("docs/entrypoint-patterns.md")

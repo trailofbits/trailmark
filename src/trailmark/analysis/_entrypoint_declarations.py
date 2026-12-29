@@ -11,6 +11,7 @@ from tree_sitter import Node, Parser
 from tree_sitter_language_pack import get_language
 
 from trailmark._paths import lower_suffix
+from trailmark.analysis._dotnet_attributes import DotnetAttributes
 from trailmark.analysis._ecmascript_routes import wrapped_route_exports
 from trailmark.models._parsing import CDeclarationIndex, CExportFacts
 from trailmark.models.nodes import CodeUnit, SourceLocation
@@ -142,6 +143,7 @@ class DeclarationCache:
         language: str | None = None,
         prepared: Mapping[str, CDeclarationIndex] | None = None,
     ) -> None:
+        self.dotnet = DotnetAttributes()
         self._files: dict[str, dict[tuple[int, int], Node]] = {}
         self._imports: dict[str, dict[str, str | None]] = {}
         self._wildcards: dict[str, set[str]] = {}

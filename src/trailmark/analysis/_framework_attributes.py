@@ -62,7 +62,7 @@ _HTTP = {
     "AcceptVerbs",
 }
 _MVC = {"Microsoft.AspNetCore.Mvc", "System.Web.Http", "System.Web.Mvc"}
-_AZURE = {"Microsoft.Azure.WebJobs", "Microsoft.Azure.Functions.Worker"}
+_AZURE = {"FunctionName": "Microsoft.Azure.WebJobs", "Function": "Microsoft.Azure.Functions.Worker"}
 
 
 def api_tag(description: str) -> EntrypointTag:
@@ -342,38 +342,34 @@ def _modifiers(method: Node) -> set[str]:
     }
 
 
-_FUNCTIONS = {"Function", "FunctionName"}
+_FUNCTIONS = set(_AZURE)
 _VB_NAMES = {s.casefold(): s for s in _HTTP | _FUNCTIONS | {"NonAction"}}
-_VB_PACKAGES = {s.casefold(): s for s in _MVC | _AZURE}
+_VB_PACKAGES = {s.casefold(): s for s in _MVC | set(_AZURE.values())}
 
 
 def dotnet_handler(cache: DeclarationCache, unit: CodeUnit, *, vb: bool) -> EntrypointTag | None:
     """Recognize grouped attributes and the optional Attribute suffix."""
     if unit.kind != NodeKind.METHOD:
         return None
+    method = cache.declaration(unit)
+    if method is None:
+        return None
     names = set()
     for marker in cache.decorators(unit):
-        qualified = marker.removeprefix("[").partition("(")[0].removesuffix("]").strip()
-        qualified = qualified.removeprefix("global::").removeprefix("Global.")
+        qualified = cache.dotnet.resolve(marker, method, vb=vb)
+        if not qualified:
+            continue
         package, _, name = qualified.rpartition(".")
         if vb:
             name = _VB_NAMES.get(name.casefold().removesuffix("attribute"), "")
             package = _VB_PACKAGES.get(package.casefold(), package)
         else:
             name = name.removesuffix("Attribute")
-        if not package or package in (_AZURE if name in _FUNCTIONS else _MVC):
+        if not package or (package == _AZURE[name] if name in _FUNCTIONS else package in _MVC):
             names.add(name)
     if names & _FUNCTIONS:
         return api_tag("Azure Function")
-    if "NonAction" not in names and names & _HTTP:
-        method = cache.declaration(unit)
-        if method is not None and not _modifiers(method) & {
-            "private",
-            "protected",
-            "internal",
-            "friend",
-            "static",
-            "shared",
-        }:
-            return api_tag("ASP.NET Core HTTP handler")
+    excluded = {"private", "protected", "internal", "friend", "static", "shared"}
+    if "NonAction" not in names and names & _HTTP and _modifiers(method).isdisjoint(excluded):
+        return api_tag("ASP.NET Core HTTP handler")
     return None

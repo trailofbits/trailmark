@@ -291,6 +291,8 @@ def _detect_framework_entrypoints(
     # Use file extensions even for mixed-language and manually merged graphs.
     paths = {u.location.file_path for u in graph.nodes.values()}
     extensions = {lower_suffix(path) for path in paths}
+    if extensions & {".cs", ".vb"}:
+        cache.declarations.dotnet.collect(graph)
     if extensions & {".kt", ".kts"}:
         cache.ktor = KtorBindings(
             cache.declarations, {p for p in paths if lower_suffix(p) in {".kt", ".kts"}}
