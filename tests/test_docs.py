@@ -1643,6 +1643,8 @@ def test_zig_typed_local_navigation_contract() -> None:
         ("languages", "Unnamed parameters count toward arity"),
         ("languages", "a stable literal `our @EXPORT_OK`"),
         ("languages", "An unmodified local `require` result"),
+        ("languages", "`impl Read for Contract` can implement either an ABI or an ordinary trait"),
+        ("languages", "`service::Read` cannot borrow the local declaration"),
         ("languages", "a sibling file under the same `R/` directory"),
         ("languages", "after an assigned `if` stays in its containing callable"),
         ("languages", "intact ordinary methods can retain bare same-container links"),

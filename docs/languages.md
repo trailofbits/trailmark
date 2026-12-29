@@ -676,6 +676,15 @@ The parser records `sway_public` on public declarations, including public impl m
 retain their own type containers. Implemented ABI signatures
 are retained with a `#declaration` suffix alongside concrete method bodies.
 
+In a Sway contract, `impl Read for Contract` can implement either an ABI or
+an ordinary trait. Trailmark checks declarations in the same file, including
+those written after the implementation. A local `trait Read` or `pub trait Read`
+does not expose its methods through the contract ABI. The same rule applies
+to `::Read` and generic traits such as `Read<u64>`. A qualified name such as
+`service::Read` cannot borrow the local declaration. If the interface is
+unavailable, Trailmark still treats an implementation on `Contract` as a
+possible API. Check the compiled ABI before relying on that classification.
+
 See [Parser coverage and declaration identity](parser-coverage.md) for callable
 ownership, conservative binding, schema identity changes and pinned grammar limits.
 
