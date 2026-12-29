@@ -210,9 +210,18 @@ class GreeterServicer(greeter_pb2_grpc.GreeterServicer):
 
 - **Scope:** class method
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- Match a generated `*_pb2_grpc` servicer base and a method whose name starts
-  with an uppercase letter. Check for two arguments after `self` and a final
-  context parameter.
+- For a resolved `*_pb2_grpc` base, Trailmark checks the selected module's
+  [generated registration function](https://grpc.io/docs/languages/python/generated-code/).
+  The `add_<Service>Servicer_to_server` table must bind each RPC name to the
+  corresponding method on that servicer. A method listed for another service
+  does not qualify. Both unary and streaming methods take two positional
+  arguments after binding. The first receives a request or request iterator,
+  the second receives the context. Parameter names and RPC capitalization
+  can vary.
+- Without a recognized table, Trailmark uses the uppercase initial and
+  [context name convention](entrypoints.md#framework-coverage). Calling the
+  registration function alone does not reveal its RPC names. Trailmark
+  does not infer handlers on unrelated classes or verify server activation.
 - **Source:** <https://grpc.io/docs/languages/python/basics/>
 
 ### `if __name__ == "__main__"` block
