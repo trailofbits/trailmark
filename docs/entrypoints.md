@@ -155,7 +155,7 @@ registration evidence and remaining gaps separately.
 | Bash | Named `main` and shell scripts with a matching shebang |
 | C++ | C startup names at global scope, including four-parameter `WinMain` and `wWinMain` definitions with unnamed parameters, C export conventions, `extern "C"`, GNU visibility attributes, libuv stream callbacks and Qt user actions |
 | C# | Top-level statements, static `Main` with a supported signature, ASP.NET Core controllers and Minimal APIs, Azure Functions |
-| PowerShell | Case-insensitive `main`, parameterized or shebang-marked scripts and literal `Export-ModuleMember -Function` exports |
+| PowerShell | Case-insensitive `main`, parameterized or shebang-marked scripts, literal `Export-ModuleMember -Function` exports and implicit script module export candidates |
 | Java | Java 25+ `main` signatures, Spring MVC, WebFlux and GraphQL, JAX-RS, messaging listeners, HTTP servlets and Android component methods |
 | VB.NET | ASP.NET and Azure Functions attributes, explicit Module/Shared Main methods with a supported signature |
 | Go | Package `main` startup, net/http, Gin, Echo, Chi, Fiber, Gorilla mux, unary gRPC methods and Cobra commands |
@@ -641,6 +641,24 @@ or runtime activation. A write anywhere in the file blocks resolution of
 that name. Trailmark does not model arbitrary property mutation or
 monkeypatching. Alias and builder traversal stops at 64 resolution steps.
 Use `.trailmark/entrypoints.toml` for handlers outside these bounds.
+
+### PowerShell script modules
+
+`powershell.implicit_export` records direct functions and
+filters in a `.psm1` module that relies on default exports. It adds no
+entrypoint tag. Top-level `script:`, `local:` and `private:` declarations can
+belong to the module. A `global:` declaration belongs to the global scope.
+The candidate identifies the declaration and leaves `manifest_exports`,
+`import_selection` and `runtime_activation` unresolved. For example, importing
+a manifest with `FunctionsToExport = @()` can hide every function visible
+when importing the script module directly.
+
+An empty `Export-ModuleMember` disables default exports. Dynamic setup,
+conditional exports and wildcards can prevent a match. A direct
+`Export-ModuleMember -Function` with literal names still tags the selected
+functions. Each name must exist at that site. A later declaration of the
+same kind updates the exported body. Switching between function and filter
+creates a separate command and preserves the earlier explicit export.
 
 ### Solidity
 

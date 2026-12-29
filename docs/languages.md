@@ -575,10 +575,12 @@ Unique lexical function names resolve case-insensitively as `inferred`, respecti
 script declaration order. Scoped names, receiver/static method dispatch, aliases,
 call operators and callbacks remain uncertain proxies. Alias/function-provider
 mutation, imports, dot-sourcing and expression evaluation disable local inference
-throughout the file. Dynamic scoping, module exports and session state are not
-evaluated, and manifests (`.psd1`) are not auto-detected. Trailmark recognizes `main` case-insensitively, literal
-`Export-ModuleMember -Function` exports, and scripts with parameters or a
-PowerShell shebang. Syntax errors warn that the graph may be incomplete.
+throughout the file. Trailmark does not evaluate session state or auto-detect
+module manifests (`.psd1`). It recognizes `main` case-insensitively, literal
+`Export-ModuleMember -Function` exports and scripts with parameters or a
+PowerShell shebang. Default `.psm1` exports appear as
+[candidates](entrypoints.md#powershell-script-modules) until another rule
+tags them. Syntax errors warn that the graph may be incomplete.
 
 ## C call extraction
 

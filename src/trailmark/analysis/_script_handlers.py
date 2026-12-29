@@ -17,12 +17,15 @@ from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import NodeKind
 from trailmark.parsers._binding_index import syntax_nodes
 from trailmark.parsers._common import make_location, node_text
+from trailmark.parsers._simple import first_child_type
 from trailmark.parsers.julia.parser import _definition as julia_definition
+from trailmark.parsers.powershell.parser import _literal as powershell_literal
 
 _PLUMBER = re.compile(r"^#[*']\s*@(get|post|put|patch|delete|head|options)\s+/\S*")
 _SHINY = {"shinyApp", "shinyServer", "runGadget"}
 _PERL_WEB = {"Mojolicious::Lite", "Dancer", "Dancer2"}
 _PERL_METHODS = {"get", "post", "put", "patch", "del", "delete", "options", "any", "websocket"}
+_PS_EXPORT = "export-modulemember"
 _PS_NAME = re.compile(r"""(['"]?)([\w-]+)\1""")
 
 # Each detector returns the exact handler declaration, the marker and its rule.
@@ -440,54 +443,158 @@ class _PerlImports:
         return self.functions.get((candidates[0], method)) if len(candidates) == 1 else None
 
 
+def _powershell_name(item: Node) -> tuple[str, str]:
+    name = first_child_type(item, {"function_name"})
+    raw = node_text(name) if name else ""
+    scope, _, member = raw.rpartition(":")
+    return scope.casefold(), member
+
+
+def _powershell_command(item: Node) -> Node | None:
+    if item.type != "pipeline" or item.named_child_count != 1 or item.has_error:
+        return None
+    chain = item.named_child(0)
+    if chain.type != "pipeline_chain" or chain.named_child_count != 1:
+        return None
+    command = chain.named_child(0)
+    return command if command.type == "command" else None
+
+
+def _powershell_export_names(command: Node) -> Iterator[str]:
+    elements = command.child_by_field_name("command_elements")
+    exports = False
+    for part in elements.named_children if elements else []:
+        if part.type == "command_parameter":
+            exports = node_text(part).casefold() == "-function"
+        elif exports and part.type in {"generic_token", "array_literal_expression"}:
+            names = node_text(part)
+            if names.startswith("@(") and names.endswith(")"):
+                names = names[2:-1]
+            literals = [_PS_NAME.fullmatch(name.strip()) for name in names.split(",")]
+            if all(literals):
+                yield from (literal[2].casefold() for literal in literals if literal)
+
+
+def _powershell_destination(command: Node, parameter: str) -> str:
+    """Read a literal first positional argument or the named destination."""
+    elements = command.child_by_field_name("command_elements")
+    parts = (
+        [part for part in elements.named_children if part.type != "command_argument_sep"]
+        if elements
+        else []
+    )
+    if not parts:
+        return ""
+    for index, part in enumerate(parts[:-1]):
+        if part.type == "command_parameter" and node_text(part).casefold() == parameter:
+            return (powershell_literal(parts[index + 1]) or "").casefold()
+    return (powershell_literal(parts[0]) or "").casefold()
+
+
+class _PowerShellExports:
+    """Keep the command table separate from names already selected for export."""
+
+    def __init__(self) -> None:
+        self.functions: dict[str, Node] = {}
+        self.selected: dict[str, Node] = {}
+        self.sites: list[tuple[str, Node]] = []
+        self.uncertain: set[str] = set()
+        self.implicit = True
+        self.shadow: Node | None = None
+        self.alias = False
+
+    def declare(self, item: Node) -> None:
+        scope, name = _powershell_name(item)
+        key = name.casefold()
+        kind = item.children[0].type
+        if kind not in {"function", "filter"} or not re.fullmatch(r"[\w-]+", name):
+            return
+        if scope not in {"", "private", "local", "script", "global"}:
+            return
+        if key == _PS_EXPORT:
+            self.shadow = item
+        if scope == "global":
+            return
+        # Redefining a function updates an already exported command. Switching
+        # between function and filter creates a separate command instead.
+        prior = self.functions.get(key)
+        if prior and self.selected.get(key) == prior and prior.children[0].type == kind:
+            self.selected[key] = item
+        self.functions[key] = item
+
+    def command(self, command: Node) -> None:
+        name = _field(command, "command_name").casefold()
+        if name == _PS_EXPORT and self.shadow:
+            # An empty function hides the cmdlet without setting exports.
+            if (
+                first_child_type(self.shadow, {"script_block"})
+                or len(syntax_nodes(command, frozenset({"command"}))) > 1
+            ):
+                self.implicit = False
+            return
+        # An actual export command disables defaults, even an empty one.
+        # Other executable setup can change aliases, definitions or exports.
+        self.implicit = False
+        builtin = name.rsplit("\\", 1)[-1]
+        if builtin in {"set-alias", "new-alias", "sal", "nal"}:
+            self.alias |= _powershell_destination(command, "-name") in {"", _PS_EXPORT}
+            return
+        if builtin in {"remove-item", "ri", "rm", "set-item", "si"}:
+            path = _powershell_destination(command, "-path")
+            if path.startswith("function:"):
+                key = path.removeprefix("function:").lstrip("\\/")
+                self.functions.pop(key, None)
+                if builtin in {"set-item", "si"}:
+                    self.uncertain.add(key)
+            return
+        if name == _PS_EXPORT and (self.alias or _PS_EXPORT in self.uncertain):
+            return
+        if name not in {_PS_EXPORT, r"microsoft.powershell.core\export-modulemember"}:
+            return
+        for key in _powershell_export_names(command):
+            target = self.functions.get(key)
+            if target and self.selected.setdefault(key, target) == target:
+                self.sites.append((key, command))
+
+
 def _powershell_handlers(root: Node) -> _Handlers:
-    # Match only direct module statements. Nested functions and commands inside
-    # pipelines, script blocks and conditional branches cannot supply bindings.
-    functions: dict[str, Node | None] = {}
+    exports = _PowerShellExports()
     for statements in root.named_children:
         if statements.type != "statement_list":
+            if statements.type != "comment" and syntax_nodes(statements, frozenset({"command"})):
+                exports.implicit = False
             continue
         for item in statements.named_children:
+            if item.type in {"comment", "empty_statement", "class_statement", "enum_statement"}:
+                continue
             if item.type == "function_statement":
-                name = next(
-                    (
-                        node_text(c).casefold()
-                        for c in item.named_children
-                        if c.type == "function_name"
-                    ),
-                    "",
-                )
-                functions[name] = item if name not in functions else None
-                continue
-            if (
-                item.type != "pipeline"
-                or item.named_child_count != 1
-                or "export-modulemember" in functions
-                or item.has_error
-            ):
-                continue
-            chain = item.named_child(0)
-            if chain.type != "pipeline_chain" or chain.named_child_count != 1:
-                continue
-            command = chain.named_child(0)
-            if _field(command, "command_name").casefold() != "export-modulemember":
-                continue
-            elements = command.child_by_field_name("command_elements")
-            if not elements:
-                continue
-            exports = False
-            for part in elements.named_children:
-                if part.type == "command_parameter":
-                    exports = node_text(part).casefold() == "-function"
-                elif exports and part.type in {"generic_token", "array_literal_expression"}:
-                    names = node_text(part)
-                    if names.startswith("@(") and names.endswith(")"):
-                        names = names[2:-1]
-                    literals = [_PS_NAME.fullmatch(name.strip()) for name in names.split(",")]
-                    if all(literals):
-                        for literal in literals:
-                            if literal and (target := functions.get(literal[2].casefold())):
-                                yield target, command, "PowerShell"
+                exports.declare(item)
+            elif command := _powershell_command(item):
+                exports.command(command)
+            else:
+                exports.implicit = False
+                for nested in syntax_nodes(item, frozenset({"function_statement"})):
+                    exports.uncertain.add(_powershell_name(nested)[1].casefold())
+    for key, site in exports.sites:
+        if key not in exports.uncertain:
+            yield exports.selected[key], site, "PowerShell"
+    if exports.implicit and not root.has_error:
+        for target in exports.functions.values():
+            yield target, target, "PowerShell"
+
+
+def _powershell_default(graph: CodeGraph, target: str, module: str, path: str, site: Node) -> None:
+    graph.add_entrypoint_evidence(
+        EntrypointEvidence(
+            target,
+            "declaration",
+            "powershell.implicit_export",
+            make_location(site, path),
+            source_id=module,
+            symbol=_powershell_name(site)[1],
+            unresolved=("manifest_exports", "import_selection", "runtime_activation"),
+        )
+    )
 
 
 _HANDLERS = {
@@ -505,7 +612,10 @@ def detect_script_handlers(
 ) -> dict[str, EntrypointTag]:
     """Bind direct source markers to functions from inspected files only."""
     files: dict[str, dict[tuple[int, int | None], str]] = {}
+    modules: dict[str, str] = {}
     for unit in graph.nodes.values():
+        if unit.kind == NodeKind.MODULE and lower_suffix(unit.location.file_path) == ".psm1":
+            modules[unit.location.file_path] = unit.id
         if unit.kind == NodeKind.MODULE and lower_suffix(unit.location.file_path) in {".pl", ".pm"}:
             # A router module may contain only imported code references.
             files.setdefault(unit.location.file_path, {})
@@ -554,6 +664,10 @@ def detect_script_handlers(
                 target = functions.get((handler.start_point.row + 1, handler.start_point.column))
             if target:
                 export = framework == "PowerShell"
+                if export and site.type == "function_statement":
+                    if path in modules:
+                        _powershell_default(graph, target, modules[path], path, site)
+                    continue
                 result[target] = EntrypointTag(
                     EntrypointKind.API,
                     description="PowerShell module export"
