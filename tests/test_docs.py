@@ -470,6 +470,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ),
     ("docs/languages.md", "Grouping a function name preserves the direct target"),
     ("docs/languages.md", "The call site retains its parentheses"),
+    ("docs/languages.md", "`(factory())(value)` when the grammar reads it as a cast"),
+    ("docs/languages.md", "The outer call stays indirect"),
     ("docs/languages.md", "disambiguate a parenthesized cast from an indirect call"),
     ("CONTRIBUTING.md", "tests/release_preflight.py --tag vX.Y.Z --dist dist/release"),
     ("CONTRIBUTING.md", "CI tests Python 3.12 through 3.15."),

@@ -118,3 +118,34 @@ int invoke(void) {return ( /* type */ Value )(read_value());}
     assert [(e.source_id, e.target_id) for e in graph.edges if e.kind == EdgeKind.CALLS] == [
         (r"app\.c:invoke", r"app\.c:read_value")
     ]
+
+
+@pytest.mark.parametrize(
+    ("source", "owner", "gap"),
+    [
+        (
+            "#define DECL(n) DECL(n)\nvoid helper(void) {}\nDECL(left) { (helper)(); }\n",
+            "DECL(left)",
+            "macro_signature_unresolved",
+        ),
+        (
+            "#define BLOCK if (1)\nvoid helper(void) {}\n"
+            "void action(void) {\n BLOCK { (helper)(); }\n}\n",
+            "action",
+            "syntax_recovered",
+        ),
+    ],
+)
+def test_grouped_target_requires_an_intact_owner(
+    tmp_path: Path, source: str, owner: str, gap: str
+) -> None:
+    (tmp_path / "app.c").write_text(source + "void clean(void) { (helper)(); }\n")
+    graph = parse_directory(str(tmp_path), "c")
+    uncertain, clean = [e for e in graph.edges if e.kind == EdgeKind.CALLS]
+    assert uncertain.source_id == r"app\.c:" + owner
+    assert graph.nodes[uncertain.target_id].kind == NodeKind.PROXY
+    assert uncertain.confidence == EdgeConfidence.UNCERTAIN
+    assert dict(uncertain.attributes)[gap] is True
+    assert dict(uncertain.attributes)["binding_blocked"] is True
+    assert (clean.source_id, clean.target_id) == (r"app\.c:clean", r"app\.c:helper")
+    assert clean.confidence == EdgeConfidence.CERTAIN

@@ -44,7 +44,12 @@ from trailmark.parsers._declarations import add_callable, add_type, callable_sco
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._walk import walk_owned
 from trailmark.parsers.c._callbacks import resolve_constant_callbacks
-from trailmark.parsers.c._calls import grouped_identifier, syntax_error_context, typedef_cast
+from trailmark.parsers.c._calls import (
+    grouped_identifier,
+    ordinary_declaration,
+    syntax_error_context,
+    typedef_cast,
+)
 from trailmark.parsers.c._conditional import conditional_views
 from trailmark.parsers.c._headers import HeaderSources
 from trailmark.parsers.c._macros import DeclarationMacros, MacroSignature
@@ -544,6 +549,59 @@ def _function_unit(
     )
 
 
+def _grouped_result_calls(site: Node, parameters: frozenset[str]) -> list[tuple[str, Node]]:
+    """Disambiguate (factory())(args) when C parses the producer as a function type."""
+    descriptor = site.child_by_field_name("type")
+    value = site.child_by_field_name("value")
+    if (
+        descriptor is None
+        or value is None
+        or value.type != "parenthesized_expression"
+        or syntax_error_context(site)
+    ):
+        return []
+    identifier = descriptor.child_by_field_name("type")
+    abstract = descriptor.child_by_field_name("declarator")
+    if (
+        identifier is None
+        or identifier.type != "type_identifier"
+        or abstract is None
+        or abstract.type != "abstract_function_declarator"
+        or abstract.child_by_field_name("declarator") is not None
+        or any(c not in (identifier, abstract) for c in descriptor.named_children if not c.is_extra)
+    ):
+        return []
+    args = abstract.child_by_field_name("parameters")
+    if args is None or any(not c.is_extra for c in args.named_children):
+        return []
+    name = node_text(identifier)
+    if name in parameters:
+        return []
+    declaration = ordinary_declaration(site, name)
+    if declaration is None or declaration.type not in {
+        "function_declarator",
+        "function_definition",
+    }:
+        return []
+    enclosing = site.parent
+    while enclosing is not None and enclosing.type != "function_definition":
+        if enclosing.type in {"sizeof_expression", "alignof_expression", "generic_expression"}:
+            return []
+        enclosing = enclosing.parent
+    function = _find_func_declarator(declaration)
+    if (
+        function is None
+        or (callee := function.child_by_field_name("declarator")) is None
+        or node_text(callee) != name
+        or (params := function.child_by_field_name("parameters")) is None
+        or [node_text(c) for c in params.named_children if not c.is_extra] not in ([], ["void"])
+    ):
+        return []
+    # Both nodes span the original source exactly. The returned function pointer
+    # has no proven target, even when the producer does.
+    return [(name, descriptor), (f"({node_text(descriptor)})", site)]
+
+
 def _body_info(
     body: Node | None, file_path: str, *, cast_shadows: frozenset[str] | None = None
 ) -> tuple[list[BranchInfo], list[TypeRef], list[tuple[str, Node]]]:
@@ -552,6 +610,8 @@ def _body_info(
     calls: list[tuple[str, Node]] = []
     if body is not None:
         for site in walk_owned(body):
+            if site.type == "cast_expression" and cast_shadows is not None:
+                calls.extend(_grouped_result_calls(site, cast_shadows))
             if site.type in _BRANCH_NODE_TYPES:
                 condition = site.child_by_field_name("condition")
                 branches.append(

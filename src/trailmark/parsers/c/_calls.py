@@ -28,13 +28,15 @@ def typedef_cast(function: Node, site: Node, parameters: frozenset[str]) -> bool
     spelling = name.text.decode(errors="replace")
     if spelling in parameters:
         return False
-    declaration = lexical_declaration(
-        site,
-        spelling,
-        scopes=_ORDINARY_SCOPES,
-        declarations=_ORDINARY_DECLARATIONS,
-    )
+    declaration = ordinary_declaration(site, spelling)
     return declaration is not None and declaration.type == "type_definition"
+
+
+def ordinary_declaration(site: Node, name: str) -> Node | None:
+    """Find the closest visible binding in the ordinary identifier namespace."""
+    return lexical_declaration(
+        site, name, scopes=_ORDINARY_SCOPES, declarations=_ORDINARY_DECLARATIONS
+    )
 
 
 def grouped_identifier(site: Node) -> str | None:

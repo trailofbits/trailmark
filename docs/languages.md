@@ -557,6 +557,13 @@ disambiguate a parenthesized cast from an indirect call. GCC diagnostic pragmas
 can remain in a preprocessed translation unit. Calls inside the cast operand
 remain in the graph.
 
+Under the same preprocessing conditions, Trailmark can recover
+`(factory())(value)` when the grammar reads it as a cast. The visible
+function declaration or definition must accept an empty argument list.
+The inner call targets `factory`. The outer call stays indirect and keeps
+its own arguments. A local value or parameter named `factory` blocks this
+recovery.
+
 ## C, C++, and Objective-C headers
 
 C, C++, and Objective-C directory scopes accept `.h` headers when the frontend
