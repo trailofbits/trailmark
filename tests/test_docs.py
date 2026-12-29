@@ -1748,6 +1748,10 @@ def test_zig_typed_local_navigation_contract() -> None:
         ("parser-coverage", "the namespace gains a `#namespace` suffix"),
         ("parser-coverage", "Union definitions and extensions link each member"),
         ("parser-coverage", "SQL can recover grouped joins"),
+        (
+            "parser-coverage",
+            "A bare `syscall.inspect` addresses the kernel export `::$kernel::inspect`.",
+        ),
         ("parser-coverage", "a unique public sibling function"),
         ("parser-coverage", "A `mod.masm` can link to a unique selected child file"),
         ("languages", "typed procedures, structs, aliases, entrypoints, constants, invocations"),

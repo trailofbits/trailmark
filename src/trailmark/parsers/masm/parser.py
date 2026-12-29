@@ -19,6 +19,7 @@ from trailmark.parsers._common import (
     add_contains_edge,
     add_module_node,
     compute_complexity,
+    first_child_by_type,
     make_location,
     module_id_from_path,
     node_text,
@@ -325,9 +326,6 @@ def _walk_body(
                 )
             )
         if child.type == "invoke":
-            opcode = child.child_by_field_name("kind")
-            if opcode is not None and node_text(opcode) == "procref":
-                continue
             name = _invoke_target(child)
             if name:
                 calls.append((name, child))
@@ -349,13 +347,20 @@ def _branch_condition(node: Node) -> str:
 
 
 def _invoke_target(node: Node) -> str:
-    """Extract the invocation target path from an invoke node.
-
-    Invoke nodes have the form: exec.path, call.path, syscall.path, procref.path.
-    """
+    """Resolve a bare syscall in the kernel namespace before local lookup."""
     path_node = node.child_by_field_name("path")
-    if path_node is None:
+    kind = node.child_by_field_name("kind")
+    if path_node is None or kind is None or node_text(kind) == "procref":
         return ""
+    if node_text(kind) == "syscall" and not path_node.has_error:
+        path = first_child_by_type(path_node, "relative_path")
+        if path is not None and path.named_child_count == 1:
+            # A quoted name can itself contain "::". Keep significant quotes.
+            symbol = path.named_children[0]
+            name = _ident_text(symbol)
+            if not (name.isascii() and name.isidentifier()) and name != "$main":
+                name = node_text(symbol)
+            return f"::$kernel::{name}"
     return node_text(path_node).strip()
 
 

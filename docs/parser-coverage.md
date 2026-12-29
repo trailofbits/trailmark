@@ -301,7 +301,10 @@ switch syntax. Calls from a body with syntax recovery remain unresolved, and
 strict mode rejects its diagnostics. A complete Zig version range is not claimed.
 
 Miden `exec`, `call`, and `syscall` edges carry opcode metadata. `procref` acquires
-a procedure hash and contributes no execution call. Qualified library targets
+a procedure hash and contributes no execution call. A bare `syscall.inspect`
+addresses the kernel export `::$kernel::inspect`. Trailmark keeps that target
+as an unresolved proxy even if a local procedure has the same name. A filename
+alone cannot establish which kernel the VM uses. Qualified library targets
 retain their paths as unresolved proxies when unavailable. `begin` program
 blocks and `pub proc` declarations are entrypoints. The parser accepts
 `mod` declarations, procedure visibility, typed pointers such as `ptr<T>`
