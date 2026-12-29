@@ -3,14 +3,34 @@
 from pathlib import Path
 
 import pytest
+from tree_sitter import Parser
+from tree_sitter_language_pack import get_language
 
 from trailmark.analysis.entrypoint_candidates import discover_entrypoint_candidates
 from trailmark.analysis.entrypoints import detect_entrypoints
+from trailmark.models import CodeGraph
 from trailmark.parse import parse_directory
+from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.query.api import QueryEngine
 from trailmark.source_policy import SourcePolicy, SourceRoot
 
 pytestmark = pytest.mark.mutation_fast
+
+
+def test_native_marker_requires_the_original_source_bytes() -> None:
+    # A recovery tree can contain a marker that is absent in the original file.
+    source = b"__attribute__((constructor)) static void boot(void) {}"
+    root = Parser(get_language("c")).parse(source).root_node
+    assert not root.has_error
+    for original in (None, source.replace(b"constructor", b"other_token"), source):
+        graph = CodeGraph(language="c", root_path="App.c")
+        collect_source_evidence(root, "App.c", graph, source=original)
+        markers = graph._parse_state.native_initializers
+        if original == source:
+            ((marker,),) = markers.values()
+            assert (marker.name, marker.attribute) == ("boot", "constructor")
+        else:
+            assert not markers
 
 
 @pytest.mark.parametrize("language", ["c", "cpp"])
