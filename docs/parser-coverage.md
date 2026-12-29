@@ -529,6 +529,12 @@ reparse and preserves original positions, source text and diagnostics.
 Strict parsing still rejects original syntax errors.
 Kotlin recursively extracts nested and companion containers. Both prefer known
 lexical methods over same-named free functions and preserve uncertain callable values.
+Kotlin reads generic parameters from each declaration's own type parameter list.
+For example, `fun List<String>.item()` declares none, while
+`fun <T> List<T>.item()` declares `T`. The graph retains declaration-site
+variance and upper bounds from both inline constraints and `where` clauses.
+Receiver types stay outside the positional parameter list. The graph has no
+separate field for an extension receiver type.
 Kotlin bare calls can distinguish local overloads with different fixed positional
 arities. This requires one matching argument count and fixed signatures throughout
 the nearest overload family. Defaults, variadic or extension signatures, named or
