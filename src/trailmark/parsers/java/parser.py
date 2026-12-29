@@ -40,7 +40,7 @@ from trailmark.parsers._declarations import (
     callable_scope,
 )
 from trailmark.parsers._evidence import collect_source_evidence
-from trailmark.parsers._jvm import java_bases
+from trailmark.parsers._jvm import explicit_imports, java_bases
 from trailmark.parsers._nesting import bounded_nesting
 from trailmark.parsers._walk import walk_owned
 from trailmark.parsers.java._records import guard_implicit_methods, guard_record_scope
@@ -215,6 +215,7 @@ def _extract_class(
         and "static" not in flags
     )
 
+    servlet = _servlet_namespace(node)
     class_unit = CodeUnit(
         id=class_id,
         name=class_name,
@@ -225,7 +226,8 @@ def _extract_class(
             node, field_name="type_parameters" if record else None
         ),
         docstring=_extract_docstring(node),
-        attributes=(("java_servlet_base", _servlet_base(node)),)
+        attributes=(("java_servlet_base", servlet is not None),)
+        + ((("java_servlet_namespace", servlet),) if servlet else ())
         + ((("java_record", True),) if record else ())
         + ((("java_package_private", True),) if _package_private(node, flags) else ())
         + ((("java_abstract", True),) if "abstract" in flags else ())
@@ -701,23 +703,25 @@ def _extract_import(node: Node, graph: CodeGraph) -> None:
             graph.dependencies.append(pkg_name)
 
 
-def _servlet_base(node: Node) -> bool:
-    superclass = node.child_by_field_name("superclass")
-    raw = node_text(superclass).removeprefix("extends").strip() if superclass is not None else ""
-    qualified = {"javax.servlet.http.HttpServlet", "jakarta.servlet.http.HttpServlet"}
-    if raw in qualified:
-        return True
+def _servlet_namespace(node: Node) -> str | None:
+    """Distinguish Jakarta's callback set from the older javax API."""
+    if node.child_by_field_name("superclass") is None:
+        return None
+    raw = next((name for kind, name in java_bases(node) if kind == EdgeKind.INHERITS), "")
+    packages = {"javax.servlet.http", "jakarta.servlet.http"}
+    if raw != "HttpServlet":
+        package, _, name = raw.rpartition(".")
+        return package if name == "HttpServlet" and package in packages else None
     root = node
     while root.parent is not None:
         root = root.parent
-    imports = {
-        node_text(c).removeprefix("import").strip().removesuffix(";")
-        for c in root.named_children
-        if c.type == "import_declaration"
-    }
-    return raw == "HttpServlet" and bool(
-        imports & (qualified | {"javax.servlet.http.*", "jakarta.servlet.http.*"})
-    )
+    wildcards: set[str] = set()
+    imports = explicit_imports(root, wildcards=wildcards)
+    if raw in imports:
+        package = (imports[raw] or "").rpartition(".")[0]
+        return package if package in packages else None
+    candidates = packages & wildcards
+    return next(iter(candidates)) if len(candidates) == 1 else None
 
 
 def _bind_constructors(graph: CodeGraph) -> None:

@@ -299,7 +299,9 @@ whether a route is mounted or a server starts.
   can bind. Ambiguous overloads remain candidates under `aspnet.route`.
 - **Java and Kotlin.** Explicit imports and Kotlin aliases disambiguate
   annotations, including Retrofit clients. Bare annotations can still
-  match by convention. Spring GraphQL recognizes `@QueryMapping`,
+  match by convention. Java [servlet callbacks](entrypoint-patterns.md#servlets)
+  include the public `service` overload and Jakarta Servlet 6.1 `doPatch`.
+  Spring GraphQL recognizes `@QueryMapping`,
   `@MutationMapping` and `@SubscriptionMapping`. Kafka, RabbitMQ, JMS and
   SQS listeners receive `third_party`, `semi_trusted_external`, `medium`.
   A `@RabbitHandler` method needs `@RabbitListener` on its declaring class.

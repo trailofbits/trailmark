@@ -926,12 +926,26 @@ public class UserResource {
 ### Servlets
 
 Java checks the declaring class and its resolved bases for `HttpServlet`.
-The callback must be a non-private instance method returning `void` with
-`HttpServletRequest` and `HttpServletResponse` parameters in that order.
+HTTP callbacks must be public or protected instance methods returning
+`void`, with `HttpServletRequest` and `HttpServletResponse` parameters in
+that order. Both Java EE and Jakarta EE also dispatch through the public
+`service(ServletRequest, ServletResponse)` overload.
+
+Trailmark checks the base and parameter namespaces separately. An explicit
+import or a qualified type takes precedence over a wildcard. A visible
+source type or type parameter can hide a platform type. Simple parameter
+names with no conflicting declaration still match by convention.
+
+[Jakarta Servlet 6.1](https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1)
+added `PATCH` dispatch. Trailmark tags `doPatch` on a Jakarta servlet
+and leaves `servlet_version` unresolved. The same source can compile
+against Jakarta Servlet 6.0 without handling PATCH requests. The legacy
+`javax.servlet` API has no `doPatch` callback. Trailmark does not inspect
+the deployed classpath or container routing.
 
 - **Scope:** class method
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- Look for `service` or `do(Get|Post|Put|Delete|Head|Options|Trace)`.
+- Look for `service` or `do(Get|Post|Put|Delete|Head|Options|Trace|Patch)`.
 - **Source:** <https://jakarta.ee/specifications/servlet/>
 
 ### Spring messaging listeners

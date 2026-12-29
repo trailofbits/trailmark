@@ -27,16 +27,23 @@ def _base_order(bases: dict[str, list[str]]) -> dict[str, int]:
     return order
 
 
-class _JavaTypes:
+class JavaTypes:
     """Index the declarations needed for lookup, inheritance and construction."""
 
-    def __init__(self, graph: CodeGraph, declarations: DeclarationCache) -> None:
+    def __init__(
+        self,
+        graph: CodeGraph,
+        declarations: DeclarationCache,
+        *,
+        watched: frozenset[str] = frozenset({"String"}),
+    ) -> None:
         self.nodes = graph.nodes
         self.declarations = declarations
         self.owner: dict[str, str] = {}
         self.bases: dict[str, list[str]] = defaultdict(list)
         self.constructors: dict[str, list[CodeUnit]] = defaultdict(list)
-        self.strings: dict[str, CodeUnit] = {}
+        self.watched = watched
+        self.nested: dict[str, dict[str, CodeUnit]] = defaultdict(dict)
         self.packages = {
             u.location.file_path: str(dict(u.attributes).get("java_package", ""))
             for u in self.nodes.values()
@@ -61,9 +68,9 @@ class _JavaTypes:
         self.order = _base_order(self.bases)
         for child in self.order:
             for base in self.bases.get(child, ()):
-                nested = self.strings.get(base)
-                if nested and self._visible(nested, child):
-                    self.strings.setdefault(child, nested)
+                for name, nested in self.nested.get(base, {}).items():
+                    if self._visible(nested, child):
+                        self.nested[child].setdefault(name, nested)
 
     def _member(self, parent: CodeUnit, member: CodeUnit) -> None:
         self.owner[member.id] = parent.id
@@ -73,8 +80,8 @@ class _JavaTypes:
             and member.return_type is None
         ):
             self.constructors[parent.id].append(member)
-        if member.kind in TYPE_KINDS and member.name == "String":
-            self.strings[parent.id] = member
+        if member.kind in TYPE_KINDS and member.name in self.watched:
+            self.nested[parent.id][member.name] = member
         if member.kind in TYPE_KINDS and (node := self.declarations.declaration(member)):
             for _, name in java_bases(node):
                 if base := self._base(member, name):
@@ -124,20 +131,26 @@ class _JavaTypes:
             return True
         if name != "String[]":
             return False
+        return self.external_name(unit, "java.lang.String")
+
+    def external_name(self, unit: CodeUnit, qualified: str) -> bool:
+        """Check whether a simple name can refer to the expected platform type."""
+        name = qualified.rpartition(".")[2]
         scope = unit.id
         seen = set()
         while scope in self.owner and scope not in seen:
             seen.add(scope)
-            if scope in self.strings or any(
-                p.name == "String" for p in self.nodes[scope].type_parameters
-            ):
+            # A nested class is visible in the body, not its own owner's extends clause.
+            if scope != unit.id and name in self.nested.get(scope, {}):
+                return False
+            if any(p.name == name for p in self.nodes[scope].type_parameters):
                 return False
             scope = self.owner[scope]
         path = unit.location.file_path
         imports = self.declarations.jvm_imports(path)
-        if "String" in imports:
-            return imports["String"] == "java.lang.String"
-        return f"{self.packages[path]}.String".lstrip(".") not in self.qualified
+        if name in imports:
+            return imports[name] == qualified
+        return f"{self.packages[path]}.{name}".lstrip(".") not in self.qualified
 
     def constructible(self, owner: CodeUnit) -> bool:
         if owner.kind == NodeKind.MODULE:  # Compact compilation unit
@@ -200,7 +213,7 @@ def java_mains(
     graph: CodeGraph, declarations: DeclarationCache, candidates: list[CodeUnit]
 ) -> set[str]:
     """Prefer the array form per launch type, before testing instance construction."""
-    types = _JavaTypes(graph, declarations)
+    types = JavaTypes(graph, declarations)
     methods: dict[str, dict[int, CodeUnit]] = defaultdict(dict)
     for unit in candidates:
         owner = types.owner.get(unit.id)
