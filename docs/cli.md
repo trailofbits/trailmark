@@ -178,8 +178,8 @@ sides before comparison. It is intended for graph-evolution and review-gate
 workflows and leaves the default analysis behavior unchanged.
 
 The text report shows up to 20 each of the added, removed, and modified nodes
-(for example, changed complexity, parameter/return types, declaration attributes,
-or line span), the number of
+(for example, changed complexity, parameter or return types, `parameter_bindings`,
+declaration attributes or line span), the number of
 added and removed edges, and every added, removed, or modified entrypoint.
 It also counts changes to annotations, call sites, parse diagnostics, entrypoint
 evidence and named subgraphs. Evidence comparisons retain duplicate occurrences

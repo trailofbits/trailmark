@@ -1029,7 +1029,13 @@ def test_snapshot_diff_inputs_and_source_selection_are_documented() -> None:
     assert "Snapshot inputs preserve historical evidence" in guide
     assert "The command never reparses a snapshot automatically" in guide
     assert "including temporary git worktrees" in guide
+    assert "parameter or return types, `parameter_bindings`" in guide
     assert "diff snapshots, directories, and git revisions" in _flat("README.md")
+    assert "signatures, parameter bindings" in _flat("README.md")
+    api = _flat("docs/python-api.md")
+    assert "`changes.parameter_bindings` reports the full `before` and `after` profiles" in api
+    assert "A missing profile appears as `null`." in api
+    assert "A known profile with no parameters appears as `[]`." in api
 
 
 # ── Python API ─────────────────────────────────────────────────────────

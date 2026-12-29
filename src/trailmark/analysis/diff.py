@@ -79,6 +79,13 @@ def _diff_nodes(before: CodeGraph, after: CodeGraph) -> dict[str, Any]:
     modified: list[dict[str, Any]] = []
     for nid in sorted(shared_ids):
         changes = _compare_units(before.nodes[nid], after.nodes[nid])
+        old = before.parameter_bindings.get(nid)
+        new = after.parameter_bindings.get(nid)
+        if old != new:
+            changes["parameter_bindings"] = {
+                "before": [asdict(slot) for slot in old] if old is not None else None,
+                "after": [asdict(slot) for slot in new] if new is not None else None,
+            }
         if changes:
             modified.append({"id": nid, "changes": changes})
 
