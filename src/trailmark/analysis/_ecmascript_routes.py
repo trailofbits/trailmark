@@ -768,10 +768,12 @@ class _Analyzer:
         annotation = parameter.child_by_field_name("type")
         if binding is None or binding.type != "identifier" or annotation is None:
             return _UNKNOWN
-        types = [child for child in annotation.named_children if not child.is_extra]
-        if len(types) != 1:
-            return _UNKNOWN
-        typ = types[0]
+        typ = annotation
+        while typ.type in {"type_annotation", "parenthesized_type"}:
+            types = [child for child in typ.named_children if not child.is_extra]
+            if typ.has_error or len(types) != 1:
+                return _UNKNOWN
+            typ = types[0]
         if typ.type == "generic_type":
             typ = typ.child_by_field_name("name")
         if (
@@ -893,7 +895,7 @@ class _Analyzer:
     def route(self, call: Node) -> _Route | None:
         member = _member(call)
         if member is None or member[1] == "createServer":
-            callee = call.child_by_field_name("function")
+            callee = _registration_callee(call)
             if callee is None or callee.type not in {"identifier", "member_expression"}:
                 return None
             kind = self.value(callee).kind
@@ -1128,8 +1130,14 @@ def _serve(runtime: str, args: list[Node]) -> _Route | None:
     return None
 
 
-def _member(call: Node) -> tuple[Node, str] | None:
+def _registration_callee(call: Node) -> Node | None:
+    """Keep the original call site while looking through syntax-only wrappers."""
     function = call.child_by_field_name("function")
+    return unwrap_callable(function) if function is not None and not function.has_error else None
+
+
+def _member(call: Node) -> tuple[Node, str] | None:
+    function = _registration_callee(call)
     if function is None or function.type != "member_expression":
         return None
     receiver = function.child_by_field_name("object")

@@ -443,8 +443,11 @@ For [HTTP registrations](entrypoints.md#javascript-and-typescript), a
 parameter typed as `FastifyInstance`, `Hono` or `OpenAPIHono` can identify
 the router. Trailmark checks imports from `fastify`, `hono` and
 `@hono/zod-openapi` respectively. Imported aliases and type-only imports
-work for these annotations. A constructor call still requires a runtime
-import. Local types that shadow the imported name block this inference.
+work for these annotations. Parentheses around a router type preserve its
+binding, including in `router: (Hono<Env>)`. Union and intersection types
+stay unresolved. Casting an unknown receiver at the call site does not
+identify a router. A constructor call still requires a runtime import.
+Local types that shadow the imported name block this inference.
 
 ## Perl
 
