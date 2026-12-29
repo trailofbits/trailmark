@@ -127,7 +127,7 @@ registration evidence and remaining gaps separately.
 | Lua | Lua script chunks and selected LÖVE callbacks such as `love.run`, `love.update` and `love.draw` in `main.lua` |
 | C | Free `main`, `wmain`, four-argument `WinMain` and `wWinMain`, explicit default visibility, `dllexport` and libuv stream callbacks |
 | Bash | Named `main` and shell scripts with a matching shebang |
-| C++ | C startup and export conventions, `extern "C"`, GNU visibility attributes, libuv stream callbacks and Qt user actions |
+| C++ | C startup names at global scope, including four-parameter `WinMain` and `wWinMain` definitions with unnamed parameters, C export conventions, `extern "C"`, GNU visibility attributes, libuv stream callbacks and Qt user actions |
 | C# | Top-level statements, static `Main` with a supported signature, ASP.NET Core controllers and Minimal APIs, Azure Functions |
 | PowerShell | Case-insensitive `main`, parameterized or shebang-marked scripts and literal `Export-ModuleMember -Function` exports |
 | Java | Java 25+ `main` signatures, Spring MVC, WebFlux and GraphQL, JAX-RS, messaging listeners, HTTP servlets and Android component methods |

@@ -987,7 +987,14 @@ def _fixed_limit(root: Node, unit: CodeUnit) -> int | None:
     node = root.named_descendant_for_point_range(
         (loc.start_line - 1, loc.start_col), (loc.end_line - 1, loc.end_col)
     )
-    if node is None or node.type != "function_definition" or signature_for(node) is not None:
+    if node is None:
+        return None
+    return fixed_parameter_count(node)
+
+
+def fixed_parameter_count(node: Node) -> int | None:
+    """Include unnamed parameters when checking a fixed C++ signature."""
+    if node.type != "function_definition" or signature_for(node) is not None:
         return None
     decl = _find_func_declarator(node.child_by_field_name("declarator"))
     params = decl.child_by_field_name("parameters") if decl else None
