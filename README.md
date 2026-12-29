@@ -89,8 +89,8 @@ print(engine.module_cycles())
   Find registered handlers, script entrypoints, and public APIs. Inspect
   their trust levels, source evidence, and unresolved candidates.
 - [**Save and compare analysis**](https://github.com/trailofbits/trailmark/blob/main/docs/cli.md#trailmark-diff).
-  Reload complete snapshots or diff snapshots,
-  directories, and git revisions, including calls, signatures, findings, and entrypoints.
+  Reload complete snapshots or diff snapshots, directories, and git revisions.
+  Compare calls, signatures, parameter bindings, findings, and entrypoints.
 - [**Attach findings**](https://github.com/trailofbits/trailmark/blob/main/docs/augmenting.md).
   Import SARIF or weAudit results, add annotations, and run
   preanalysis for blast radius, privilege boundaries, and coarse taint.

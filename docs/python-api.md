@@ -516,9 +516,17 @@ each changed field has `before` and `after` values. Comparison covers:
 - `name`, `kind`, `origin`, `cyclomatic_complexity`, and `line_span`;
 - `parameters` (the ordered parameter names), `parameter_types`, and
   `parameter_defaults` (parallel ordered lists);
+- `parameter_bindings` (the ordered binding profile, when recorded)
 - `return_type`, `exception_types`, `type_parameters`, and `attributes`;
 - `exception_events` (kind, syntax, confidence, expression, type hints and presence of a
   protected region; moving source locations alone does not change this field).
+
+For a declaration present on both sides, `changes.parameter_bindings` reports
+the full `before` and `after` profiles when they differ. Each slot records
+`name`, `kind`, and `value_preserving`. A missing profile appears as `null`.
+A known profile with no parameters appears as `[]`. For example, adding `/`
+after a Python parameter can change its kind from `positional_or_keyword` to
+`positional_only` even when its name, type and default stay the same.
 
 Type references are objects with `name`, `module`, and recursive `generic_args`,
 or `null` for an absent type. Type parameters contain `name`, `constraints`,
