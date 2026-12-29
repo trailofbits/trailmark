@@ -8,7 +8,9 @@ from importlib.metadata import files, metadata
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import tree_sitter_rust
 import tree_sitter_sql
+from tree_sitter import Language
 
 from trailmark.models.edges import EdgeKind
 from trailmark.parse import parse_directory, parse_file, supported_languages
@@ -58,13 +60,14 @@ def _check_parser_fixtures(fixture_root: Path) -> None:
 
 
 def _check_distribution_metadata() -> None:
-    if not callable(tree_sitter_sql.language):
-        msg = "tree-sitter-sql grammar binding is unavailable"
-        raise RuntimeError(msg)
-    sql_files = files("tree-sitter-sql") or ()
-    if not any("license" in str(path).lower() for path in sql_files):
-        msg = "tree-sitter-sql distribution does not include its license metadata"
-        raise RuntimeError(msg)
+    for name, binding in (("rust", tree_sitter_rust), ("sql", tree_sitter_sql)):
+        if Language(binding.language()).name != name:
+            msg = f"tree-sitter-{name} did not load the expected grammar"
+            raise RuntimeError(msg)
+        grammar_files = files(f"tree-sitter-{name}") or ()
+        if not any("license" in str(path).lower() for path in grammar_files):
+            msg = f"tree-sitter-{name} distribution does not include its license metadata"
+            raise RuntimeError(msg)
     trailmark_files = files("trailmark") or ()
     required_binary_modules = {
         "trailmark/models/binary.py",

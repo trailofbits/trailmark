@@ -59,6 +59,7 @@ _BRANCH_NODE_TYPES = frozenset(
         "for_statement",
         "while_statement",
         "except_clause",
+        "except_group_clause",
         "with_statement",
         "boolean_operator",
         "conditional_expression",
@@ -457,7 +458,7 @@ def _parse_generic_type(node: Node) -> TypeRef:
     for child in node.children:
         if child.type == "identifier":
             name = node_text(child)
-        elif child.type == "type_parameter":
+        elif child.type in {"type_parameter", "type_parameters"}:
             for sub in child.children:
                 if sub.type == "type":
                     args.append(_parse_type_node(sub))
@@ -513,11 +514,9 @@ def _extract_docstring(node: Node) -> str | None:
         return None
 
     first = body.children[0]
-    if first.type == "expression_statement":
-        expr = first.children[0] if first.children else None
-        if expr is not None and expr.type == "string":
-            return _clean_docstring(node_text(expr))
-    if first.type == "string":
+    if first.type == "expression_statement" and first.children:
+        first = first.children[0]
+    if first.type in {"string", "docstring"}:
         return _clean_docstring(node_text(first))
     return None
 
@@ -630,10 +629,13 @@ def _python_body_info(
         return branches, exceptions, calls
     for node in _executed_syntax(body):
         if node.type in _BRANCH_NODE_TYPES:
+            condition = (
+                "except_clause"
+                if node.type == "except_group_clause"
+                else _extract_condition_text(node)
+            )
             branches.append(
-                BranchInfo(
-                    location=make_location(node, file_path), condition=_extract_condition_text(node)
-                )
+                BranchInfo(location=make_location(node, file_path), condition=condition)
             )
         if node.type in _THROW_TYPES:
             _collect_throw_type(node, exceptions)
@@ -665,7 +667,7 @@ def _executed_syntax(root: Node) -> Generator[Node]:
                 if body is not None:
                     pending.append((body, False))
             continue
-        if node.type in {"type", "type_parameter"}:
+        if node.type in {"type", "type_parameter", "type_parameters"}:
             continue
         eager |= node.type in {"class_definition", "decorator"}
         if node.type == "call" and eager and eager_sites is not None:

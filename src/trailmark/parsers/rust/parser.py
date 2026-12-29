@@ -9,7 +9,6 @@ from functools import cache
 from pathlib import Path
 
 from tree_sitter import Language, Node, Parser, Range, Tree
-from tree_sitter_language_pack import get_language
 
 from trailmark.models.diagnostics import ParseDiagnostic
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
@@ -91,13 +90,15 @@ def _rust_grammar() -> Language:
     """Load the bundled Rust grammar once per process.
 
     Without a C compiler, Python headers or a writable install, fall back to
-    the language-pack grammar, which can misread Unicode in block comments.
+    the upstream wheel, which can misread Unicode in block comments.
     """
     try:
         return Language(rust_language())
     except _GRAMMAR_LOAD_ERRORS as exc:
-        _LOGGER.warning("Could not load the bundled Rust grammar; using the language pack: %s", exc)
-        return get_language("rust")
+        from tree_sitter_rust import language as prebuilt_rust
+
+        _LOGGER.warning("Could not load the bundled Rust grammar; using tree-sitter-rust: %s", exc)
+        return Language(prebuilt_rust())
 
 
 class RustParser:

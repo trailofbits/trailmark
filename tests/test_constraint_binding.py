@@ -4,6 +4,8 @@ from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 
 import pytest
+from tree_sitter import Parser
+from tree_sitter_language_pack import get_language
 
 from trailmark.models import CodeUnit
 from trailmark.models.constraints import (
@@ -288,13 +290,12 @@ def test_binding_rules_are_immutable_and_unsupported_languages_stay_explicit(
     rules = BindingRules(frozenset({"parameter"}))
     with pytest.raises(FrozenInstanceError):
         rules.name_field = "receiver"  # ty: ignore[invalid-assignment]
-    from tree_sitter_language_pack import get_parser
 
     path = tmp_path / "app.c"
     source = b"void target(int value) {}"
     path.write_bytes(source)
     graph = parse_file(str(path), "c")
-    node = get_parser("c").parse(source).root_node.named_children[0]
+    node = Parser(get_language("c")).parse(source).root_node.named_children[0]
     assert not supports_binding("cpp")
     assert binding_profile(node, graph.nodes["app:target"], source, "cpp") is None
 

@@ -215,6 +215,7 @@ def _conditional_declaration(declaration: Node | None, occurrence: Node) -> bool
             "for_statement",
             "while_statement",
             "except_clause",
+            "except_group_clause",
             "case_clause",
         } and not (child.start_byte <= occurrence.start_byte < child.end_byte):
             return True

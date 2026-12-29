@@ -14,7 +14,7 @@ from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import CodeUnit, NodeKind, SourceLocation
 from trailmark.parsers._binding_index import syntax_nodes
 from trailmark.parsers._common import first_child_by_type, make_location, node_text
-from trailmark.parsers._jvm import QualifiedCalls, explicit_imports, java_bases
+from trailmark.parsers._jvm import QualifiedCalls, explicit_imports, java_bases, java_modifiers
 
 _CLOSEABLE = {"AutoCloseable", "java.lang.AutoCloseable", "Closeable", "java.io.Closeable"}
 _COMMENTS = {"line_comment", "block_comment"}
@@ -57,13 +57,8 @@ def _close(
         parameters = node.child_by_field_name("parameters")
         if not method or not parameters or _children(parameters):
             continue
-        modifiers = first_child_by_type(node, "modifiers")
-        if (
-            not modifiers
-            or not first_child_by_type(modifiers, "public")
-            or first_child_by_type(modifiers, "static")
-            or not first_child_by_type(node, "void_type")
-        ):
+        flags = java_modifiers(node)
+        if "public" not in flags or "static" in flags or not first_child_by_type(node, "void_type"):
             continue
         block = node.child_by_field_name("body")
         statements = _children(block) if block else []

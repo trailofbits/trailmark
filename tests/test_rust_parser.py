@@ -607,7 +607,7 @@ class TestRustGrammarLoading:
             PermissionError("read-only site-packages"),
         ],
     )
-    def test_falls_back_to_language_pack_without_a_toolchain(
+    def test_falls_back_to_prebuilt_grammar_without_a_toolchain(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture, error: Exception
     ) -> None:
         path = tmp_path / "a.rs"
@@ -623,3 +623,23 @@ class TestRustGrammarLoading:
         assert any(edge.target_id == "a:callee" for edge in graph.edges)
         assert loader.call_count == 1
         assert caplog.text.count("Could not load the bundled Rust grammar") == 1
+
+    @pytest.mark.mutation_fast
+    def test_fallback_preserves_rust_attributes_and_verus_calls(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.rs"
+        path.write_text(
+            "#[kani::requires(x > 0)]\n"
+            "fn checked(x: u32) {}\n"
+            "verus! { fn caller() { checked(1); } }\n"
+        )
+        with patch.object(rust_module, "rust_language", side_effect=ImportError("unavailable")):
+            graph = parse_file(str(path), strict=True)
+        assert graph.nodes["a:checked"].location.start_line == 2
+        (contract,) = graph.annotations["a:checked"]
+        assert (contract.source, contract.description) == (
+            "parser:kani",
+            "#[kani::requires(x > 0)]",
+        )
+        assert [(e.source_id, e.target_id) for e in graph.edges if e.kind == EdgeKind.CALLS] == [
+            ("a:caller", "a:checked")
+        ]

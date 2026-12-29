@@ -6,7 +6,8 @@ import hashlib
 from pathlib import Path
 
 import pytest
-from tree_sitter_language_pack import get_parser
+from tree_sitter import Parser
+from tree_sitter_language_pack import get_language
 
 from tests.kat_runner import fixture_pair
 from tests.test_kat_parsers import PARSER_FIXTURES
@@ -132,7 +133,7 @@ def test_runtime_taxonomies_retain_nonempty_operands(language: str, basename: st
 
 def test_direct_and_full_call_span_lookup_choose_the_same_outer_node_on_a_tie() -> None:
     source = b"x"
-    root = get_parser("bash").parse(source).root_node
+    root = Parser(get_language("bash")).parse(source).root_node
     command = root.named_children[0]
     assert root.start_point == command.start_point and root.end_point == command.end_point
     assert root.named_child_count == command.named_child_count
@@ -149,11 +150,11 @@ def test_direct_and_full_call_span_lookup_choose_the_same_outer_node_on_a_tie() 
 def test_direct_lookup_skips_spans_missing_either_column(
     start: int | None, end: int | None
 ) -> None:
-    root = get_parser("javascript").parse(b"x").root_node
+    root = Parser(get_language("javascript")).parse(b"x").root_node
     assert _located_syntax(root, {(0, start, 0, end)}) == {}
 
 
 @pytest.mark.parametrize(("start", "end"), [(0, 0), (1, 0)])
 def test_direct_lookup_defers_nonpositive_spans_to_the_full_walk(start: int, end: int) -> None:
-    root = get_parser("javascript").parse(b"x").root_node
+    root = Parser(get_language("javascript")).parse(b"x").root_node
     assert _located_syntax(root, {(0, start, 0, end)}) is None

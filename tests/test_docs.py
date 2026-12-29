@@ -635,7 +635,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("CONTRIBUTING.md", "tests/release_preflight.py --tag vX.Y.Z --dist dist/release"),
     ("CONTRIBUTING.md", "CI tests Python 3.12 through 3.15."),
     ("docs/installation.md", "CI tests Python 3.12 through 3.15."),
-    ("docs/installation.md", "`tree-sitter-language-pack` 1.25.2 or newer"),
+    ("docs/installation.md", "`tree-sitter-language-pack` 1.25.2 or newer, below 2.3"),
+    ("docs/installation.md", 'languages.Pack.new() if hasattr(languages, "Pack") else languages'),
     ("docs/installation.md", "native Point lifetime regression"),
     ("docs/installation.md", "Root-owned grammar caches are supported"),
     ("docs/installation.md", "loads prebuilt language-pack grammars directly from the Nix store"),
@@ -650,7 +651,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/installation.md", "`--language python,javascript`"),
     ("docs/installation.md", "build or load failure stops the analysis"),
     ("docs/installation.md", "continues parsing ordinary Rust"),
-    ("docs/installation.md", "parses Rust with the language-pack grammar instead"),
+    ("docs/installation.md", "uses the prebuilt `tree-sitter-rust` wheel"),
     ("docs/exceptions.md", "Only a callable's own signature declares exceptions"),
     ("docs/exceptions.md", "Zig `pub` preserves error returns"),
     ("docs/exceptions.md", "Python bare raises infer unshadowed builtin exception names"),
@@ -1041,7 +1042,7 @@ def test_links_toml_uses_per_endpoint_external_flags() -> None:
 def test_language_pack_floor_matches_pyproject(pyproject_data: dict[str, object]) -> None:
     project = cast("dict[str, object]", pyproject_data["project"])
     dependencies = cast("list[str]", project["dependencies"])
-    assert "tree-sitter-language-pack>=1.25.2,<2.0" in dependencies
+    assert "tree-sitter-language-pack>=1.25.2,<2.3" in dependencies
 
 
 def test_binary_extra_and_limits_match_public_contract(pyproject_data: dict[str, object]) -> None:

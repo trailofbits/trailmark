@@ -219,11 +219,11 @@
           parserBundles = {
             x86_64-linux = {
               platform = "linux-x86_64";
-              sha256 = "edcf1bc5546f263fadfd59e648ecb06023875eee164262bb41a805e0267a0b10";
+              sha256 = "655b8e7859bb0d76348f59e7649b6cb60ec3f59be557d9bde401ce212797b0f8";
             };
             aarch64-darwin = {
               platform = "macos-arm64";
-              sha256 = "034fc9ea0dcd2d27d9371ea19e7d4349e064df2c9bf2b8f35ae0e6f6382e5e64";
+              sha256 = "c7cae67df3c28064ec662123c7cf44fe268742f744242287576fefdd2725602f";
             };
           };
           bundle = parserBundles.${system};

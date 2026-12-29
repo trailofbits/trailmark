@@ -7,8 +7,8 @@ from hashlib import sha256
 from pathlib import Path
 
 import pytest
-from tree_sitter import Node, Range
-from tree_sitter_language_pack import get_parser
+from tree_sitter import Node, Parser, Range
+from tree_sitter_language_pack import get_language
 
 from trailmark.models._parsing import CHeaderFacts
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
@@ -120,7 +120,7 @@ def test_generic_header_scanning_preserves_parameter_text(
 ) -> None:
     from trailmark.parsers._simple import descendants
 
-    root = get_parser(language).parse(source.encode()).root_node
+    root = Parser(get_language(language)).parse(source.encode()).root_node
     declaration = next(n for n in descendants(root) if n.type == kind)
     assert _generic_parameter_block(declaration) == expected
 
@@ -128,7 +128,7 @@ def test_generic_header_scanning_preserves_parameter_text(
 @pytest.mark.mutation_fast
 def test_in_memory_module_fingerprints_do_not_require_a_source_file(tmp_path: Path) -> None:
     source = b"# comment\n"
-    root = get_parser("powershell").parse(source).root_node
+    root = Parser(get_language("powershell")).parse(source).root_node
     path = str(tmp_path / "virtual.ps1")
     graph = CodeGraph(language="powershell")
     assert root.has_error
@@ -149,7 +149,7 @@ def test_included_ranges_keep_full_fingerprints_and_relative_comment_offsets(
     source = prefix + body
     path = tmp_path / "fragment.source"
     path.write_bytes(source)
-    parser = get_parser(language)
+    parser = Parser(get_language(language))
     parser.included_ranges = [Range((1, 0), (source.count(b"\n"), 0), len(prefix), len(source))]
     root = parser.parse(source).root_node
     assert root.start_byte == len(prefix)
@@ -162,7 +162,11 @@ def test_included_ranges_keep_full_fingerprints_and_relative_comment_offsets(
 
 @pytest.mark.mutation_fast
 def test_body_scan_returns_nested_callables_separately_from_outer_calls() -> None:
-    root = get_parser("cpp").parse(b"void outer(){ before(); []{ nested(); }; after(); }").root_node
+    root = (
+        Parser(get_language("cpp"))
+        .parse(b"void outer(){ before(); []{ nested(); }; after(); }")
+        .root_node
+    )
 
     @with_body_boundaries
     def scan() -> list[str]:
@@ -189,7 +193,7 @@ def test_body_scan_returns_nested_callables_separately_from_outer_calls() -> Non
 @pytest.mark.mutation_fast
 @pytest.mark.parametrize("call_type", [None, "call_expression"])
 def test_named_body_scan_keeps_branches_when_calls_are_excluded(call_type: str | None) -> None:
-    root = get_parser("cpp").parse(b"void outer(bool x){ if(x) work(); }").root_node
+    root = Parser(get_language("cpp")).parse(b"void outer(bool x){ if(x) work(); }").root_node
     branches: list[BranchInfo] = []
     calls: list[tuple[str, Node]] = []
     collect_body_info(
@@ -210,7 +214,9 @@ def test_named_body_scan_keeps_branches_when_calls_are_excluded(call_type: str |
 
 @pytest.mark.mutation_fast
 def test_boolean_branch_collection_preserves_the_operator_kind() -> None:
-    root = get_parser("python").parse(b"def choose(a, b):\n    return a and b\n").root_node
+    root = (
+        Parser(get_language("python")).parse(b"def choose(a, b):\n    return a and b\n").root_node
+    )
     branches: list[BranchInfo] = []
     collect_body_info(
         root, "branch.py", frozenset({"boolean_operator"}), "call", frozenset(), branches, [], []
@@ -221,7 +227,7 @@ def test_boolean_branch_collection_preserves_the_operator_kind() -> None:
 
 @pytest.mark.mutation_fast
 def test_default_body_collection_visits_unnamed_syntax_tokens() -> None:
-    root = get_parser("python").parse(b"if ready:\n    pass\n").root_node
+    root = Parser(get_language("python")).parse(b"if ready:\n    pass\n").root_node
     branches: list[BranchInfo] = []
     collect_body_info(root, "branch.py", frozenset({"if"}), "call", frozenset(), branches, [], [])
     assert [branch.condition for branch in branches] == ["if"]
@@ -240,7 +246,7 @@ def test_default_body_collection_visits_unnamed_syntax_tokens() -> None:
 def test_compound_callees_keep_their_own_identity_and_coordinates(
     language: str, source: bytes, call: bytes, expected: str
 ) -> None:
-    pending = [get_parser(language).parse(source).root_node]
+    pending = [Parser(get_language(language)).parse(source).root_node]
     while pending:
         node = pending.pop()
         if node.type in {"call", "call_expression"} and node.text == call:
@@ -280,7 +286,7 @@ def test_type_parameter_bounds_survive_defaults_and_unhandled_modifiers() -> Non
 @pytest.mark.mutation_fast
 @pytest.mark.parametrize("operand,expected", [("new Bad()", "Bad"), ("problem", "problem")])
 def test_legacy_body_collection_preserves_throw_operands(operand: str, expected: str) -> None:
-    root = get_parser("javascript").parse(f"throw {operand};".encode()).root_node
+    root = Parser(get_language("javascript")).parse(f"throw {operand};".encode()).root_node
     exceptions: list[TypeRef] = []
     collect_body_info(
         root,
@@ -304,7 +310,7 @@ def test_legacy_body_collection_preserves_throw_operands(operand: str, expected:
     ],
 )
 def test_anonymous_call_without_a_name_returns_empty_string(language: str, source: str) -> None:
-    root = get_parser(language).parse(source.encode()).root_node
+    root = Parser(get_language(language)).parse(source.encode()).root_node
     pending = [root]
     while pending:
         node = pending.pop()

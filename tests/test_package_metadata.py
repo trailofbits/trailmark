@@ -23,8 +23,12 @@ def test_tree_sitter_excludes_point_lifetime_regression() -> None:
 
 def test_tree_sitter_language_pack_requires_current_grammar_and_read_only_cache_support() -> None:
     pyproject = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
-    dependencies = pyproject["project"]["dependencies"]
-    dependency = next(dep for dep in dependencies if dep.startswith("tree-sitter-language-pack"))
-
-    assert ">=1.25.2" in dependency
-    assert "<2.0" in dependency
+    requirements = (Requirement(dep) for dep in pyproject["project"]["dependencies"])
+    versions = next(
+        dep.specifier for dep in requirements if dep.name == "tree-sitter-language-pack"
+    )
+    assert "1.25.1" not in versions
+    assert "1.25.2" in versions
+    assert "2.2.0" in versions
+    assert "2.3.0" not in versions
+    assert "3.0.0" not in versions
