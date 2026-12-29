@@ -278,6 +278,9 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/languages.md", "Recovered Rocq and WhyML declarations and references"),
     ("docs/languages.md", "Thrift service `extends` clauses retain `inherits` edges"),
     ("docs/languages.md", "GraphQL `implements` clauses retain interface"),
+    ("docs/languages.md", "byte order marks inside GraphQL types"),
+    ("docs/languages.md", "A bare carriage return ends a GraphQL comment"),
+    ("docs/languages.md", "Input object fields have `schema_role=input_field`"),
     ("docs/languages.md", "Tact traits retain their method and receiver declarations"),
     ("docs/parser-coverage.md", "Explicit ECMAScript named imports"),
     ("docs/parser-coverage.md", "`constructor_call` metadata"),
@@ -1172,6 +1175,8 @@ def test_exception_evidence_contract_is_documented() -> None:
         "declared_exception",
         "proof_obligation",
         "schema_contract",
+        "`[Item!]` constrains each element and `[Item]!` constrains the list",
+        "Input object fields and arguments do not create result origins",
         "binary_unwind_unknown",
     ):
         assert term in trace
