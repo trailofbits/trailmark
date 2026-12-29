@@ -456,6 +456,25 @@ The `csharp.top_level` evidence leaves `project_membership` unresolved.
 Trailmark does not evaluate MSBuild item lists, build symbols or startup
 overrides. Without top-level code, C# checks static `Main` with no arguments
 or one string array and a return type of `void`, `int`, `Task` or `Task<int>`.
+
+For C# 9+, `csharp.module_initializer` records the
+[module initializer attribute](https://learn.microsoft.com/en-us/dotnet/api/system.runtime.compilerservices.moduleinitializerattribute)
+at the written attribute site. It adds no attack-surface tag or caller edge.
+The target must be an ordinary, nonvirtual `static void` method with a
+body and no parameters. The method and its enclosing types must be
+nongeneric and accessible from the module. A bodyless partial declaration
+does not identify a separate implementation.
+
+The detector accepts `System.Runtime.CompilerServices.ModuleInitializerAttribute`
+with the optional `Attribute` suffix, including `global::` qualification.
+It checks visible namespace imports, explicit aliases and competing
+source types for short names, including inherited types on inspected base
+edges. Global imports use the same project groups as C# startup detection.
+Generated imports, assembly references and build symbols remain unverified.
+The evidence leaves `attribute_binding` and `conditional_compilation`
+unresolved. A matching method may be omitted from a build or suppressed
+by `Conditional`.
+
 See [VB.NET](languages.md#vbnet) for the corresponding VB rules.
 
 Kotlin follows the [Kotlin/JVM runner](https://github.com/JetBrains/kotlin/blob/v2.5.0/compiler/cli/cli-runner/src/org/jetbrains/kotlin/runner/runners.kt#L46-L65).
