@@ -115,7 +115,11 @@ def test_single_conditional_callback_definition_does_not_prove_a_target(tmp_path
     assert [edge.confidence for edge in calls] == [EdgeConfidence.UNCERTAIN] * 2
     assert [graph.nodes[edge.target_id].name for edge in calls] == ["table.go"] * 2
     assert [dict(edge.attributes) for edge in calls] == [
-        {"indirect_call": True, "raw_target": "table.go"}
+        {
+            "indirect_call": True,
+            "raw_target": "table.go",
+            "conditional_guards": '[{"expression": "OPTION", "value": true}]',
+        }
     ] * 2
     assert graph.parse_diagnostics == []
 

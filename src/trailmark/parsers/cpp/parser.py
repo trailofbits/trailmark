@@ -26,6 +26,7 @@ from trailmark.models.nodes import (
 )
 from trailmark.parsers._binding_index import binding_scope, index_tree, syntax_nodes, units_at
 from trailmark.parsers._bindings import guard_call, scope_syntax
+from trailmark.parsers._c_conditional_guards import collect_guarded_evidence
 from trailmark.parsers._c_conditional_recovery import (
     mark_conditional_calls,
     recover_conditional_profiles,
@@ -63,7 +64,6 @@ from trailmark.parsers._declarations import (
     callable_scope,
     resolve_local_method_calls,
 )
-from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._exceptions import exception_syntax, with_exception_events
 from trailmark.parsers._nesting import bounded_nesting
 from trailmark.parsers._walk import walk_owned
@@ -253,7 +253,7 @@ class CppParser:
                 guard_qualified_macros(graph)
             bind_cast_calls(graph)
             collect_function_references(recovered.root_node, module_id, graph, exclude=_unevaluated)
-            collect_source_evidence(recovered.root_node, file_path, graph, source=physical)
+            collect_guarded_evidence(recovered.root_node, file_path, graph, source=physical)
             _filter_operand_evidence(graph)
             _guard_excess_arguments(graph, recovered.root_node)
         unit = graph.nodes[module_id]

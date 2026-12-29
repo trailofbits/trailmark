@@ -1753,6 +1753,11 @@ def test_cpp_identity_and_preprocessing_contracts() -> None:
         "graph locations refer to the generated view",
         "Analyze each relevant configuration in its own graph",
         "report the missing graph coverage explicitly",
+        "For balanced preprocessor groups",
+        "bindings[*].conditional_guards",
+        '{"expression": "defined(LEFT)", "value": false}',
+        '{"expression": "MODE == 2", "value": true}',
+        "Snapshot diffs report a changed guard under `call_sites`",
         "first profile with fewer grammar errors",
         "different owners for the same physical function",
         "at most 64 recovery profile parses",
@@ -1764,6 +1769,8 @@ def test_cpp_identity_and_preprocessing_contracts() -> None:
     assert (
         "preprocessing limitations and agent workarounds" in (REPO_ROOT / "AGENTS.md").read_text()
     )
+    assert "bindings[*].conditional_guards" in _flat("docs/python-api.md")
+    assert "preprocessor conditions around C, C++, and Objective-C calls" in _flat("README.md")
 
 
 def test_dart_constructor_resolution_contract() -> None:

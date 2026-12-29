@@ -957,6 +957,31 @@ Recovered functions retain `syntax_recovered` and `parse_incomplete`, and origin
 diagnostics still cause strict-mode failure. Rebuild affected graphs to recover
 functions omitted by older versions.
 
+For balanced preprocessor groups, C, C++, and Objective-C keep the source calls
+in each arm. A `certain` binding identifies the destination if that call is
+compiled. To inspect the tests that select it, use
+`call_sites(name)` and read `bindings[*].conditional_guards`. If the first arm
+starts with `#ifdef LEFT` and the second starts with `#elif MODE == 2`, a call
+in the second arm carries both tests below.
+
+```json
+[
+  {"expression": "defined(LEFT)", "value": false},
+  {"expression": "MODE == 2", "value": true}
+]
+```
+
+The tests run from the outermost group inward. Each `#elif` requires all
+earlier tests in that group to fail. An `#else` requires them all to fail.
+Trailmark normalizes direct macro-definition tests to `defined(NAME)` and
+retains other expressions without evaluating them. A macro test such as
+`#if DEBUG(1)` does not call a runtime function named `DEBUG`.
+The underlying `calls` and `references` edges store `conditional_guards` as
+JSON text. Snapshot diffs report a changed guard under `call_sites` even when
+the caller, callee and confidence stay the same. The absence of this field
+does not establish that a call runs in every build. Check the selected
+configuration with the compiler, especially for generated or recovered code.
+
 C, C++, and Objective-C retain split-brace functions through at most 64 syntactic
 profiles, without evaluating build conditions. C keeps its existing profile bytes.
 C++ and Objective-C select groups whose arms have a net brace change or a negative
