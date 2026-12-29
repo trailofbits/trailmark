@@ -19,8 +19,14 @@ from trailmark.parsers._binding_index import syntax_nodes
 from trailmark.parsers._common import make_location, node_text
 from trailmark.parsers.julia.parser import _definition as julia_definition
 
-_PLUMBER = re.compile(r"^#[*']\s*@(get|post|put|patch|delete|head|options)\s+/\S*")
-_SHINY = {"shinyApp", "shinyServer", "runGadget"}
+_PLUMBER = re.compile(
+    r"^#[*']\s*@(get|post|put|patch|delete|head|options|use|filter|assets|plumber)(\s+\S+)?"
+)
+_SHINY = {
+    "shinyApp": ("ui", "server", "onStart", "options", "uiPattern", "enableBookmarking"),
+    "shinyServer": ("func",),
+    "runGadget": ("app", "server", "port", "viewer", "stopOnCancel"),
+}
 _PERL_WEB = {"Mojolicious::Lite", "Dancer", "Dancer2"}
 _PERL_METHODS = {"get", "post", "put", "patch", "del", "delete", "options", "any", "websocket"}
 _PS_NAME = re.compile(r"""(['"]?)([\w-]+)\1""")
@@ -34,8 +40,8 @@ def _field(node: Node, field: str) -> str:
     return node_text(value) if value else ""
 
 
-def _r_markers(item: Node) -> Iterator[Node]:
-    """Only contiguous comment lines immediately before this declaration belong to it."""
+def _roxygen_markers(item: Node) -> Iterator[Node]:
+    """Roxygen imports still require a contiguous comment block."""
     marker = item.prev_named_sibling
     row = item.start_point.row
     while marker and marker.type == "comment" and marker.end_point.row == row - 1:
@@ -46,41 +52,53 @@ def _r_markers(item: Node) -> Iterator[Node]:
         marker = previous
 
 
+def _plumber_markers(item: Node, source: bytes) -> list[Node]:
+    """Plumber scans blank lines and column-zero comments up to the prior expression."""
+    markers = []
+    end = item.start_byte
+    marker = item.prev_named_sibling
+    while marker and marker.type == "comment" and not marker.start_point.column:
+        # The R grammar omits separators such as semicolons from the syntax tree.
+        if not source[marker.end_byte : end].isspace():
+            break
+        if match := _PLUMBER.match(node_text(marker)):
+            if match[1] in {"filter", "assets", "plumber"} or not match[2]:
+                # A missing path or a conflicting block kind invalidates the group.
+                return []
+            markers.append(marker)
+        end = marker.start_byte
+        marker = marker.prev_named_sibling
+    return markers
+
+
+def _unparenthesized(node: Node) -> Node:
+    while node.type == "parenthesized_expression" and (body := node.child_by_field_name("body")):
+        node = body
+    return node
+
+
+def _r_value(item: Node) -> tuple[str, Node]:
+    """Separate a direct assignment from the expression evaluated on its right or left."""
+    item = _unparenthesized(item)
+    if item.type == "binary_operator" and (op := _field(item, "operator")) in {"<-", "=", "->"}:
+        name = item.child_by_field_name("rhs" if op == "->" else "lhs")
+        value = item.child_by_field_name("lhs" if op == "->" else "rhs")
+        if name and name.type == "identifier" and value:
+            return node_text(name).strip("`"), _unparenthesized(value)
+    return "", item
+
+
 def _r_handlers(root: Node) -> _Handlers:
     # A gadget often declares its own server inside an add-in function. Keep
     # handler bindings local to that body and carry only visible Shiny imports.
+    source = root.text or b""
     scopes: list[tuple[Node, set[str], set[str]]] = [(root, set(), set())]
     while scopes:
         block, imports, shadowed = scopes.pop()
         bindings: dict[str, Node] = {}
         for item in block.named_children:
-            value = item
-            if item.type == "binary_operator" and _field(item, "operator") in {"<-", "="}:
-                name = item.child_by_field_name("lhs")
-                value = item.child_by_field_name("rhs")
-                if not name or name.type != "identifier" or not value:
-                    continue
-                key = node_text(name).strip("`")
-                bindings[key] = value
-                if key in _SHINY or key in {"library", "require"}:
-                    shadowed.add(key)
-            if value.type == "function_definition":
-                nested = imports.copy()
-                for marker in _r_markers(item):
-                    text = node_text(marker)
-                    if block == root and _PLUMBER.match(text):
-                        yield value, marker, "Plumber"
-                    words = text.split()
-                    if words[:3] == ["#'", "@import", "shiny"]:
-                        nested.update(_SHINY)
-                    if words[:3] == ["#'", "@importFrom", "shiny"]:
-                        nested.update(_SHINY.intersection(words[3:]))
-                body = value.child_by_field_name("body")
-                params = value.child_by_field_name("parameters")
-                if body and body.type == "braced_expression" and params:
-                    names = {_field(p, "name") for p in params.children_by_field_name("parameter")}
-                    scopes.append((body, nested, shadowed | names))
-            elif value.type == "call" and (args := value.child_by_field_name("arguments")):
+            key, value = _r_value(item)
+            if value.type == "call" and (args := value.child_by_field_name("arguments")):
                 callee = _field(value, "function")
                 arguments = args.children_by_field_name("argument")
                 if (
@@ -91,36 +109,97 @@ def _r_handlers(root: Node) -> _Handlers:
                 ):
                     imports.update(_SHINY)
                 yield from _shiny_handlers(value, imports - shadowed, bindings)
+            # A registration on the RHS can still refer to the previous binding.
+            if key:
+                bindings[key] = value
+                if key in _SHINY or key in {"library", "require"}:
+                    shadowed.add(key)
+            if value.type == "function_definition":
+                if block == root:
+                    for marker in _plumber_markers(item, source):
+                        yield value, marker, "Plumber"
+                nested = imports.copy()
+                for marker in _roxygen_markers(item):
+                    words = node_text(marker).split()
+                    if words[:3] == ["#'", "@import", "shiny"]:
+                        nested.update(_SHINY)
+                    if words[:3] == ["#'", "@importFrom", "shiny"]:
+                        nested.update(_SHINY.keys() & words[3:])
+                body = value.child_by_field_name("body")
+                params = value.child_by_field_name("parameters")
+                if body and body.type == "braced_expression" and params:
+                    names = {_field(p, "name") for p in params.children_by_field_name("parameter")}
+                    scopes.append((body, nested, shadowed | names))
+
+
+def _shiny_arguments(args: Node, formals: tuple[str, ...]) -> dict[str, Node]:
+    """Match exact names, then unique prefixes, then remaining positions as R does."""
+    arguments = args.children_by_field_name("argument")
+    if len(arguments) != 1 + sum(child.type == "comma" for child in args.named_children):
+        return {}  # Omitted arguments can skip positional slots.
+    bound: dict[str, Node] = {}
+    partial = []
+    positional = []
+    for arg in arguments:
+        value = arg.child_by_field_name("value")
+        if not value or value.type == "dots":
+            return {}
+        value = _unparenthesized(value)
+        name = _field(arg, "name")
+        if len(name) >= 2 and name[0] == name[-1] and name[0] in "`'\"":
+            name = name[1:-1]
+        if not name:
+            positional.append(value)
+        elif name not in formals:
+            partial.append((name, value))
+        elif name in bound:
+            return {}
+        else:
+            bound[name] = value
+    remaining = [name for name in formals if name not in bound]
+    for prefix, value in partial:
+        matches = [name for name in remaining if name.startswith(prefix)]
+        if len(matches) != 1 or matches[0] in bound:
+            return {}
+        bound[matches[0]] = value
+    remaining = [name for name in remaining if name not in bound]
+    if len(positional) > len(remaining):
+        return {}
+    bound.update(zip(remaining, positional, strict=False))
+    return bound
 
 
 def _shiny_handlers(call: Node, imported: set[str], bindings: dict[str, Node]) -> _Handlers:
-    """Bind a direct server argument or a shinyApp nested as the app of runGadget."""
-    for depth in range(2):
+    """A supplied app keeps its own server even when runGadget also receives server=."""
+    for _ in range(2):
         callee = _field(call, "function")
         name = callee.removeprefix("shiny::")
         args = call.child_by_field_name("arguments")
         if not args or name not in _SHINY or (callee == name and name not in imported):
             return
-        if depth and name != "shinyApp":
+        bound = _shiny_arguments(args, _SHINY[name])
+        if name == "shinyApp" and "ui" not in bound:
             return
-        arguments = args.children_by_field_name("argument")
-        keyword, position = ("func", 0) if name == "shinyServer" else ("server", 1)
-        server = next((a for a in arguments if _field(a, "name") == keyword), None)
-        if not server and len(arguments) > position and not _field(arguments[position], "name"):
-            server = arguments[position]
-        if server and (target := server.child_by_field_name("value")):
-            if target.type == "identifier":
-                target = bindings.get(node_text(target).strip("`"))
-            if target and target.type == "function_definition":
-                yield target, call, "Shiny"
-            return
-        if name != "runGadget" or not arguments:
-            return
-        app = next((a for a in arguments if _field(a, "name") == "app"), arguments[0])
-        nested = app.child_by_field_name("value")
-        if _field(app, "name") not in {"", "app"} or not nested or nested.type != "call":
-            return
-        call = nested
+        if name == "runGadget":
+            app = bound.get("app")
+            if app is None:
+                return
+            value = bindings.get(node_text(app).strip("`")) if app.type == "identifier" else app
+            if value and value.type == "call":
+                constructor = _field(value, "function").split("::")[-1]
+                if constructor in {"shinyAppDir", "shinyAppFile", "as.shiny.appobj"}:
+                    return  # The app supplies its own server, outside this direct call.
+                if constructor == "shinyApp":
+                    if value != app:
+                        return  # Its assignment already supplied the registration site.
+                    call = value
+                    continue
+        target = bound.get("func" if name == "shinyServer" else "server")
+        if target and target.type == "identifier":
+            target = bindings.get(node_text(target).strip("`"))
+        if target and target.type == "function_definition":
+            yield target, call, "Shiny"
+        return
 
 
 def _http_blocks(scope: Node) -> _Handlers:

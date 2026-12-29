@@ -23,7 +23,7 @@ def test_plumber_anonymous_and_named_handlers(tmp_path: Path) -> None:
 function(req, res) { return("ok") }
 #* @post /submit
 submit <- function(x) { x }
-#* @get /unattached
+#* @get /helper
 
 helper <- function() { "#* @delete /example" }
 unrelated <- 1 #* @get /trailing
@@ -31,14 +31,18 @@ ignored <- function() {}
 """,
     )
     surface = engine.attack_surface()
-    assert len(surface) == 2
+    assert len(surface) == 3
     assert {e["description"] for e in surface} == {"Plumber HTTP handler"}
-    assert {e["node_id"].split("@")[0] for e in surface} == {"app:submit", "app:<script>.<lambda>"}
+    assert {e["node_id"].split("@")[0] for e in surface} == {
+        "app:submit",
+        "app:helper",
+        "app:<script>.<lambda>",
+    }
     assert {
         e["location"]["start_line"]
         for e in engine.entrypoint_evidence()
         if e["rule"] == "script.handler"
-    } == {2, 5}
+    } == {2, 5, 7}
 
 
 @pytest.mark.mutation_fast
