@@ -127,6 +127,18 @@
       "target": "proxy.unresolved:d.bark"
     },
     {
+      "confidence": "inferred",
+      "kind": "inherits",
+      "source": "taxonomy:Dog",
+      "target": "taxonomy:Animal"
+    },
+    {
+      "confidence": "inferred",
+      "kind": "implements",
+      "source": "taxonomy:Dog",
+      "target": "taxonomy:Greeter"
+    },
+    {
       "attributes": {
         "type_name": "Dog"
       },

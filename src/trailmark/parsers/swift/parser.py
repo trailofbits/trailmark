@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 from tree_sitter import Node, Parser
@@ -41,6 +42,7 @@ from trailmark.parsers._declarations import (
 )
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._nesting import bounded_nesting
+from trailmark.parsers._nominal import NominalBases
 from trailmark.parsers._swift_syntax import (
     generic_suffix,
     split_qualifier,
@@ -49,6 +51,7 @@ from trailmark.parsers._swift_syntax import (
     swift_start,
 )
 from trailmark.parsers._walk import walk_owned
+from trailmark.parsers.swift._bases import collect_bases
 from trailmark.parsers.swift._recovery import recover_declarations
 from trailmark.parsers.swift._type_calls import (
     bind_type_calls,
@@ -110,9 +113,15 @@ class SwiftParser:
     def __init__(self) -> None:
         self._parser = Parser(get_language("swift"))
 
-    @binding_scope
     def parse_file(self, file_path: str) -> CodeGraph:
         """Parse a single Swift file into a CodeGraph."""
+        bases = NominalBases()
+        graph = self._parse_file(bases, file_path)
+        bases.link(graph)
+        return graph
+
+    @binding_scope
+    def _parse_file(self, bases: NominalBases, file_path: str) -> CodeGraph:
         source = Path(file_path).read_bytes()
         root = self._parser.parse(source).root_node
         graph = CodeGraph(language="swift", root_path=file_path)
@@ -127,22 +136,29 @@ class SwiftParser:
         _bind_self_calls(graph)
         collect_source_evidence(root, file_path, graph, source=source)
         bind_type_calls(graph, root)
+        collect_bases(bases, graph, module_id, root)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
         """Parse all .swift files under dir_path into a merged graph."""
+        bases = NominalBases()
         return parse_directory(
-            self.parse_file, "swift", dir_path, _EXTENSIONS, link_calls=_link_directory
+            partial(self._parse_file, bases),
+            "swift",
+            dir_path,
+            _EXTENSIONS,
+            link_calls=partial(_link_directory, bases),
         )
 
 
-def _link_directory(graph: CodeGraph) -> None:
+def _link_directory(bases: NominalBases, graph: CodeGraph) -> None:
     """Resolve members of the merged types before materializing unresolved proxies."""
     link_cross_file_calls(graph)
     _merge_extensions(graph)
     bind_lexical_calls(graph)
     _bind_self_calls(graph)
     bind_type_calls(graph)
+    bases.link(graph)
 
 
 def _visit_top_level_node(

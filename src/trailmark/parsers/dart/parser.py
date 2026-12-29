@@ -23,6 +23,7 @@ Throw and rethrow expressions retain source evidence and constructor type hints.
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 from tree_sitter import Node, Parser
@@ -55,7 +56,9 @@ from trailmark.parsers._common import (
 from trailmark.parsers._declarations import bind_lexical_calls
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._nesting import bounded_nesting
+from trailmark.parsers._nominal import NominalBases
 from trailmark.parsers._walk import walk_owned
+from trailmark.parsers.dart._bases import collect_bases
 from trailmark.parsers.dart._return_receivers import link_return_receivers, record_return_receivers
 
 _EXTENSIONS = (".dart",)
@@ -96,9 +99,15 @@ class DartParser:
     def __init__(self) -> None:
         self._parser = Parser(get_language("dart"))
 
-    @binding_scope
     def parse_file(self, file_path: str) -> CodeGraph:
         """Parse a single .dart file into a CodeGraph."""
+        bases = NominalBases()
+        graph = self._parse_file(bases, file_path)
+        bases.link(graph)
+        return graph
+
+    @binding_scope
+    def _parse_file(self, bases: NominalBases, file_path: str) -> CodeGraph:
         source = Path(file_path).read_bytes()
         tree = self._parser.parse(source)
         graph = CodeGraph(language="dart", root_path=file_path)
@@ -110,16 +119,23 @@ class DartParser:
         record_return_receivers(tree.root_node, module_id, graph)
         link_return_receivers(graph)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
+        collect_bases(bases, graph, module_id, tree.root_node)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
         """Parse all Dart source files under dir_path."""
+        bases = NominalBases()
+
+        def link(graph: CodeGraph) -> None:
+            link_return_receivers(graph)
+            bases.link(graph)
+
         return parse_directory(
-            self.parse_file,
+            partial(self._parse_file, bases),
             "dart",
             dir_path,
             _EXTENSIONS,
-            link_calls=link_return_receivers,
+            link_calls=link,
         )
 
 

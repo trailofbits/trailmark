@@ -56,7 +56,9 @@ from trailmark.parsers._declarations import (
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._jvm import QualifiedCalls
 from trailmark.parsers._nesting import bounded_nesting
+from trailmark.parsers._nominal import NominalBases
 from trailmark.parsers._walk import walk_owned
+from trailmark.parsers.kotlin._bases import collect_bases
 from trailmark.parsers.kotlin._overloads import (
     argument_count,
     positional_arity,
@@ -104,13 +106,15 @@ class KotlinParser:
 
     def parse_file(self, file_path: str) -> CodeGraph:
         """Parse a single Kotlin file into a CodeGraph."""
+        bases = NominalBases()
         calls = QualifiedCalls()
-        graph = self._parse_file(calls, file_path)
+        graph = self._parse_file(calls, bases, file_path)
         calls.link(graph)
+        bases.link(graph)
         return graph
 
     @binding_scope
-    def _parse_file(self, calls: QualifiedCalls, file_path: str) -> CodeGraph:
+    def _parse_file(self, calls: QualifiedCalls, bases: NominalBases, file_path: str) -> CodeGraph:
         source = Path(file_path).read_bytes()
         tree = self._parser.parse(source)
         graph = CodeGraph(language="kotlin", root_path=file_path)
@@ -122,19 +126,23 @@ class KotlinParser:
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
         header = first_child_by_type(tree.root_node, "package_header")
         package = first_child_by_type(header, "identifier") if header else None
-        calls.collect(graph, tree.root_node, node_text(package) if package else "")
+        namespace = node_text(package) if package else ""
+        calls.collect(graph, tree.root_node, namespace)
+        collect_bases(bases, graph, module_id, tree.root_node, namespace)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
         """Parse all Kotlin source files under dir_path."""
+        bases = NominalBases()
         calls = QualifiedCalls()
 
         def link(graph: CodeGraph) -> None:
             link_cross_file_calls(graph)
             calls.link(graph)
+            bases.link(graph)
 
         return parse_directory(
-            partial(self._parse_file, calls),
+            partial(self._parse_file, calls, bases),
             "kotlin",
             dir_path,
             _EXTENSIONS,

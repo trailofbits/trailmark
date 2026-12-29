@@ -996,13 +996,45 @@ Agents should use this workflow:
    affected source manually and report the missing graph coverage explicitly.
    Do not infer that an absent entrypoint or call is unreachable.
 
+## Kotlin, Swift and Dart type hierarchies
+
+Trailmark links explicit bases in top-level type headers to unique inspected
+declarations with `inferred` confidence. For example, in
+`class Route extends Base<Item> implements Port {}`, Dart records
+`Route inherits Base` and `Route implements Port`. The first edge spans
+`Base<Item>`. Neither the type argument nor a constructor argument adds a
+base. These edges describe direct relationships. They do not establish
+constructor execution, inherited method dispatch or compiler acceptance.
+
+- Kotlin and Swift use the target declaration to distinguish a superclass
+  (`inherits`) from an interface or protocol (`implements`). Extending an
+  interface or refining a protocol uses `inherits`. Kotlin recognizes
+  delegated interfaces and can link a superclass initialized in a secondary
+  constructor. It checks the current package and explicit imports, including
+  aliases. Wildcard imports disable lookup in other files for unqualified
+  names without an explicit import.
+- Swift links classes, structs and enums to protocols. An unconditional
+  `extension Value: Shape` can add conformance to a unique type declared in
+  the same file. The edge points to the protocol spelling in the extension
+  and preserves the original type's location. A file without imports can
+  also refer to a visible declaration in the same directory. That directory
+  is a heuristic for a module. Trailmark skips files with top-level compiler
+  directives, constrained extensions and qualified type paths.
+- Dart takes the relationship from `extends` or `implements`, even when both
+  targets are classes. It checks local declarations and plain relative
+  imports, including prefixes. Mixins, parts, re-exports, conditional imports
+  and `show` or `hide` lists require manual review.
+
+Missing, ambiguous or inaccessible targets can leave no edge. Check the
+header before ruling out a base, especially for nested types, type aliases
+and declarations outside the inspected source files.
+
 ## Other hierarchy coverage limits
 
 A comparison with the C++ struct-inheritance defect found related coverage gaps:
 
 - Java record declarations are currently skipped, including their explicit
   methods and implemented interfaces.
-- Swift class inheritance and protocol-conformance edges are not extracted.
 - C# treats the first listed base as `inherits`, even when that base is an
   interface; later listed bases use `implements`.
 
