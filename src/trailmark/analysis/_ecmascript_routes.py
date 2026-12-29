@@ -62,13 +62,16 @@ _ELYSIA_FLUENT = _METHODS | {
     "onStop",
     "trace",
 }
+_OPENAPI_HONO = "@hono/zod-openapi"
+_HONO_FLUENT = _METHODS | {"use", "route", "basePath"}
 _FLUENT = {
     "elysia": _ELYSIA_FLUENT,
     "express": _METHODS | {"use"},
     "fastify": _METHODS | {"route", "register", "addHook"},
     "koa": {"use"},
     "koa-router": _METHODS | {"use", "del", "prefix"},
-    "hono": _METHODS | {"use", "route", "basePath"},
+    "hono": _HONO_FLUENT,
+    _OPENAPI_HONO: _HONO_FLUENT | {"openapi"},
 }
 _DISPLAY_NAMES = {
     "elysia": "Elysia",
@@ -128,14 +131,14 @@ _EXPORTS = {
     "koa": {"default": "constructor"},
     "koa-router": {"default": "constructor", "Router": "constructor"},
     "hono": {"Hono": "constructor"},
-    "@hono/zod-openapi": {"OpenAPIHono": "constructor"},
+    _OPENAPI_HONO: {"OpenAPIHono": "constructor", "createRoute": "openapi_factory"},
     "http": {"default": "namespace", "createServer": "node_server"},
     "https": {"default": "namespace", "createServer": "node_server"},
 }
 _RECEIVER_TYPES = {
     ("fastify", "FastifyInstance"): "fastify",
     ("hono", "Hono"): "hono",
-    ("@hono/zod-openapi", "OpenAPIHono"): "hono",
+    (_OPENAPI_HONO, "OpenAPIHono"): _OPENAPI_HONO,
 }
 _TYPE_DECLARATIONS = frozenset(
     {
@@ -399,6 +402,7 @@ class _Analyzer:
         # A write in any branch makes the name unsafe to resolve through its initializer.
         self.written: set[str] = set()
         self.modified_objects: set[str] = set()
+        self.replaced_openapi: set[str] = set()
         modified_routers: set[str] = set()
         for node in syntax_nodes(
             root,
@@ -430,6 +434,8 @@ class _Analyzer:
                         aliases = self._aliases(obj)
                         self.modified_objects.update(aliases)
                         prop = target.child_by_field_name("property")
+                        if prop is None or node_text(prop) == "openapi":
+                            self.replaced_openapi.update(aliases)
                         if prop is None or node_text(prop) in _METHODS:
                             modified_routers.update(aliases)
         self.custom_router = None
@@ -594,10 +600,13 @@ class _Analyzer:
                         return _UNKNOWN
                     if binding.type == "identifier":
                         resolved = self.value(value, depth)
-                        if resolved.kind == "object" and name in self.modified_objects:
+                        if (
+                            resolved.kind in {"object", "openapi_schema"}
+                            and name in self.modified_objects
+                        ):
                             return _UNKNOWN
                         if (
-                            resolved.kind in {"object", "custom_router"}
+                            resolved.kind in {"object", "openapi_schema", "custom_router"}
                             and declaration.end_byte > node.start_byte
                         ):
                             return _UNKNOWN
@@ -677,6 +686,8 @@ class _Analyzer:
             if owner.kind == "express_route" and method in _METHODS:
                 return owner
             if owner.kind == "instance":
+                if method == "openapi" and self.replaced_openapi & self._aliases(receiver):
+                    return _UNKNOWN
                 if owner.package == "express":
                     args = _arguments(call)
                     if method == "route" and len(args) == 1 and args[0].type != "spread_element":
@@ -692,11 +703,15 @@ class _Analyzer:
             return _Value("instance", package=factory.package)
         if factory.kind == "handler" and factory.node is not None:
             return _returned_callback(factory.node)
+        if factory.kind == "openapi_factory":
+            args = _arguments(call)
+            if len(args) == 1 and (config := self.value(args[0], depth)).kind == "object":
+                return _Value("openapi_schema", config.node)
         if factory.kind == "require":
             args = _arguments(call)
             package = string_literal(args[0]) if len(args) == 1 else None
             if package and package != "elysia":
-                name = "$namespace" if package in {"hono", "@hono/zod-openapi"} else "default"
+                name = "$namespace" if package in {"hono", _OPENAPI_HONO} else "default"
                 return _export(package, name)
         return _UNKNOWN
 
@@ -743,7 +758,7 @@ class _Analyzer:
             # handler first, unlike the Deno.serve(options, handler) global.
             return _Route("deno", "ALL", None, [args[0]])
         receiver, method = member
-        if method not in _METHODS | {"route", "use", "del", "serve"}:
+        if method not in _METHODS | {"route", "use", "del", "serve", "openapi"}:
             return None
         owner = self.value(receiver)
         args = _arguments(call)
@@ -775,6 +790,12 @@ class _Analyzer:
         if owner.kind != "instance":
             return None
         package = owner.package
+        if package == _OPENAPI_HONO:
+            if method == "openapi":
+                if self.replaced_openapi & self._aliases(receiver):
+                    return None
+                return self._openapi_route(args)
+            package = "hono"
         if package == "fastify":
             if method == "route" and len(args) == 1:
                 if self.modified_objects and self._aliases(args[0]) & self.modified_objects:
@@ -802,6 +823,20 @@ class _Analyzer:
         if method not in _METHODS:
             return None
         return _Route(framework, method.upper(), args[0], args[1:])
+
+    def _openapi_route(self, args: list[Node]) -> _Route | None:
+        """OpenAPIHono.openapi(config, handler, hook?) registers only the second argument."""
+        if len(args) not in {2, 3}:
+            return None
+        config = self.value(args[0])
+        if config.kind not in {"object", "openapi_schema"} or config.node is None:
+            return None
+        fields = object_fields(config.node)
+        if not {"method", "path"} <= fields.keys():
+            return None
+        method = string_literal(fields["method"])
+        # Keep the written OpenAPI template, before Hono rewrites path parameters.
+        return _Route("hono", method.upper() if method else "dynamic", fields["path"], [args[1]])
 
     def _injected_wrapper(self, receiver: Node, path: Node, handler: Node) -> bool:
         """Keep a CommonJS route setup candidate without guessing injected values."""
@@ -1000,8 +1035,6 @@ def _export(package: str, name: str) -> _Value:
     if name == "$namespace":
         return _Value("namespace", package=package)
     kind = _EXPORTS[package].get(name)
-    if package == "@hono/zod-openapi":
-        package = "hono"
     return _Value(kind, package=package) if kind else _UNKNOWN
 
 
