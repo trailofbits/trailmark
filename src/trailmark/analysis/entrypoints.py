@@ -990,7 +990,7 @@ def _detect_swift(
     unit: CodeUnit,
     path: str,
 ) -> EntrypointTag | None:
-    """Detect an explicit type main method declared inside a Swift @main type."""
+    """Detect instance delegate callbacks and explicit Swift type main methods."""
     if unit.kind == NodeKind.METHOD and unit.parameters:
         first = unit.parameters[0].type_ref
         if (
@@ -999,12 +999,12 @@ def _detect_swift(
                 (
                     unit.name in {"applicationDidFinishLaunching", "applicationWillFinishLaunching"}
                     and first.name == "Notification"
-                    and cache.declarations.swift_labels(unit) == ("_",)
+                    and cache.declarations.swift_delegate_labels(unit) == ("_",)
                 )
                 or (
                     unit.name == "application"
                     and first.name == "NSApplication"
-                    and cache.declarations.swift_labels(unit)
+                    and cache.declarations.swift_delegate_labels(unit)
                     in {("_", "openFile"), ("_", "openFiles"), ("_", "open")}
                 )
             )
@@ -1015,7 +1015,7 @@ def _detect_swift(
             first
             and unit.name == "application"
             and first.name == "UIApplication"
-            and cache.declarations.swift_labels(unit)
+            and cache.declarations.swift_delegate_labels(unit)
             in {
                 ("_", "open", "options"),
                 ("_", "didFinishLaunchingWithOptions"),
@@ -1033,7 +1033,7 @@ def _detect_swift(
             first
             and unit.name == "scene"
             and first.name == "UIScene"
-            and cache.declarations.swift_labels(unit)
+            and cache.declarations.swift_delegate_labels(unit)
             in {
                 ("_", "openURLContexts"),
                 ("_", "continue"),
@@ -1280,14 +1280,10 @@ def _unit_attr(unit: CodeUnit, key: str) -> str | None:
 
 
 def _detect_objc(unit: CodeUnit) -> EntrypointTag | None:
-    """Detect Objective-C entrypoints by AppDelegate selectors.
-
-    AppDelegate protocol selectors are high-value attack surface —
-    ``application:openURL:options:`` handles deep-link invocations and
-    ``application:didFinishLaunchingWithOptions:`` is the first code
-    reached after launch. Their signatures are stable enough that a
-    name match is sufficient.
-    """
+    """Detect Apple delegate callbacks by their Objective-C instance selectors."""
+    # The Objective-C frontend reserves the + prefix for class dispatch.
+    if unit.id.rpartition(".")[2].startswith("+"):
+        return None
     if unit.name in {
         "applicationDidFinishLaunching:",
         "applicationWillFinishLaunching:",

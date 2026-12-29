@@ -311,10 +311,12 @@ class DeclarationCache:
             facts = c_export_facts(node) if node is not None else None
         return [] if facts is None else c_export_markers(facts, unit.kind)
 
-    def swift_labels(self, unit: CodeUnit) -> tuple[str, ...]:
-        """Read Swift argument labels, which can differ from local parameter names."""
+    def swift_delegate_labels(self, unit: CodeUnit) -> tuple[str, ...]:
+        """Read external labels only for potential Objective-C instance callbacks."""
+        if "swift_static_labels" in dict(unit.attributes):
+            return ()
         node = self.declaration(unit)
-        if node is None:
+        if node is None or "@nonobjc" in _owned_attributes(node):
             return ()
         labels = []
         for child in node.named_children:

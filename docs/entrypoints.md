@@ -340,6 +340,10 @@ methods require overrides. Delegate detection checks
 Swift argument labels and the first parameter type or an Objective-C selector.
 It does not prove protocol conformance.
 
+Apple delegate callbacks require instance methods. Objective-C class
+methods and Swift `static`, `class` and `@nonobjc` methods do not qualify.
+Swift `@objc` and `@MainActor` can appear on a matching instance method.
+
 See [entrypoint patterns](entrypoint-patterns.md) for example syntax and
 proposed extensions. Use the override file for project-specific conventions.
 
