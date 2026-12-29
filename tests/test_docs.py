@@ -197,6 +197,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/parser-coverage.md", "Aiken can retry a validator file"),
     ("docs/call-resolution.md", "`Base.Experimental.@sync`"),
     ("docs/languages.md", "including public impl methods"),
+    ("docs/entrypoint-patterns.md", "Unnamed parameters count toward the signature"),
+    ("docs/entrypoint-patterns.md", "Reads take `uv_stream_t *`, `ssize_t` and `const uv_buf_t *`"),
     ("docs/entrypoints.md", "`libuv.stream` rule checks the third argument"),
     ("docs/entrypoints.md", "`qt.connect` matches selected Qt input signals"),
     ("docs/languages.md", "Qt slots can resolve across C++ files in one directory"),

@@ -54,10 +54,59 @@ def _qt_callback(args: list[Node]) -> Node | None:
     return slot if slot and slot.type == "qualified_identifier" else None
 
 
-def _uv_signature(unit: CodeUnit, registrar: str) -> bool:
+def _ungroup(node: Node) -> Node:
+    """Look through grouping while retaining the original registration span."""
+    while node.type in {"parenthesized_expression", "parenthesized_declarator"}:
+        parts = [c for c in node.named_children if not c.is_extra]
+        if len(parts) != 1:
+            break
+        node = parts[0]
+    return node
+
+
+def _uv_parameter(param: Node, expected: str) -> bool:
+    if param.type not in {"parameter_declaration", "optional_parameter_declaration"}:
+        return False
+    ty = param.child_by_field_name("type")
+    if ty is None or node_text(ty) != expected:
+        return False
+    decl = param.child_by_field_name("declarator")
+    if decl is not None:
+        decl = _ungroup(decl)
+    if expected in {"int", "ssize_t"}:
+        return decl is None or decl.type == "identifier"
+    # Stream pointers are mutable. Read buffers point to const data.
+    qualifiers = {node_text(q) for q in param.named_children if q.type == "type_qualifier"}
+    if qualifiers != ({"const"} if expected == "uv_buf_t" else set()):
+        return False
+    if decl is None or decl.type not in {
+        "pointer_declarator",
+        "abstract_pointer_declarator",
+        "array_declarator",
+        "abstract_array_declarator",
+    }:
+        return False
+    inner = decl.child_by_field_name("declarator")
+    return inner is None or inner.type == "identifier"
+
+
+def _uv_signature(unit: CodeUnit, registrar: str, declarations: DeclarationCache) -> bool:
+    """Read the complete parameter list, including unnamed slots and variadics."""
     if unit.kind != NodeKind.FUNCTION or not unit.return_type or unit.return_type.name != "void":
         return False
-    return tuple(p.type_ref.name if p.type_ref else "" for p in unit.parameters) == _UV[registrar]
+    node = declarations.declaration(unit)
+    function = node.child_by_field_name("declarator") if node else None
+    if not function or function.type != "function_declarator":
+        return False
+    params = function.child_by_field_name("parameters")
+    if not params or params.has_error:
+        return False
+    # The C++ grammar exposes the ellipsis as an anonymous token.
+    fields = [p for p in params.children if (p.is_named and not p.is_extra) or p.type == "..."]
+    expected = _UV[registrar]
+    return len(fields) == len(expected) and all(
+        _uv_parameter(p, name) for p, name in zip(fields, expected, strict=True)
+    )
 
 
 def _qualified(node_id: str) -> str:
@@ -135,8 +184,9 @@ def detect_native_callbacks(
                     targets = []
             tag = _QT_TAG
             rule = "qt.connect"
-        elif name in _UV and len(args) == 3:
-            callback = _address(args[2]) or args[2]
+        elif len(args) == 3 and (name := node_text(_ungroup(callee))) in _UV:
+            argument = _ungroup(args[2])
+            callback = _ungroup(_address(argument) or argument)
             if callback.type != "identifier":
                 continue
             symbol = node_text(callback)
@@ -155,7 +205,7 @@ def detect_native_callbacks(
                 or scope.declaration(callback, symbol, True)
             ):
                 candidates = []
-            targets = [u.id for u in candidates if _uv_signature(u, name)]
+            targets = [u.id for u in candidates if _uv_signature(u, name, declarations)]
             tag = api_tag("libuv stream callback")
             rule = "libuv.stream"
         else:

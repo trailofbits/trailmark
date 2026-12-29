@@ -733,13 +733,16 @@ int my_api_call(const char *input, size_t len);
 `uv_read_start(stream, allocate, on_read)` registers `on_read` for incoming
 data. The second argument supplies buffers.
 `uv_listen(stream, backlog, on_connection)` registers a connection callback.
-Both accept a direct function name or its address.
+Both accept a direct function name or its address, including a grouped
+expression such as `(&on_read)`.
 
-The `libuv.stream` rule checks for a unique same-file `void` function.
-The parameter type names must be `uv_stream_t`, `ssize_t` and `uv_buf_t`
-for reads, or `uv_stream_t` and `int` for connections. Matching handlers
-receive `api`, `untrusted_external`, `high`. Indirect callback values and
-cross-file definitions stay unresolved.
+The `libuv.stream` rule checks for a unique same-file `void` function with a
+fixed parameter list. Unnamed parameters count toward the signature.
+Reads take `uv_stream_t *`, `ssize_t` and `const uv_buf_t *`. Connections take
+`uv_stream_t *` and `int`. The check also accepts equivalent array parameters.
+Matching handlers receive `api`, `untrusted_external`, `high`. Indirect
+callback values and cross-file definitions stay unresolved. The source
+registration alone cannot establish runtime activation.
 
 ### Qt user actions
 
