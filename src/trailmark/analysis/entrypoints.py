@@ -26,7 +26,7 @@ from typing import Any
 
 from trailmark._path_glob import compile_path_glob
 from trailmark._paths import lower_suffix
-from trailmark.analysis._ecmascript_routes import detect_ecmascript_routes
+from trailmark.analysis._ecmascript_routes import record_ecmascript_entrypoints
 from trailmark.analysis._entrypoint_declarations import HTTP_EXPORT_NAMES, DeclarationCache
 from trailmark.analysis._framework_attributes import (
     KtorBindings,
@@ -314,7 +314,7 @@ def _detect_framework_entrypoints(
         if lower_suffix(path) in {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}:
             _record_module_exports(graph, unit, cache)
     if extensions & {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}:
-        result.update(detect_ecmascript_routes(graph, cache.declarations))
+        record_ecmascript_entrypoints(graph, cache.declarations, result)
     if extensions & {".go", ".rs"}:
         result.update(detect_go_rust_entrypoints(graph, cache.declarations))
     if extensions & {".c", ".cpp", ".cc", ".cxx"}:

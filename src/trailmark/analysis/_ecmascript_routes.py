@@ -1,4 +1,4 @@
-"""Bounded JavaScript and TypeScript route and Worker discovery.
+"""Bounded JavaScript and TypeScript module guard, route and Worker discovery.
 
 Resolve package bindings, runtime globals and explicit API router exports.
 Injected receivers without a proven binding can only supply candidate
@@ -22,7 +22,7 @@ from trailmark.models.entrypoints import EntrypointEvidence
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import CodeUnit, NodeKind
 from trailmark.parsers._binding_index import ScopeIndex, pattern_names, syntax_nodes
-from trailmark.parsers._callable_syntax import unwrap_callable
+from trailmark.parsers._callable_syntax import callable_parent, unwrap_callable
 from trailmark.parsers._common import make_location, node_text
 from trailmark.parsers._ecmascript import CALLABLES
 from trailmark.parsers._ecmascript_imports import import_names, object_fields, string_literal
@@ -158,16 +158,19 @@ class _Route:
     unresolved: tuple[str, ...] = ()
 
 
-def detect_ecmascript_routes(
-    graph: CodeGraph, declarations: DeclarationCache
-) -> dict[str, EntrypointTag]:
-    """Tag bound HTTP handlers and retain unresolved registration evidence."""
+def record_ecmascript_entrypoints(
+    graph: CodeGraph, declarations: DeclarationCache, result: dict[str, EntrypointTag]
+) -> None:
+    """Keep explicit HTTP handlers ahead of guarded CLI calls to the same function."""
     files: dict[str, dict[tuple[int, int | None], CodeUnit]] = {}
+    modules = {}
     for unit in graph.nodes.values():
         path = unit.location.file_path
         if lower_suffix(path) in _EXTENSIONS:
             units = files.setdefault(path, {})
-            if unit.kind in {NodeKind.FUNCTION, NodeKind.METHOD}:
+            if unit.kind == NodeKind.MODULE:
+                modules[path] = unit.id
+            elif unit.kind in {NodeKind.FUNCTION, NodeKind.METHOD}:
                 units[(unit.location.start_line, unit.location.start_col)] = unit
 
     def selected_module(path: str, specifier: str) -> str | None:
@@ -210,37 +213,74 @@ def detect_ecmascript_routes(
             path = target
         return None
 
-    result: dict[str, EntrypointTag] = {}
+    def target(path: str, value: _Value) -> CodeUnit | None:
+        if value.kind == "imported":
+            module = selected_module(path, value.package)
+            return direct_exports(module).get(value.exported) if module else None
+        if value.kind == "handler" and value.node is not None:
+            position = value.node.start_point
+            return files[path].get((position.row + 1, position.column))
+        return None
+
     for path in files:
         root = declarations.syntax_root(path)
         if root is None:
             continue
         imports, receiver_types = _imports(root)
-        if (
-            not receiver_types
-            and not any(
+        calls = list(_guard_calls(root)) if path in modules and lower_suffix(path) != ".cjs" else []
+        routes = (
+            bool(receiver_types)
+            or any(
                 value.kind != "imported" or value.exported == "RouteType"
                 for value in imports.values()
             )
-            and not _may_use_runtime(root.text or b"")
-        ):
+            or _may_use_runtime(root.text or b"")
+        )
+        if not routes and not calls:
             continue
         analyzer = _Analyzer(root, imports, receiver_types, partial(imported_route, path))
+        if calls and not _may_change_launch_flag(root):
+            for call, callee, value in analyzer.guarded_targets(calls):
+                unit = target(path, value)
+                if unit is None:
+                    continue
+                # Calling a generator creates an iterator without entering its body.
+                declaration = declarations.declaration(unit)
+                if not declaration or declaration.type not in {
+                    "function_declaration",
+                    "function_expression",
+                    "arrow_function",
+                }:
+                    continue
+                graph.add_entrypoint_evidence(
+                    EntrypointEvidence(
+                        unit.id,
+                        "heuristic",
+                        "ecmascript.main_guard",
+                        make_location(call, path),
+                        source_id=modules[path],
+                        symbol=node_text(callee)[:120],
+                        unresolved=("runtime_activation", "module_loader", "launcher_version"),
+                    )
+                )
+                if unit.name != "main":
+                    result.setdefault(
+                        unit.id,
+                        EntrypointTag(
+                            EntrypointKind.USER_INPUT,
+                            TrustLevel.TRUSTED_INTERNAL,
+                            "ECMAScript module guard",
+                            AssetValue.LOW,
+                        ),
+                    )
+        if not routes:
+            continue
         for site, route in analyzer.registrations(root):
             for handler in route.handlers:
                 value = _UNKNOWN if route.unresolved else analyzer.value(handler)
-                if value.kind == "imported":
-                    module = selected_module(path, value.package)
-                    unit = direct_exports(module).get(value.exported) if module else None
-                elif value.kind == "handler" and value.node is not None:
-                    position = value.node.start_point
-                    unit = files[route.handler_file or path].get(
-                        (position.row + 1, position.column)
-                    )
-                elif value.kind == "unknown":
-                    unit = None
-                else:
+                if value.kind not in {"imported", "handler", "unknown"}:
                     continue  # Static responses and mounted routers have no callable node.
+                unit = target(route.handler_file or path, value)
                 graph.add_entrypoint_evidence(_evidence(path, site, route, handler, unit))
                 if unit is not None:
                     result[unit.id] = EntrypointTag(
@@ -253,7 +293,75 @@ def detect_ecmascript_routes(
                             else f"{_DISPLAY_NAMES[route.framework]} HTTP route handler"
                         ),
                     )
-    return result
+
+
+def _guard_calls(root: Node) -> Iterator[Node]:
+    """Accept direct expression statements in a top-level if (import.meta.main)."""
+    for statement in root.named_children:
+        if statement.type != "if_statement" or statement.has_error:
+            continue
+        condition = statement.child_by_field_name("condition")
+        body = statement.child_by_field_name("consequence")
+        if not condition or not body:
+            continue
+        test = unwrap_callable(condition)
+        owner = test.child_by_field_name("object")
+        prop = test.child_by_field_name("property")
+        if (
+            test.type != "member_expression"
+            or test.child_by_field_name("optional_chain")
+            or not owner
+            or owner.type != "meta_property"
+            or owner.child(0).type != "import"
+            or not prop
+            or prop.text != b"main"
+        ):
+            continue
+        for item in body.named_children if body.type == "statement_block" else [body]:
+            if item.type != "expression_statement":
+                continue
+            expression = next((n for n in item.named_children if not n.is_extra), None)
+            if expression is None:
+                continue
+            call = unwrap_callable(expression)
+            if call.type == "await_expression":
+                argument = next((n for n in call.named_children if not n.is_extra), None)
+                if argument is None:
+                    continue
+                call = unwrap_callable(argument)
+            if call.type == "call_expression" and not any(
+                child.type in {"?.", "optional_chain"} for child in call.children
+            ):
+                yield call
+
+
+def _may_change_launch_flag(root: Node) -> bool:
+    """Decline writes and escapes of the host's mutable import.meta object."""
+    for meta in syntax_nodes(root, frozenset({"meta_property"})):
+        if meta.child(0).type != "import":
+            continue
+        member = callable_parent(meta)
+        if not member or member.type != "member_expression":
+            return True
+        prop = member.child_by_field_name("property")
+        if not prop or prop.text != b"main":
+            continue
+        parent = callable_parent(member)
+        if not parent:
+            continue
+        if parent.type in {"update_expression", "pair_pattern", "array_pattern"}:
+            return True
+        if parent.type == "unary_expression" and parent.child(0).type == "delete":
+            return True
+        if parent.type in {
+            "assignment_expression",
+            "augmented_assignment_expression",
+            "for_in_statement",
+        }:
+            left = parent.child_by_field_name("left")
+            if left and unwrap_callable(left) == member:
+                return True
+    return False
 
 
 def _direct_exports(
@@ -451,6 +559,30 @@ class _Analyzer:
                 break
             obj = unwrap_callable(value)
         return names
+
+    def guarded_targets(self, calls: list[Node]) -> Iterator[tuple[Node, Node, _Value]]:
+        """Bind immediate calls without following arbitrary expressions or aliases."""
+        ambiguous = {
+            binding.id
+            for scope in self.index.scopes.values()
+            for bindings in scope.declarations.values()
+            if len(bindings) > 1
+            for binding in bindings
+        }
+        for call in calls:
+            function = call.child_by_field_name("function")
+            if not function:
+                continue
+            callee = unwrap_callable(function)
+            name = node_text(callee)
+            if callee.type != "identifier" or name in self.written:
+                continue
+            declaration = self.index.declaration(callee, name, ordered=False)
+            if declaration is None:
+                if (value := self.imports.get(name)) and value.kind == "imported":
+                    yield call, callee, value
+            elif declaration.id not in ambiguous and (callback := self._direct_callback(callee)):
+                yield call, callee, _Value("handler", callback)
 
     def _direct_callback(self, reference: Node) -> Node | None:
         """Resolve one unmodified function declaration or an earlier callable const."""
