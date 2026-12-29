@@ -43,6 +43,7 @@ from trailmark.analysis._python_php_entrypoints import detect_python_php_entrypo
 from trailmark.analysis._script_handlers import detect_script_handlers
 from trailmark.analysis._startup import is_main, is_script_entry, selected_mains
 from trailmark.analysis._swift_handlers import detect_swift_handlers
+from trailmark.analysis.entrypoint_candidates import record_native_initializers
 from trailmark.models._parsing import CDeclarationIndex
 from trailmark.models.annotations import (
     AssetValue,
@@ -308,6 +309,8 @@ def _detect_framework_entrypoints(
         if not path:
             continue
 
+        if graph._parse_state.native_initializers:
+            record_native_initializers(graph, unit)
         tag = _detect_for_unit(cache, unit, path, graph)
         if tag is not None:
             result[node_id] = tag

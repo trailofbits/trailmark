@@ -39,6 +39,18 @@ class PendingReference:
 
 
 @dataclass(frozen=True)
+class NativeInitializer:
+    """One explicit startup marker, keyed by the full span of its implementation."""
+
+    language: str
+    name: str
+    location: SourceLocation
+    conditional: bool
+    attribute: str | None = None
+    category: str | None = None
+
+
+@dataclass(frozen=True)
 class CExportFacts:
     """Export syntax of one C-family callable declaration, independent of its unit."""
 
@@ -105,6 +117,7 @@ class ParseState:
     resolved_type_files: set[str] = field(default_factory=set)
     call_sites: dict[str, CallSite] = field(default_factory=dict)
     java_record_block_ends: dict[SourceLocation, tuple[int, int]] = field(default_factory=dict)
+    native_initializers: dict[SourceLocation, list[NativeInitializer]] = field(default_factory=dict)
     c_declarations: dict[str, CDeclarationIndex] = field(default_factory=dict)
     c_headers: dict[str, CHeaderFacts] = field(default_factory=dict)
     objc_visibility: dict[str, ObjCVisibility] = field(default_factory=dict)
@@ -129,6 +142,7 @@ class ParseState:
         self.resolved_type_files.update(other.resolved_type_files)
         self.call_sites.update(other.call_sites)
         self.java_record_block_ends.update(other.java_record_block_ends)
+        self.native_initializers.update(other.native_initializers)
         self.c_declarations.update(other.c_declarations)
         self.c_headers.update(other.c_headers)
         self.objc_visibility.update(other.objc_visibility)

@@ -25,6 +25,47 @@ _DECLARATIVE_EXTENSIONS = {
 _QUALIFIED = re.compile(r"[\\]?[A-Za-z_$][\w$]*(?:(?:\.|::?|\\)[A-Za-z_$][\w$]*)+\Z")
 
 
+def record_native_initializers(graph: CodeGraph, unit: CodeUnit) -> None:
+    """Bind the marker to the selected implementation after root and overload renaming."""
+    if unit.origin != NodeOrigin.SOURCE:
+        return
+    for marker in graph._parse_state.native_initializers.get(unit.location, ()):
+        if unit.name != marker.name:
+            continue
+        objc = marker.language == "objc"
+        if objc:
+            attrs = dict(unit.attributes)
+            if (
+                unit.kind != NodeKind.METHOD
+                or not unit.id.endswith(".+load")
+                or not attrs.get("objc_method_definition")
+                or attrs.get("objc_definition_count") != 1
+            ):
+                continue
+        elif unit.kind not in {NodeKind.FUNCTION, NodeKind.METHOD}:
+            continue
+        conditional = marker.conditional or dict(unit.attributes).get("conditional_source")
+        graph.add_entrypoint_evidence(
+            EntrypointEvidence(
+                unit.id,
+                "language" if objc else "declaration",
+                "objc.load" if objc else f"{marker.language}.constructor",
+                marker.location,
+                symbol="+load" if objc else unit.name,
+                details=tuple(
+                    (key, value)
+                    for key, value in (
+                        ("attribute", marker.attribute),
+                        ("category", marker.category),
+                    )
+                    if value is not None
+                ),
+                unresolved=("runtime_activation",)
+                + (("build_configuration",) if conditional else ()),
+            )
+        )
+
+
 def discover_entrypoint_candidates(graph: CodeGraph) -> None:
     """Collect references and file bodies; candidates do not become entrypoint tags."""
     from trailmark.analysis._callable_references import discover_callable_references
@@ -32,6 +73,8 @@ def discover_entrypoint_candidates(graph: CodeGraph) -> None:
     from trailmark.analysis._reference_literals import scan_reference_literals
 
     for unit in graph.nodes.values():
+        if graph._parse_state.native_initializers:
+            record_native_initializers(graph, unit)
         if unit.name in {"<script>", "<template>", "<chunk>"} and unit.kind == NodeKind.FUNCTION:
             graph.add_entrypoint_evidence(
                 EntrypointEvidence(
