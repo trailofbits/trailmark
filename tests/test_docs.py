@@ -713,6 +713,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("CONTRIBUTING.md", "`--workers=4` already enables parallel"),
     ("CONTRIBUTING.md", "Each mutant and neutral verification subprocess gets a private pytest"),
     ("CONTRIBUTING.md", "CI runs 32 mutation shards concurrently"),
+    ("CONTRIBUTING.md", "New pushes supersede earlier mutation runs"),
+    ("CONTRIBUTING.md", "Download shared baseline receipts from the baseline artifact"),
     (
         "CONTRIBUTING.md",
         "`TRAILMARK_REQUIRE_BINARY_TOOLS=1` so missing native-image dependencies fail",

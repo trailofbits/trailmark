@@ -102,6 +102,12 @@ Confirmed execution outcomes are streamed to `coverage/gremlins/progress.jsonl`
 for investigation during long campaigns. This journal can be incomplete; only
 the completed reports and `run.json` establish results for the gate.
 
+New pushes supersede earlier mutation runs on the same PR or on main.
+Manual runs, reruns of older main commits, scheduled audits and release audits
+run independently. CI synchronizes the locked environment once per job and
+uses `uv run --no-sync` for later commands. Shard reports include their own
+coverage plan. Download shared baseline receipts from the baseline artifact.
+
 CI runs 32 mutation shards concurrently, each with four workers. Mutation
 jobs install the `binary` extra and GNU and LLVM tools, and set
 `TRAILMARK_REQUIRE_BINARY_TOOLS=1` so missing native-image dependencies fail
