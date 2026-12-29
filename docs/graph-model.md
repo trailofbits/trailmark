@@ -453,8 +453,13 @@ After each file is parsed, Trailmark links the graph by name:
   an unavailable or ambiguous Python base never falls back to an unrelated name.
 - `type_uses` edges link type names to type declarations. They are linked
   within each language first; in a polyglot parse, a reference still unmatched
-  after that can link to a same-named type in another language. Lean owns its
+  after that can link to a same-named type in another language. A recorded
+  generic parameter hides an unrelated type of the same name in its own
+  declaration and directly enclosed methods. Written type names remain
+  visible in `type_references()`, including bounds. Receiver-based containment
+  alone does not extend the generic scope. Lean owns its
   type-use resolution and does not take this cross-language fallback.
+  FunC atomic and polymorphic types cannot bind to foreign classes.
 - Calls that need overload resolution stay unresolved and `uncertain`.
   Trailmark does not choose an overload by argument types.
 

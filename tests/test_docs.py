@@ -155,6 +155,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/python-api.md", "`verify_sources=True`"),
     ("docs/graph-model.md", "an unavailable or ambiguous Python base never falls back"),
     ("docs/graph-model.md", "Go containment resolves receiver declarations"),
+    ("docs/graph-model.md", "generic parameter hides an unrelated type of the same name"),
+    ("docs/graph-model.md", "FunC atomic and polymorphic types cannot bind to foreign classes"),
     ("docs/parser-coverage.md", "Go gives direct callback arguments to selector calls"),
     ("docs/parser-coverage.md", "These nodes own their calls and branches"),
     ("docs/parser-coverage.md", "a function literal returned as the sole result"),
