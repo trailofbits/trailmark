@@ -1735,6 +1735,8 @@ def test_zig_typed_local_navigation_contract() -> None:
         ("parser-coverage", "A `mod.masm` can link to a unique selected child file"),
         ("parser-coverage", "FunC treats `op::item` as one name"),
         ("parser-coverage", "Sway records top-level `use` paths"),
+        ("call-resolution", "An unrelated file cannot provide a missing import"),
+        ("call-resolution", "A child of that library lives under `lib/`"),
         ("parser-coverage", "Erlang can resolve `?MODULE:name(args)`"),
         ("parser-coverage", "Circom records `imports` edges"),
         ("parser-coverage", "Move excludes calls in inline `spec` blocks"),

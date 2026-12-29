@@ -294,6 +294,22 @@ does not qualify.
 See [Rust and Verus](languages.md#rust-and-verus) for the scoping rules that do
 resolve.
 
+## Sway library imports
+
+When parsing a directory, Trailmark follows [Sway `mod` declarations](https://docs.fuel.network/docs/sway/sway-program-types/libraries/).
+For example, `mod lib; use lib::alpha as picked;` lets `picked(7)` reach
+a public one-argument function named `alpha` in `lib.sw`. A child of that
+library lives under `lib/`. Further path components need public submodules.
+Qualified calls, grouped imports, absolute paths in the program root and
+a single wildcard import can select the same declaration. A block import
+applies only within its scope. The link has `inferred` confidence.
+
+An unrelated file cannot provide a missing import. Private functions,
+conflicting aliases and mismatched argument counts leave proxies. An
+imported public trait implemented for `Contract` does not expose its
+methods through the ABI. Trailmark does not evaluate dependency manifests,
+follow re-export chains or check argument types.
+
 ## Julia
 
 The `.jl` frontend extracts modules, structs, abstract and primitive types,

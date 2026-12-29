@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 from tree_sitter import Node, Parser
@@ -30,6 +31,7 @@ from trailmark.parsers._simple import (
     named_children,
     return_type_after_params,
 )
+from trailmark.parsers.sway._imports import LocalModules
 from trailmark.parsers.sway._qualified import bind_inherent_calls
 
 _EXTENSIONS = (".sw",)
@@ -48,17 +50,29 @@ class SwayParser:
         self._parser = Parser(get_language("sway"))
 
     def parse_file(self, file_path: str) -> CodeGraph:
+        return self._parse_file(None, file_path)
+
+    def _parse_file(self, modules: LocalModules | None, file_path: str) -> CodeGraph:
         source = Path(file_path).read_bytes()
         tree = self._parser.parse(source)
         graph = CodeGraph(language="sway", root_path=file_path)
         module_id = module_id_from_path(file_path)
         _visit_root(tree.root_node, file_path, module_id, graph)
         bind_inherent_calls(tree.root_node, graph, module_id, file_path)
+        if modules is not None and not tree.root_node.has_error:
+            modules.record(tree.root_node, module_id, file_path)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
-        return parse_directory(self.parse_file, "sway", dir_path, _EXTENSIONS)
+        modules = LocalModules()
+        return parse_directory(
+            partial(self._parse_file, modules),
+            "sway",
+            dir_path,
+            _EXTENSIONS,
+            link_calls=modules.link,
+        )
 
 
 def _visit_root(root: Node, file_path: str, module_id: str, graph: CodeGraph) -> None:
