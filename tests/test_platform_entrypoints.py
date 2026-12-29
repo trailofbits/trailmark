@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from trailmark.analysis.entrypoints import detect_entrypoints
+from trailmark.models import NodeKind
 from trailmark.parse import parse_file
 from trailmark.query.api import QueryEngine
 
@@ -18,6 +19,73 @@ def _engine(tmp_path: Path, filename: str, source: str) -> QueryEngine:
     target.parent.mkdir(exist_ok=True, parents=True)
     target.write_text(source + "\n")
     return QueryEngine.from_directory(str(tmp_path), language="auto")
+
+
+@pytest.mark.parametrize(
+    ("extension", "scope", "owner"),
+    [
+        ("cpp", "namespace Auxiliary { %s }", "Auxiliary"),
+        ("cc", "namespace { %s }", "$anonymous"),
+        ("cxx", "namespace A { namespace B { %s } }", "A.B"),
+        ("hpp", "namespace A::B { %s }", "A.B"),
+        ("h", "namespace A { %s }", "A"),
+        ("hh", "namespace A { %s }", "A"),
+        ("hxx", "namespace A { %s }", "A"),
+    ],
+)
+def test_cpp_startup_excludes_namespace_functions(
+    tmp_path: Path, extension: str, scope: str, owner: str
+) -> None:
+    path = tmp_path / f"cli.test.{extension}"
+    for helper in ("worker", "main"):
+        nested = scope % f"int {helper}() {{ return 31; }}"
+        path.write_text(nested + "\nint main() { return 17; }\n")
+        graph = parse_file(str(path), language="cpp", strict=True)
+        module = "cli.test"
+        assert graph.nodes[f"{module}:{owner}.{helper}"].kind == NodeKind.FUNCTION
+        tags = detect_entrypoints(graph, str(tmp_path))
+        assert list(tags) == [f"{module}:main"]
+
+
+@pytest.mark.parametrize(
+    "signature",
+    [
+        "main()",
+        "wmain()",
+        "WinMain(void *a, void *b, char *c, int d)",
+        "wWinMain(void *, void *, wchar_t *, int)",
+    ],
+)
+def test_cpp_startup_keeps_both_guarded_globals(tmp_path: Path, signature: str) -> None:
+    source = f"""namespace N {{ int {signature} {{return 31;}} }}
+#if FIRST
+int {signature} {{return 17;}}
+#else
+int {signature} {{return 19;}}
+#endif"""
+    engine = _engine(tmp_path, "main.cpp", source)
+    assert not engine.parse_diagnostics()
+    name = signature.partition("(")[0]
+    assert sorted(t["node_id"] for t in engine.attack_surface()) == [
+        rf"main\.cpp:{name}@3_0",
+        rf"main\.cpp:{name}@5_0",
+    ]
+
+
+@pytest.mark.parametrize(
+    "signature",
+    [
+        "WinMain(void *a, void *b, char *c, int d, int)",
+        "wWinMain(void *a, void *b, wchar_t *c, int d, ...)",
+        "WinMain(void *, void *, char *)",
+    ],
+)
+def test_cpp_startup_requires_exactly_four_windows_parameters(
+    tmp_path: Path, signature: str
+) -> None:
+    engine = _engine(tmp_path, "app.cpp", f"int {signature} {{return 17;}}")
+    assert not engine.parse_diagnostics()
+    assert not engine.attack_surface()
 
 
 @pytest.mark.parametrize(

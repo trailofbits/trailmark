@@ -154,11 +154,24 @@ def is_main(unit: CodeUnit, declarations: DeclarationCache) -> bool:
             and attributes.get("lean_declaration") in {"def", "opaque", "abbrev"}
             and not attributes.get("lean_private")
         )
+    if extension in {".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}:
+        # Namespace functions have qualified IDs. Alternative definitions
+        # under preprocessor guards also carry a source-position suffix.
+        local_id = unit.id.rpartition(":")[2].partition("@")[0]
+        if local_id != unit.name:
+            return False
     if extension in {".c", ".cc", ".cpp", ".cxx", ".m", ".mm"}:
-        return unit.kind == NodeKind.FUNCTION and (
-            unit.name in {"main", "wmain"}
-            or (unit.name in {"WinMain", "wWinMain"} and len(unit.parameters) == 4)
-        )
+        if unit.kind != NodeKind.FUNCTION:
+            return False
+        if unit.name not in {"WinMain", "wWinMain"}:
+            return unit.name in {"main", "wmain"}
+        if extension in {".cc", ".cpp", ".cxx"}:
+            from trailmark.parsers.cpp.parser import fixed_parameter_count
+
+            node = declarations.declaration(unit)
+            if node is not None:
+                return fixed_parameter_count(node) == 4
+        return len(unit.parameters) == 4
     if extension in {".ps1", ".psm1"}:
         return unit.kind == NodeKind.FUNCTION and unit.name.casefold() == "main"
     if unit.name != "main":

@@ -204,6 +204,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/call-resolution.md", "`Base.Experimental.@sync`"),
     ("docs/languages.md", "including public impl methods"),
     ("docs/entrypoints.md", "`libuv.stream` rule checks the third argument"),
+    ("docs/entrypoints.md", "C startup names at global scope"),
     ("docs/entrypoints.md", "`qt.connect` matches selected Qt input signals"),
     ("docs/languages.md", "Qt slots can resolve across C++ files in one directory"),
     ("docs/languages.md", "An axum, actix-web or warp builder"),
