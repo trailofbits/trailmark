@@ -10,39 +10,67 @@ from trailmark.parsers.solidity._libraries import import_targets, member_call, m
 
 
 def link_imported_bases(root: Node, path: str, graph: CodeGraph) -> None:
-    """Use inspected relative imports, including namespaces and a single plain import."""
+    """Keep inheritance and qualified modifiers tied to the same source imports."""
     if not any(e.kind == EdgeKind.INHERITS for e in graph.edges):
         return
     names: dict[str, str | None] = {}
     namespaces: dict[str, str | None] = {}
-    plain = []
+    plain: set[str | None] = set()
     for node in root.named_children:
         if node.type != "import_directive":
             continue
         module, imported = import_targets(node, path)
         if not imported:
-            plain.append(module)
+            plain.add(module)
         for name, target in imported:
             if name in names:
                 namespaces.pop(name, None)
-            elif node.child_by_field_name("import_name") is None:
+                # Repeated named imports can denote the same declaration.
+                if names[name] != target:
+                    names[name] = None
+                continue
+            if node.child_by_field_name("import_name") is None:
                 namespaces[name] = module
-            names[name] = target if name not in names else None
-    for index, edge in enumerate(graph.edges):
-        if edge.kind != EdgeKind.INHERITS or edge.target_id in graph.nodes:
-            continue
-        name = edge.target_id.rsplit(":", 1)[-1]
-        target = names.get(name)
+            names[name] = target
+    if not names and not plain:
+        return
+
+    def imported_base(name: str, local: str) -> str | None:
+        # An unavailable or conflicting import must retain its unresolved endpoint.
+        # Returning None leaves the ordinary directory lookup available.
         namespace, separator, base = name.partition(".")
-        if separator:
-            module = namespaces.get(namespace)
-            target = f"{module}:{base}" if module else None
-        elif name not in names and len(plain) == 1 and plain[0]:
-            target = f"{plain[0]}:{name}"
-        if target is not None:
-            graph.edges[index] = replace(
-                edge, target_id=target, attributes=(*edge.attributes, ("exact_target", True))
-            )
+        if namespace in names:
+            if separator:
+                module = namespaces.get(namespace)
+                return f"{module}:{base}" if module else local
+            return names[name] or local
+        if not plain:
+            # A named import only exposes the names declared in this file.
+            return local
+        if not separator and len(plain) == 1:
+            (module,) = plain
+            return f"{module}:{name}" if module else local
+        return None
+
+    for index, edge in enumerate(graph.edges):
+        if edge.kind == EdgeKind.INHERITS and edge.target_id not in graph.nodes:
+            name = edge.target_id.rsplit(":", 1)[-1]
+            target = imported_base(name, edge.target_id)
+            if target is not None:
+                graph.edges[index] = replace(
+                    edge, target_id=target, attributes=(*edge.attributes, ("exact_target", True))
+                )
+        elif edge.kind == EdgeKind.CALLS:
+            modifier = dict(edge.attributes).get("modifier_name")
+            if not isinstance(modifier, str) or "." not in modifier:
+                continue
+            qualifier = modifier.rpartition(".")[0]
+            local = f"{edge.source_id.partition(':')[0]}:{qualifier}"
+            target = local if local in graph.nodes else imported_base(qualifier, local)
+            if target is not None:
+                graph.edges[index] = replace(
+                    edge, attributes=(*edge.attributes, ("solidity_modifier_base", target))
+                )
 
 
 def super_call(edge: CodeEdge, site: Node) -> CodeEdge:

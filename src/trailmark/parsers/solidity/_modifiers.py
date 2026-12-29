@@ -47,7 +47,10 @@ def resolve_modifier_calls(graph: CodeGraph) -> None:
                 ancestors.add(base)
                 pending.extend(bases.get(base, ()))
         starts = [owner]
-        if qualifier:
+        imported = attrs.get("solidity_modifier_base")
+        if isinstance(imported, str):
+            starts = [imported] if imported in ancestors else []
+        elif qualifier:
             starts = [
                 base
                 for base in ancestors

@@ -82,6 +82,14 @@ Solidity receiver calls inside comparisons retain the callee text and each call'
 own span, excluding preceding comparison operands. Repeated calls to the same
 unresolved receiver member share a proxy while retaining separate call-site rows.
 
+In Solidity, `import {Base as Parent} from "./Base.sol"` makes `Parent` the
+local name of `Base`. A contract declared `is Parent` can inherit a method
+or apply a modifier such as `Parent.guard(7)`. The qualifier must name the
+current contract or one of its inspected ancestors. Repeated named imports
+of the same declaration keep that binding. Missing, excluded or conflicting
+imports leave the base unresolved, even when another file declares a contract
+named `Parent`. Check `unresolved_relationships()` for the missing endpoint.
+
 Solidity `super.calc()` can reach the nearest implemented `internal` or
 `public` method in a single inheritance chain. Trailmark checks the method
 name and argument count, including unnamed parameters. The inferred edge

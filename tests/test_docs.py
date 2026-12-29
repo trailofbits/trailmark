@@ -234,6 +234,9 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
         "docs/call-resolution.md",
         "Solidity receiver calls inside comparisons retain the callee text",
     ),
+    ("docs/call-resolution.md", "or apply a modifier such as `Parent.guard(7)`"),
+    ("docs/call-resolution.md", "conflicting imports leave the base unresolved"),
+    ("docs/graph-model.md", "Solidity bases respect [named and namespace imports]"),
     (
         "docs/call-resolution.md",
         "Solidity `super.calc()` can reach the nearest implemented `internal` or `public` method",
