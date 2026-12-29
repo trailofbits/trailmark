@@ -87,10 +87,10 @@ module.exports = grammar({
     // A dot-separated name (for namespaces or qualified types)
     namespace_name: $ => seq($.identifier, repeat(seq('.', $.identifier))),
 
-    // Any top-level type or namespace declaration
-    type_declaration: $ => choice(
+    // Only source files and namespaces may declare a Module.
+    type_declaration: $ => choice($.module_block, $._non_module_declaration),
+    _non_module_declaration: $ => choice(
       $.class_block,
-      $.module_block,
       $.structure_block,
       $.interface_block,
       $.enum_block,
@@ -255,7 +255,7 @@ module.exports = grammar({
       $.constructor_declaration,
       $.property_declaration,
       $.event_declaration,
-      $.delegate_declaration    // nested delegate type
+      seq(optional($.attribute_block), $._non_module_declaration)
     ),
 
     // Constant definitions (inside classes or procedures)
@@ -808,7 +808,13 @@ module.exports = grammar({
       ))
     ),
 
-    _constructed_type: $ => choice($.primitive_type, seq($.namespace_name, optional($.type_argument_list))),
+    _constructed_type: $ => choice(
+      $.primitive_type,
+      seq(alias($._constructed_name, $.namespace_name), optional($.type_argument_list))
+    ),
+    // Keep New Outer.Inner(...) together. Only after its argument list
+    // can a following dot begin member access on the constructed object.
+    _constructed_name: $ => prec.right(seq($.identifier, repeat(seq('.', $.identifier)))),
 
     with_initializer: $ => seq(
       kw('With'),

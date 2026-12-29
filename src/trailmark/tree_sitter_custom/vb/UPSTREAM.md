@@ -20,6 +20,9 @@ Trailmark retains the upstream grammar and corrects these source forms:
 - Local array declarations retain their empty or explicit bounds.
 - `Using resource As New Type(...)` has an explicit construction expression.
 - Constructor arguments do not become array type suffixes.
+- Qualified constructor names include all dotted type components before arguments.
+- A type can contain nested classes, structures, interfaces, enums and delegates.
+  Standard modules can only appear at file or namespace scope.
 - `REM` comments require a keyword boundary and do not consume `Remaining`.
 - Interpolated literal text takes precedence over comment trivia.
 
