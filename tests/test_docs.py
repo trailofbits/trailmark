@@ -168,6 +168,12 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/parser-coverage.md", "Rust closures inside functions and methods"),
     ("docs/call-resolution.md", "the closure owns the call to `render`"),
     ("docs/entrypoints.md", "Unary gRPC methods require an embedded server stub"),
+    ("docs/entrypoints.md", "stable local aliases"),
+    ("docs/entrypoint-patterns.md", "Grouping parentheses preserve the HTTP handler binding"),
+    (
+        "docs/entrypoint-patterns.md",
+        "its address blocks resolution, even inside a branch or closure",
+    ),
     ("docs/entrypoints.md", "`axum.route`, `actix-web.route` and `warp.route`"),
     ("docs/entrypoints.md", "Direct closures bind by source position"),
     ("docs/entrypoints.md", "Ktor requires a routing import"),

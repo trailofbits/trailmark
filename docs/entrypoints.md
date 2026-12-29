@@ -264,9 +264,11 @@ whether a route is mounted or a server starts.
   fields and embedded routers. An exported function in another inspected
   package can bind when the import matches its path under the same
   [Go module](entrypoint-patterns.md#gin-chi-echo-fiber-and-gorilla-mux).
-  Direct inline callbacks bind by source position. HTTP registrations use
-  `go.route` evidence. Cobra uses `cobra.command` for the `Run` and `RunE`
-  fields of a `cobra.Command` literal, including callbacks returned by
+  Direct inline callbacks bind by source position. HTTP registration
+  evidence keeps the written site, including grouping parentheses and
+  [stable local aliases](entrypoint-patterns.md#gin-chi-echo-fiber-and-gorilla-mux).
+  HTTP registrations use `go.route` evidence. Cobra uses `cobra.command`
+  for the `Run` and `RunE` fields of a `cobra.Command` literal, including callbacks returned by
   [simple factories](entrypoint-patterns.md#cobra-commands). Unary gRPC
   methods require an embedded server stub in the same file and a matching
   [method signature](entrypoint-patterns.md#grpc-server).

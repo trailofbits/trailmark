@@ -14,6 +14,7 @@ from tree_sitter import Node
 from trailmark._paths import lower_suffix
 from trailmark.analysis._entrypoint_declarations import DeclarationCache
 from trailmark.analysis._framework_attributes import api_tag
+from trailmark.analysis._go_http import HandlerAliases, package_type, type_switch_alias, ungroup
 from trailmark.models.annotations import AssetValue, EntrypointKind, EntrypointTag, TrustLevel
 from trailmark.models.entrypoints import EntrypointEvidence
 from trailmark.models.graph import CodeGraph, source_manifests
@@ -430,8 +431,13 @@ class _GoRoutes:
         self.scope = ScopeIndex(
             root,
             _RECEIVER_SCOPES | {"function_declaration", "source_file"},
-            (*_RECEIVER_BINDINGS, ("assignment_statement", "left")),
+            (
+                *_RECEIVER_BINDINGS,
+                ("assignment_statement", "left"),
+                ("type_parameter_declaration", "name"),
+            ),
         )
+        self.aliases = HandlerAliases(root, self.scope)
         self.fields: dict[tuple[str, str], str] = {}
         self.embedded: dict[str, str] = {}
         for owner, field in _go_struct_fields(root):
@@ -456,11 +462,16 @@ class _GoRoutes:
         if node is None or node.type not in {"identifier", "package_identifier"}:
             return ""
         name = node_text(node)
-        return (
-            "" if self.scope.declaration(node, name, ordered=True) else self.imports.get(name, "")
-        )
+        package = self.imports.get(name, "")
+        if package and (
+            self.scope.declaration(node, name, ordered=True) or type_switch_alias(node)
+        ):
+            return ""
+        return package
 
     def declared_value(self, node: Node, *, router: bool = False) -> Node | None:
+        if type_switch_alias(node):
+            return None
         name = node_text(node)
         decl = self.scope.declaration(node, name, ordered=True)
         if router and (decl is None or decl.type == "assignment_statement"):
@@ -494,6 +505,7 @@ class _GoRoutes:
     def router(self, node: Node | None, depth: int = 0) -> str:
         if node is None or depth >= 32:
             return ""
+        node = ungroup(node)
         if node.type == "identifier":
             return self.router(self.declared_value(node, router=True), depth + 1)
         if node.type == "pointer_type":
@@ -519,14 +531,17 @@ class _GoRoutes:
         return package if name in _GO_ROUTERS.get(package, ()) else ""
 
     def receiver_type(self, node: Node) -> str:
+        node = ungroup(node)
         value = self.declared_value(node) if node.type == "identifier" else node
+        if value:
+            value = ungroup(value)
         if value and value.type == "unary_expression":
             value = value.child_by_field_name("operand")
         if value and value.type == "composite_literal":
             value = value.child_by_field_name("type")
         if value and value.type == "pointer_type":
             value = value.named_child(0)
-        return node_text(value) if value and value.type == "type_identifier" else ""
+        return package_type(self.scope, value) if value and value.type == "type_identifier" else ""
 
     def bind(self, node: Node) -> list[str]:
         if node.type == "func_literal":
@@ -546,6 +561,7 @@ class _GoRoutes:
                 if (
                     name[:1].isupper()
                     and (package := self.dependencies.get(alias))
+                    and not type_switch_alias(receiver)
                     and not self.scope.declaration(receiver, alias, ordered=True)
                 ):
                     return package.targets.get(("", name), [])
@@ -588,12 +604,35 @@ class _GoRoutes:
                 return arguments[0]
         return handler
 
+    def http_targets(self, value: Node) -> list[str]:
+        if value.type != "identifier":
+            return self.bind(value)
+        if type_switch_alias(value):
+            return []
+        declaration = self.scope.declaration(value, node_text(value), ordered=True)
+        if not declaration:
+            return self.bind(value)
+        if typ := declaration.child_by_field_name("type"):
+            # Arbitrary named function types can mutate through pointer methods.
+            package = self.package(typ.child_by_field_name("package"))
+            if typ.type != "function_type" and (package, _field(typ, "name")) not in {
+                ("net/http", "HandlerFunc"),
+                ("gin", "HandlerFunc"),
+                ("echo", "HandlerFunc"),
+                ("fiber", "Handler"),
+            }:
+                return []
+        alias = self.aliases.initializer(declaration)
+        return self.bind(alias) if alias and not type_switch_alias(alias) else []
+
     def http(self, call: Node) -> Iterator[_Registration]:
         selector = call.child_by_field_name("function")
-        if not selector or selector.type != "selector_expression":
+        if not selector or (selector := ungroup(selector)).type != "selector_expression":
             return
         method = _field(selector, "field")
         receiver = selector.child_by_field_name("operand")
+        if receiver:
+            receiver = ungroup(receiver)
         framework = self.package(receiver)
         if framework != "net/http":
             framework = self.router(receiver)
@@ -608,10 +647,14 @@ class _GoRoutes:
             return
         # Echo takes middleware after the handler, Gin and Fiber take it first.
         handler = arguments[-1] if framework in {"gin", "fiber"} else arguments[1]
-        if method == "Handle" and handler.type == "call_expression":
-            handler = self.unwrap(handler)
-        targets = self.bind(handler)
-        if method == "Handle" and (typ := self.receiver_type(handler)):
+        value = ungroup(handler)
+        if method == "Handle" and value.type == "call_expression":
+            inner = self.unwrap(value)
+            if inner != value:
+                handler = inner
+                value = ungroup(inner)
+        targets = self.http_targets(value)
+        if method == "Handle" and (typ := self.receiver_type(value)):
             targets = self.targets.get((typ, "ServeHTTP"), [])
         yield _Registration(call, framework, method, handler, arguments[0], targets)
 
