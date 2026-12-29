@@ -50,31 +50,50 @@ def _use_paths(node: Node, prefix: tuple[str, ...] = ()) -> Iterator[tuple[tuple
             yield path, alias
 
 
-def verus_aliases(scope: Node) -> frozenset[str]:
-    """Select unambiguous macro aliases explicitly imported in this Rust module."""
+@dataclass(frozen=True)
+class VerusScope:
+    """Module imports have item scope. Local macro_rules definitions have textual scope."""
+
+    aliases: frozenset[str]
+    definitions: dict[str, int]
+    renames: dict[str, tuple[str, int]]
+
+    def hides(self, name: str, position: int) -> bool:
+        start = self.definitions.get(name)
+        return start is not None and start < position
+
+
+def verus_scope(scope: Node) -> VerusScope:
+    """Index each module once, keeping the earliest definition of each local macro."""
     imports: dict[str, list[tuple[str, ...]]] = {}
+    definitions: dict[str, int] = {}
+    renames: dict[str, tuple[str, int]] = {}
     blocked: set[str] = set()
     for item in scope.named_children:
         if item.type == "macro_definition":
             if name := item.child_by_field_name("name"):
-                blocked.add(node_text(name))
+                definitions.setdefault(node_text(name).removeprefix("r#"), item.start_byte)
         elif item.type == "use_declaration" and (arg := item.child_by_field_name("argument")):
             prev = item.prev_named_sibling
             while prev is not None and prev.is_extra:
                 prev = prev.prev_named_sibling
             attributed = prev is not None and prev.type == "attribute_item"
+            absolute = (arg.text or b"").startswith(b"::")
             for path, alias in _use_paths(arg):
                 if alias not in {"*", "_"}:
                     imports.setdefault(alias, []).append(path)
+                    if len(path) == 1 and not absolute:
+                        renames[alias] = (path[0].removeprefix("r#"), item.start_byte)
                     if item.has_error or attributed:
                         blocked.add(alias)
     prelude = ("vstd", "prelude", "verus")
     allow_bare = "verus" not in blocked and imports.get("verus", [prelude]) == [prelude]
-    return frozenset(
+    aliases = frozenset(
         alias
         for alias, paths in imports.items()
         if alias not in blocked and (paths == [prelude] or (allow_bare and paths == [("verus",)]))
     )
+    return VerusScope(aliases, definitions, renames)
 
 
 def _lexical_scopes(source: str) -> Iterator[str]:
