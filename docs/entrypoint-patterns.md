@@ -644,9 +644,10 @@ end
 
 ### Sidekiq worker
 
-Classes including `Sidekiq::Worker` or `Sidekiq::Job` expose the public instance
-method `perform`. Rails Active Job uses the same method on subclasses of
-`ApplicationJob` or `ActiveJob::Base`.
+Classes including `Sidekiq::Worker` or `Sidekiq::Job` expose the public
+instance method `perform`. The
+[Sidekiq processor](https://github.com/sidekiq/sidekiq/blob/v8.1.8/lib/sidekiq/processor.rb#L227-L229)
+calls `instance.perform` from outside the worker.
 
 ```ruby
 class SendEmailJob
@@ -661,6 +662,29 @@ end
 - **Kind:** `third_party` · **Trust:** `semi_trusted_external` · **Asset:** `medium`
 - **Pattern:** class body contains `include\s+Sidekiq::(Worker|Job)`.
 - **Source:** <https://github.com/sidekiq/sidekiq/wiki/Getting-Started>
+
+### Rails Active Job
+
+[Active Job](https://github.com/rails/rails/blob/v8.1.4.1/activejob/lib/active_job/execution.rb#L65-L69)
+calls `perform` on the current job instance. Public, protected and private
+definitions qualify. Singleton methods do not.
+
+```ruby
+class SendReceipt < ActiveJob::Base
+  private
+
+  def perform(order_id)
+    deliver(order_id)
+  end
+end
+```
+
+Trailmark follows a unique chain of inspected base classes. It recognizes
+`ActiveJob::Base` and the conventional `ApplicationJob` when the base lies
+outside the inspected source. An unresolved qualified name such as
+`Other::ApplicationJob` is insufficient. The method receives `third_party`,
+`semi_trusted_external` and `medium`. This identifies a callback without
+establishing whether a job is enqueued.
 
 ### Rack middleware
 
