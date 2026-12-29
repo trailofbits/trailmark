@@ -105,8 +105,7 @@ the completed reports and `run.json` establish results for the gate.
 CI runs 32 mutation shards concurrently, each with four workers. Mutation
 jobs install the `binary` extra and GNU and LLVM tools, and set
 `TRAILMARK_REQUIRE_BINARY_TOOLS=1` so missing native-image dependencies fail
-instead of silently skipping their tests. Each file's mutants are dealt
-round-robin across the shards. One preparation job runs the selected suite once
+instead of silently skipping their tests. One preparation job runs the selected suite once
 with neutral instrumentation and per-test coverage. The normal CI test jobs run
 the clean suite.
 Mutation jobs reuse its baseline receipt and coverage plan only when repository
@@ -120,14 +119,29 @@ The final `Mutation Testing` check requires the baseline job and all 32 mutation
 validation. It scores the combined outcomes once. A small shard has no separate
 score threshold.
 
-To reproduce one CI shard locally, pass the same one-based `--shard=INDEX/TOTAL`
-to both commands (omit `--reviewed` for a full repository shard):
+The coverage baseline assigns full-pool fallbacks individually, then groups
+mutants with identical ordered test lists so they can share a neutral check.
+Groups contain at most four mutants for reviewed files or eight for the
+repository. Their total selected test count cannot exceed the pool size.
+The planner assigns larger groups first, balancing selected test counts and
+spreading split groups across shards. The baseline digest covers the queues.
+Each shard and its gate check the assignments against the source inventory.
+This changes where mutants run. Every mutant still runs in a fresh process.
+
+To reproduce a CI partition, prepare a matching coverage plan with
+`--plan-shards=32`. Pass the same one-based `--shard=INDEX/TOTAL` to the runner
+and gate. Omit `--reviewed` on both runner commands for a repository campaign.
 
 ```bash
-uv run python -m tests.run_mutations --reviewed --workers=4 --shard=1/32
+uv run python -m tests.run_mutations --reviewed --baseline-shard=1/1 \
+    --plan-shards=32 --report-dir=coverage/gremlins/baselines
+uv run python -m tests.run_mutations --reviewed --workers=4 --shard=1/32 \
+    --baselines=coverage/gremlins/baselines
 uv run python -m tests.mutation_gate --shard=1/32
 ```
 
+Without a planned baseline the runner deals each file's mutants round-robin.
+This remains the default for local runs and full-selection references.
 Omitting `--shard` runs and gates a complete local campaign. To score a sharded
 run, put each shard's `campaign.json` in its own subdirectory under
 `coverage/outcomes` and run the following command. Use `--scope=repository`

@@ -294,7 +294,8 @@ def select_tests(
     if not covered or plan["collection_uncertain"] or line in plan["imported"].get(path, []):
         return tests
     selected = set(covered) | set(plan["uncertain"])
-    return [test for index, test in enumerate(tests) if index in selected]
+    # Sorting the validated positions preserves collection order without scanning the pool.
+    return [tests[index] for index in sorted(selected)]
 
 
 def collect_plan(

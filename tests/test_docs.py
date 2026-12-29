@@ -718,6 +718,12 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
         "`TRAILMARK_REQUIRE_BINARY_TOOLS=1` so missing native-image dependencies fail",
     ),
     ("CONTRIBUTING.md", "--shard=INDEX/TOTAL"),
+    ("CONTRIBUTING.md", "mutants with identical ordered test lists"),
+    ("CONTRIBUTING.md", "--plan-shards=32"),
+    (
+        "CONTRIBUTING.md",
+        "Without a planned baseline the runner deals each file's mutants round-robin",
+    ),
     ("CONTRIBUTING.md", "tests.mutation_gate --shard=1/32"),
     ("CONTRIBUTING.md", "all 32 mutation shards to pass"),
     ("CONTRIBUTING.md", "without replaying"),

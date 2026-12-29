@@ -60,6 +60,7 @@ def load_campaign(directory: Path) -> tuple[dict[str, Any], dict[str, dict[str, 
                 "kill_confirmation",
             )
         }
+        current["selection_plan"] = run.get("selection_plan")
         if context is not None and current != context:
             raise ValueError("Mismatched campaign shards")
         context = current

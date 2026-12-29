@@ -343,11 +343,20 @@ def test_runner_rejects_order_dependent_baseline(tmp_path: Path, partition: str)
 def test_shared_baselines_preserve_mutant_results_and_reject_changed_tests(
     tmp_path: Path, selection: str
 ) -> None:
+    _exercise_baseline(tmp_path, selection, planned=False)
+
+
+def test_balanced_queues_preserve_results_and_share_prefixes(tmp_path: Path) -> None:
+    _exercise_baseline(tmp_path, "coverage", planned=True)
+
+
+def _exercise_baseline(tmp_path: Path, selection: str, *, planned: bool) -> None:
     for name in ("first", "second"):
         (tmp_path / f"{name}.py").write_text("def checked(value):\n    return value > 0\n")
         (tmp_path / f"test_{name}.py").write_text(
             f"from {name} import checked\n"
             "def test_boundary():\n    assert not checked(0)\n    assert checked(1)\n"
+            + ("def test_other(): pass\ndef test_unrelated(): pass\n" if planned else "")
         )
     runner = Path(__file__).with_name("run_mutations.py")
     reports = tmp_path / "coverage/gremlins"
@@ -386,7 +395,8 @@ def test_shared_baselines_preserve_mutant_results_and_reject_changed_tests(
     checked = []
     partitions = 1 if selection == "coverage" else 2
     for index in range(1, partitions + 1):
-        result = run(f"--baseline-shard={index}/{partitions}")
+        options = ["--plan-shards=2"] if planned else []
+        result = run(f"--baseline-shard={index}/{partitions}", *options)
         assert result.returncode == 0, result.stdout + result.stderr
         receipt = reports / f"baseline-{index}-of-{partitions}.json"
         checked.extend(json.loads(receipt.read_text())["checked"])
@@ -395,11 +405,26 @@ def test_shared_baselines_preserve_mutant_results_and_reject_changed_tests(
         assert not (reports / "progress.jsonl").exists()
     assert len(checked) == len(set(checked)) == partitions
     calls = [json.loads(line) for line in executions.read_text().splitlines()]
-    assert len(calls) == 2 * partitions
+    assert len(calls) == (6 if planned else 2) * partitions
     assert all(call["instrumented"] for call in calls)
     assert not any(call["mutant"] for call in calls)
     if selection == "coverage":
         (reports / "coverage-plan.json").rename(shared / "coverage-plan.json")
+
+    if planned:
+        path = shared / "coverage-plan.json"
+        original = path.read_text()
+        changed = json.loads(original)
+        changed["plan"]["partition"]["files"]["first.py"][0] = [2, 99]
+        path.write_text(json.dumps(changed))
+        result = run("--shard=1/2", f"--baselines={shared}")
+        assert result.returncode != 0
+        assert "Stale or corrupt coverage selection plan" in result.stdout + result.stderr
+        path.write_text(original)
+        result = run("--shard=1/3", f"--baselines={shared}")
+        assert result.returncode != 0
+        assert "Invalid shared mutation partitions" in result.stdout + result.stderr
+        assert not (reports / "run.json").exists()
 
     combined = {}
     for index in (1, 2):
@@ -414,6 +439,25 @@ def test_shared_baselines_preserve_mutant_results_and_reject_changed_tests(
         assert all(call["mutant"] or call["prefix"] for call in calls)
         assert "Checking " not in result.stdout
         report = json.loads((reports / "gremlins.json").read_text())
+        if planned:
+            metadata = json.loads((reports / "run.json").read_text())
+            baseline = {
+                "pytest_gremlins": VERSION,
+                "scope": {"first.py": "*", "second.py": "*"},
+                "exceptions": [],
+            }
+            assert check(tmp_path, report, metadata, baseline, shard=(index, 2)) == []
+            assert len({row["file_path"] for row in report["results"]}) == 1
+            assert (
+                json.loads((reports / "prefix-summary.json").read_text())[
+                    "distinct_prefix_controls"
+                ]
+                == 1
+            )
+            metadata["shard"] = [3 - index, 2]
+            with pytest.raises(ValueError, match="inventory"):
+                check(tmp_path, report, metadata, baseline, shard=(3 - index, 2))
+        assert not combined.keys() & {row["gremlin_id"] for row in report["results"]}
         combined.update({row["gremlin_id"]: row["status"] for row in report["results"]})
         assert json.loads((reports / "run.json").read_text())["baseline_validation"] == "shared"
     result = run()
