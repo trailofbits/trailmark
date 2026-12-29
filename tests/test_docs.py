@@ -184,6 +184,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/entrypoint-patterns.md", "A field typed `WebApplication` needs a file-level"),
     ("docs/entrypoints.md", "tests/fixtures/entrypoints/README.md"),
     ("docs/entrypoints.md", "`vapor.route` checks typed router parameters"),
+    ("docs/entrypoints.md", "`routes.get(use: index)`"),
     ("docs/entrypoints.md", "`swiftui.open_url` binds"),
     ("docs/entrypoints.md", "Regal `report contains` rules"),
     ("docs/entrypoints.md", "`HTTP.listen` or `HTTP.listen!`"),
