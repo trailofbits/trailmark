@@ -712,6 +712,13 @@ parameters and incomplete syntax can prevent a link. This lookup does not
 expand imports, infer type arguments or model inherited nested members.
 `New Outer.Item(42)` keeps one constructor site and its original argument.
 
+A VB.NET [member `Implements` clause](https://learn.microsoft.com/en-us/dotnet/visual-basic/reference/language-specification/type-members#interface-method-implementation)
+can list one or more interface members on a `Sub`, `Function` or `Property`.
+For example, `Sub Push() Implements ILog.Write, ISink.Send` keeps `Push` as
+the caller. Property bodies keep their getter and setter owners. Only a
+type-level `Implements` clause adds interface relationships. Trailmark
+does not validate signature compatibility or infer interface dispatch.
+
 Unique same-container calls and explicit calls through known local modules or
 Shared methods resolve case-insensitively as `inferred`. Parameter/local shadows,
 overloads, unknown receivers, delegates, aliases, inheritance and cross-file

@@ -262,6 +262,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/languages.md", "Qt slots can resolve across C++ files in one directory"),
     ("docs/entrypoints.md", "Parentheses can group the registrar, signal, context or callback."),
     ("docs/entrypoints.md", "`&(Window::submit)` for a nonstatic member function."),
+    ("docs/languages.md", "`Sub Push() Implements ILog.Write, ISink.Send` keeps `Push`"),
+    ("docs/languages.md", "type-level `Implements` clause adds interface relationships"),
     ("docs/languages.md", "An axum, actix-web or warp builder"),
     ("docs/entrypoint-patterns.md", "At least one must come from the stub package"),
     ("docs/entrypoint-patterns.md", "Both packages must share the same nearest `go.mod`"),

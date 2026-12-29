@@ -11,6 +11,8 @@ the original attribution and license declaration remain in `grammar.js`.
 Trailmark retains the upstream grammar and corrects these source forms:
 
 - Class inheritance and implementation clauses follow the header terminator.
+- `Sub`, `Function` and `Property` headers can end in a member `Implements` list.
+  Each target includes an interface qualifier and a member name.
 - Generic type argument lists include their `(Of ...)` parentheses.
 - Generic type parameter declarations also include their `(Of ...)` parentheses.
 - Calls distinguish `(Of ...)` from value arguments and identifiers such as `offset`.

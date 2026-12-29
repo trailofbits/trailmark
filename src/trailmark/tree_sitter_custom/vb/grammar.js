@@ -7,6 +7,8 @@
 /// <reference types="tree-sitter-cli/dsl" />
 // @ts-check
 
+const escapedIdentifier = /\[(?:[^\]\r\n]+)\]/;
+
 // Tree-sitter grammar for Visual Basic .NET, based on the official VB.NET language specification.
 module.exports = grammar({
   name: 'vb',
@@ -203,6 +205,23 @@ module.exports = grammar({
     // "offset" begins a value parameter or argument even next to '('.
     _of: $ => token(ci('Of')),
 
+    // A member names individual interface members, never additional base types.
+    member_implements_clause: $ => seq(
+      // Without whitespace only an escaped identifier can follow the keyword.
+      choice(
+        seq(token(prec(1, seq(ci('Implements'), /[ \t\f\u00A0]+/))), $.interface_member_specifier),
+        seq(kw('Implements'), alias($._escaped_member_specifier, $.interface_member_specifier))
+      ),
+      repeat(seq(',', optional($._newline), $.interface_member_specifier))
+    ),
+    interface_member_specifier: $ => seq($.identifier, $._interface_member_tail),
+    _escaped_member_specifier: $ => seq(alias(escapedIdentifier, $.identifier), $._interface_member_tail),
+    _interface_member_tail: $ => seq(
+      optional($.type_argument_list), '.', optional($._newline),
+      repeat(seq($.identifier, optional($.type_argument_list), '.', optional($._newline))),
+      field('member', $.identifier)
+    ),
+
     // Generic type parameter definitions: e.g., (Of T As {Constraint})
     type_parameters: $ => seq(
       '(', $._of,
@@ -327,9 +346,19 @@ module.exports = grammar({
       field('modifiers', optional($.modifiers)),
       choice(kw('Sub'), kw('Function')),
       field('name', $.identifier),
-      optional($.type_parameters),
-      field('parameters', $.parameter_list),
-      optional(seq(kw('As'), field('return_type', $.type))),  // only for Function
+      choice(
+        seq(
+          optional($.type_parameters),
+          field('parameters', $.parameter_list),
+          optional(seq(kw('As'), field('return_type', $.type))),
+          optional(field('implements', $.member_implements_clause))
+        ),
+        // A non-generic parameterless implementation can omit the empty parameter list.
+        seq(
+          optional(seq(kw('As'), field('return_type', $.type))),
+          field('implements', $.member_implements_clause)
+        )
+      ),
       choice(
         // With body:
         seq($._terminator, repeat($.statement), kw('End'), choice(kw('Sub'), kw('Function')), $._terminator),
@@ -379,9 +408,14 @@ module.exports = grammar({
       optional($.as_clause),
       choice(
         // Auto-property or declaration without body:
-        seq(optional(seq('=', field('initializer', $.expression))), $._terminator),
+        seq(
+          optional(seq('=', field('initializer', $.expression))),
+          optional(field('implements', $.member_implements_clause)),
+          $._terminator
+        ),
         // Property with Get/Set accessors:
         seq(
+          optional(field('implements', $.member_implements_clause)),
           $._terminator,
           optional($.get_accessor),
           optional($.set_accessor),
@@ -988,7 +1022,7 @@ module.exports = grammar({
     // Identifiers (case-insensitive, including escaped [bracketed] identifiers and type-char suffix)
     identifier: $ => token(choice(
       // Escaped identifier in [] (can be a keyword inside)
-      /\[(?:[^\]\r\n]+)\]/,
+      escapedIdentifier,
       // Unescaped identifier (start with letter/underscore, followed by letters/digits/underscore, optionally with type character)
       /[A-Za-z_][A-Za-z_0-9]*[$%&@#!]?/   // allow type-declaration suffix in identifier (e.g., foo$, bar!)
     )),
