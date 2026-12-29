@@ -1946,6 +1946,7 @@ def test_zig_typed_local_navigation_contract() -> None:
         ("parser-coverage", "Union definitions and extensions link each member"),
         ("parser-coverage", "For SQL and PL/pgSQL functions and procedures"),
         ("parser-coverage", "looks through `ONLY` and recognizes `USING` sources"),
+        ("parser-coverage", "Each source follows the CTE scope of its own query"),
         ("parser-coverage", "A common table expression (CTE) can shadow"),
         ("parser-coverage", "SQL can recover grouped joins"),
         (

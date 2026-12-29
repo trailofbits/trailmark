@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.parse_work import parse_work
 from trailmark.models.edges import EdgeConfidence, EdgeKind
 from trailmark.parse import parse_file
 
@@ -74,7 +75,8 @@ def test_cte_visibility_in_quoted_routines(
         "CREATE TABLE app.items(id INT);\n"
         f"CREATE PROCEDURE run() LANGUAGE SQL AS {quote} {body}; {quote};\n"
     )
-    graph = parse_file(str(source), "sql")
+    # A closing dollar delimiter must not restart the token scan.
+    graph, _ = parse_work(source, language="sql", max_work=50_000)
     assert "cte:run" in graph.nodes
     assert [
         (e.source_id, e.target_id) for e in graph.edges if e.kind == EdgeKind.CORRESPONDS_TO

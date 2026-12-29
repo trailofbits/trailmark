@@ -274,10 +274,15 @@ escape strings and bodies split across adjacent literals. When the grammar
 already identifies relations, those edges retain their source locations.
 
 The routine scanner looks through `ONLY` and recognizes `USING` sources in
-`MERGE` and `DELETE`. Row locks, cursor positions, `DO UPDATE` actions,
-`IS DISTINCT FROM` operands and `SET work_mem FROM CURRENT` options do not
-introduce tables. A common table expression (CTE) can shadow an unqualified
-read within its query. In `WITH t AS (SELECT * FROM t) SELECT * FROM t`,
+`MERGE` and `DELETE`. It follows comma-separated sources in the `FROM` clause
+of `SELECT` and `UPDATE` and the `USING` clause of `DELETE`. Commas in
+expressions and function arguments do not introduce tables. Neither do
+row locks, cursor positions, `DO UPDATE` actions, `IS DISTINCT FROM` operands
+or `SET work_mem FROM CURRENT` options.
+
+A common table expression (CTE) can shadow an unqualified read.
+Each source follows the CTE scope of its own query, including in views
+and materialized views. In `WITH t AS (SELECT * FROM t) SELECT * FROM t`,
 only the inner read names the table. `WITH RECURSIVE` makes the CTE visible
 in its own definition. Schema-qualified reads and write targets still name
 relations. This check covers ordinary CTE lists and nested queries. It does

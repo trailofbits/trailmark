@@ -169,8 +169,10 @@ def _extract_declaration(
     if kind in {NodeKind.VIEW, NodeKind.FUNCTION, NodeKind.PROCEDURE}:
         # Prefer native relation locations. A routine declaration can be intact
         # even when its quoted body is opaque or missing from the syntax tree.
-        linked = _add_dependencies(node, unit_id, qualified, module_id, file_path, graph)
-        if routine_options is not None and (not linked or node.has_error):
+        linked, incomplete = _add_dependencies(
+            node, unit_id, qualified, module_id, file_path, graph
+        )
+        if routine_options is not None and (not linked or incomplete):
             _routine_dependencies(_routine_body(routine_options), unit_id, module_id, graph, linked)
 
 
@@ -227,14 +229,15 @@ def _add_dependencies(
     module_id: str,
     file_path: str,
     graph: CodeGraph,
-) -> set[str]:
+) -> tuple[set[str], bool]:
+    incomplete = node.has_error
     skipped_declaration = False
     seen: set[str] = set()
     children = _walk(node)
     # Recovery can consume the closing $$ as the end of an identifier. Let
     # the statement scanner check the delimiter before accepting those names.
     if node.has_error and any(c.type == "dollar_quote" and c.is_missing for c in children):
-        return seen
+        return seen, True
     ignored = set()
     if node.has_error or any(child.type == "cte" for child in children):
         ignored = _native_non_tables(node)
@@ -248,6 +251,10 @@ def _add_dependencies(
             skipped_declaration = True
             continue
         if not _is_relation_reference(child):
+            # The grammar can parse ONLY (name) as a function even in a
+            # clean list whose other tables have native source locations.
+            if reference[1].upper() == "ONLY":
+                incomplete = True
             continue
         target_id = _sql_reference_id(graph, module_id, *reference)
         if target_id == source_id or target_id in seen:
@@ -263,7 +270,7 @@ def _add_dependencies(
                 attributes=(("relationship", "sql_dependency"),),
             )
         )
-    return seen
+    return seen, incomplete
 
 
 def _is_relation_reference(node: Node) -> bool:
@@ -281,7 +288,9 @@ def _is_relation_reference(node: Node) -> bool:
             and any(child.type == "keyword_merge" for child in parent.named_children)
         )
     while parent is not None:
-        if parent.type == "invocation":
+        # A field qualifier in a nested SELECT does not name the enclosing
+        # FROM item. A real inner table reaches its own relation node first.
+        if parent.type in {"invocation", "subquery"}:
             return False
         if parent.type == "relation":
             return True
@@ -575,8 +584,8 @@ def _routine_body(body: list[_Token]) -> list[_Token]:
     return []
 
 
-def _cte_reads(body: list[_Token]) -> Iterator[tuple[int, int]]:
-    """Yield (FROM/JOIN/USING index, identifier offset) for local WITH references."""
+def _cte_reads(body: list[_Token], positions: set[int]) -> Iterator[tuple[int, int]]:
+    """Yield (relation marker, identifier offset) for local WITH references."""
     if not any(token.upper() == "WITH" for token, _, _ in body):
         return
     words = [word.upper() for word, _, _ in body]
@@ -625,15 +634,13 @@ def _cte_reads(body: list[_Token]) -> Iterator[tuple[int, int]]:
         for name, end in starts.get(index, ()):
             # A nested namesake must not shorten an outer binding.
             visible[name] = max(visible.get(name, 0), end)
-        if word not in {"FROM", "JOIN", "USING"} or (
-            word == "FROM" and index and words[index - 1] == "DELETE"
+        if (
+            index not in positions
+            or word in {"INTO", "UPDATE"}
+            or (word == "FROM" and index and words[index - 1] == "DELETE")
         ):
             continue
-        cursor = index + 1
-        if words[cursor] == "ONLY":
-            cursor += 1
-            if words[cursor : cursor + 1] == ["("]:
-                cursor += 1
+        cursor = _relation_start(body, index)
         if cursor < len(body) and words[cursor + 1 : cursor + 2] != ["."]:
             name, offset, _ = body[cursor]
             if visible.get(_identifier(name), 0) > index:
@@ -648,21 +655,38 @@ def _update_action(body: list[_Token], index: int) -> bool:
     )
 
 
+def _rows_from(body: list[_Token], index: int) -> bool:
+    return (
+        body[index][0].upper() == "ROWS"
+        and index + 1 < len(body)
+        and body[index + 1][0].upper() == "FROM"
+    )
+
+
 def _native_non_tables(node: Node) -> set[int]:
-    """Exclude local reads and misparsed lock operands at their exact byte offsets."""
+    """Exclude local reads and misparsed relation names at their exact byte offsets."""
     sites: set[int] = set()
     for clause in node.named_children:
-        if clause.type not in {"function_body", "procedure_body"}:
+        if clause.type not in {"function_body", "procedure_body", "create_query"}:
             continue
         # Scan inside a dollar literal, or across a BEGIN ATOMIC block. An
         # ERROR node can split a lock clause between separate statements.
-        start = next(
-            (n.end_byte for n in clause.named_children if n.type == "dollar_quote"),
-            clause.start_byte,
-        )
-        text = (clause.text or b"")[start - clause.start_byte :].decode("utf-8")
+        # Exclude both delimiters. Otherwise the lexer treats the closing tag
+        # as another opening tag and looks for its end beyond the body.
+        quotes = [n for n in clause.named_children if n.type == "dollar_quote"]
+        start = quotes[0].end_byte if quotes else clause.start_byte
+        end = quotes[-1].start_byte if len(quotes) > 1 else clause.end_byte
+        text = (clause.text or b"")[start - clause.start_byte : end - clause.start_byte].decode()
         body = list(_tokens(text))
-        offsets = {offset for _, offset in _cte_reads(body)}
+        positions = set(_relation_keywords(body))
+        offsets = {offset for _, offset in _cte_reads(body, positions)}
+        if node.has_error:
+            # Recovery can attach a second lock alias or window name to FROM.
+            for i, token in enumerate(body[:-1]):
+                if token[0] == "," and i not in positions:
+                    offsets.add(body[i + 1][1])
+                elif _rows_from(body, i):
+                    offsets.add(token[1])
         offsets.update(
             body[i + 1][1]
             for i, token in enumerate(body[:-1])
@@ -676,18 +700,30 @@ def _native_non_tables(node: Node) -> set[int]:
     return sites
 
 
-def _relation_operand(body: list[_Token], index: int) -> tuple[str | None, str] | None:
-    """Read a possible relation operand in a routine."""
+def _relation_start(body: list[_Token], index: int) -> int:
+    """Look through grouping parentheses and ONLY before a table name."""
     cursor = index + 1
-    modifier = body[cursor][0].upper()
-    if modifier == "LATERAL":
-        # A subquery is scanned separately. A function is not a relation edge.
-        return None
-    if modifier == "ONLY":
+    while cursor < len(body) and body[cursor][0] == "(":
+        cursor += 1
+    if cursor < len(body) and body[cursor][0].upper() == "ONLY":
         cursor += 1
         if cursor < len(body) and body[cursor][0] == "(":
             cursor += 1
+    return cursor
+
+
+def _relation_operand(body: list[_Token], index: int) -> tuple[str | None, str] | None:
+    """Read a possible relation operand in a routine."""
+    cursor = _relation_start(body, index)
     if cursor >= len(body) or not re.fullmatch(_IDENTIFIER, body[cursor][0]):
+        return None
+    word = body[cursor][0].upper()
+    # Subqueries are scanned separately. ROWS FROM introduces functions.
+    if (
+        word == "LATERAL"
+        or (body[index + 1][0] == "(" and word in {"SELECT", "WITH", "VALUES", "TABLE"})
+        or _rows_from(body, cursor)
+    ):
         return None
     schema, name = None, body[cursor][0]
     cursor += 1
@@ -703,31 +739,70 @@ def _relation_operand(body: list[_Token], index: int) -> tuple[str | None, str] 
     return schema, name
 
 
+_SOURCE_LIST_END = {
+    "WHERE",
+    "GROUP",
+    "HAVING",
+    "WINDOW",
+    "UNION",
+    "INTERSECT",
+    "EXCEPT",
+    "ORDER",
+    "LIMIT",
+    "OFFSET",
+    "FETCH",
+    "FOR",
+    "INTO",
+    "RETURNING",
+    "DO",
+    "SELECT",
+    "LOOP",
+}
+
+
 def _relation_keywords(body: list[_Token]) -> Iterator[int]:
-    """Yield positions where a statement can introduce a table reference."""
+    """Yield positions introducing relations, including source-list commas."""
     expressions: list[str] = []
     cursor_command = False
-    using_depth = None
+    sources: set[int] = set()
+    pending_using: dict[int, str] = {}
     for index, token in enumerate(body[:-1]):
         word = token[0].upper()
         previous = body[index - 1][0].upper() if index else ""
         if word == ";":
             cursor_command = False
-            using_depth = None
+            sources.clear()
+            pending_using.clear()
         elif word in {"FETCH", "MOVE"} and previous in {"", ";", "BEGIN", "THEN", "ELSE", "LOOP"}:
             cursor_command = True
-        elif word == "(":
+        elif word in {"(", "["}:
             expressions.append(previous)
-        elif word == ")" and expressions:
+        elif word in {")", "]"} and expressions:
+            sources.discard(len(expressions))
+            pending_using.pop(len(expressions), None)
             expressions.pop()
-        # USING introduces a source in MERGE and DELETE, but can also pass
-        # arguments to EXECUTE or give a list of columns in JOIN.
-        if (previous, word) in {("DELETE", "FROM"), ("MERGE", "INTO")}:
-            using_depth = len(expressions)
-        if word == "USING" and using_depth == len(expressions):
-            using_depth = None
+        depth = len(expressions)
+        # Each subquery has its own FROM list. Keep the outer one active
+        # across functions, expressions, aliases and parenthesized joins.
+        if word == "," and depth in sources:
             yield index
-        if word not in {"FROM", "JOIN", "UPDATE", "INTO"}:
+            continue
+        # An unreserved name such as loop may also be a table or alias.
+        if (
+            word in _SOURCE_LIST_END
+            and previous not in {".", "AS", ",", "FROM", "JOIN", "USING", "ONLY"}
+            and body[index + 1][0] != ","
+        ):
+            sources.discard(depth)
+        # DELETE accepts a list of USING sources. MERGE takes a single source.
+        # Neither a JOIN column list nor EXECUTE arguments introduce tables.
+        if (previous, word) in {("DELETE", "FROM"), ("MERGE", "INTO")}:
+            pending_using[depth] = previous
+        if word == "USING" and depth in pending_using:
+            if pending_using.pop(depth) == "DELETE":
+                sources.add(depth)
+            yield index
+        if word not in {"FROM", "JOIN", "UPDATE", "INTO"} or previous in {".", "AS"}:
             continue
         # SELECT INTO names local variables. EXTRACT and similar expressions
         # use FROM to introduce a value, not a relation.
@@ -745,6 +820,8 @@ def _relation_keywords(body: list[_Token]) -> Iterator[int]:
                 before = [t[0].upper() for t in body[max(0, index - 3) : index - 1]]
                 if before[-1:] == ["IS"] or before == ["IS", "NOT"]:
                     continue
+            if previous != "DELETE":
+                sources.add(depth)
         yield index
 
 
@@ -753,8 +830,9 @@ def _routine_dependencies(
 ) -> None:
     if seen is None:
         seen = set()
-    local_reads = {i for i, _ in _cte_reads(body)}
-    for index in _relation_keywords(body):
+    positions = list(_relation_keywords(body))
+    local_reads = {i for i, _ in _cte_reads(body, set(positions))}
+    for index in positions:
         if index in local_reads:
             continue
         operand = _relation_operand(body, index)
