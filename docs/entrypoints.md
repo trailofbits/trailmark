@@ -309,8 +309,9 @@ whether a route is mounted or a server starts.
   `@MutationMapping` and `@SubscriptionMapping`. Kafka, RabbitMQ, JMS and
   SQS listeners receive `third_party`, `semi_trusted_external`, `medium`.
   A `@RabbitHandler` method needs `@RabbitListener` on its declaring class.
-  Android lifecycle callbacks require a recognized component base or an
-  activity class name.
+  [Android callbacks](entrypoint-patterns.md#android-component-callbacks)
+  use the direct component base and parameter types. A class name ending
+  in `Activity` can still match by convention when the base is unknown.
   Trailmark does not check the manifest. Ktor requires a routing import
   and a trailing verb lambda inside `routing` or a `Route` or `Routing`
   extension. Nested `route` and imported Ktor `authenticate` blocks qualify.

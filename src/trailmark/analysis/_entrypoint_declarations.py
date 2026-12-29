@@ -149,6 +149,7 @@ class DeclarationCache:
     ) -> None:
         self._files: dict[str, dict[tuple[int, int], Node]] = {}
         self._imports: dict[str, dict[str, str | None]] = {}
+        self._type_bindings: dict[str, dict[str, str | None]] = {}
         self._wildcards: dict[str, set[str]] = {}
         self._exports: dict[str, _ModuleExports] = {}
         self._roots: dict[str, Node] = {}
@@ -254,6 +255,26 @@ class DeclarationCache:
         if path not in self._files:
             self._load(path)
         return self._imports.get(path, {})
+
+    def jvm_type_bindings(self, path: str) -> Mapping[str, str | None]:
+        """Keep same-file top-level types from matching a platform type by spelling."""
+        if path not in self._type_bindings:
+            imports = dict(self.jvm_imports(path))
+            root = self.syntax_root(path)
+            if root is not None:
+                for declaration in root.named_children:
+                    if declaration.type not in _JAVA_TYPES and declaration.type not in {
+                        "record_declaration",
+                        "object_declaration",
+                        "type_alias",
+                    }:
+                        continue
+                    for name in declaration.named_children:
+                        if name.type in {"identifier", "type_identifier"}:
+                            imports.setdefault(_text(name), None)
+                            break
+            self._type_bindings[path] = imports
+        return self._type_bindings[path]
 
     def jvm_annotations(self, unit: CodeUnit) -> list[str]:
         """Resolve explicit JVM imports and keep bare names for convention matching."""
