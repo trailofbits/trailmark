@@ -28,7 +28,7 @@ header handling, and cross-file linking are in [Graph model](graph-model.md).
 | Solidity | `.sol` | `solidity` | contracts, interfaces, libraries, functions, modifiers, structs, enums, state variables |
 | Aiken | `.ak` | `aiken` | validators, handlers, helper functions, custom types, imports, direct and pipeline calls |
 | Cairo | `.cairo` | `cairo` | functions, traits, structs, enums, impl blocks, StarkNet contracts |
-| Circom | `.circom` | `circom` | templates, functions, signals, components |
+| Circom | `.circom` | `circom` | templates, functions, signals, buses, components |
 | Haskell | `.hs` | `haskell` | functions, data types, type classes, instances |
 | Lean 4 | `.lean` | `lean` | definitions, theorems, namespaces, structures, classes, inductive types, imports, term applications, explicit symbol and typed field references |
 | Dafny | `.dfy` | `dafny` | modules, classes, datatypes, functions, methods, lemmas, contracts and explicit references |

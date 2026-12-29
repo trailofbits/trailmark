@@ -1009,21 +1009,29 @@ def test_rego_else_and_head_calls_stay_with_clause() -> None:
 
 
 @pytest.mark.mutation_fast
-@pytest.mark.parametrize(
-    "language,path",
-    [
-        ("move", "move/address_block/address.move"),
-        ("circom", "circom/buses/circuit.circom"),
-    ],
-)
-def test_unsupported_syntax_reports_diagnostics_and_strict_rejects(
-    language: str, path: str
-) -> None:
-    graph = parse_file(str(FIXTURES / path), language)
+def test_move_address_block_reports_diagnostics_and_strict_rejects() -> None:
+    path = str(FIXTURES / "move/address_block/address.move")
+    graph = parse_file(path, "move")
     assert graph.parse_diagnostics
     assert all(d.location.start_line > 0 and d.message for d in graph.parse_diagnostics)
     with pytest.raises(ValueError, match="diagnostic"):
-        parse_file(str(FIXTURES / path), language, strict=True)
+        parse_file(path, "move", strict=True)
+
+
+@pytest.mark.mutation_fast
+def test_circom_bus_ports_are_type_references() -> None:
+    path = FIXTURES / "circom/buses/circuit.circom"
+    graph = parse_file(str(path), "circom", strict=True)
+    assert graph.nodes["circuit:Point"].kind == NodeKind.STRUCT
+    assert _calls(graph, "circuit:CopyPoint") == []
+    assert _calls(graph, "circuit:main") == ["circuit:CopyPoint"]
+    ports = [edge for edge in graph.edges if edge.kind == EdgeKind.TYPE_USES]
+    assert [(e.source_id, e.target_id) for e in ports] == [
+        ("circuit:CopyPoint", "circuit:Point")
+    ] * 2
+    assert [dict(e.attributes)["circom_bus_role"] for e in ports] == ["input", "output"]
+    assert [dict(e.attributes)["circom_bus_fields"] for e in ports] == ["in", "out"]
+    assert [e.location.start_line for e in ports if e.location] == [7, 8]
 
 
 @pytest.mark.mutation_fast

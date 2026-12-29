@@ -568,7 +568,16 @@ Call linking follows literal include paths and their transitive closure.
 Same-file calls retain certain confidence; cross-file include bindings are
 inferred. Ambiguous included template/function names remain unresolved. Main-component
 arguments retain nested calls; anonymous-component `_` discard syntax is supported.
-Circom 2.2 bus declarations remain unsupported and produce diagnostics.
+
+Circom 2.2 buses appear as `struct` nodes with `circom_bus` set to true.
+For example, `input Point(width()) a, b;` adds a `type_uses` edge from
+the owning template to the visible bus `Point` and a call to `width`.
+The edge spans the type expression and records `circom_bus_role` (input,
+output or intermediate) and `circom_bus_fields` (the declared names).
+Each declaration group keeps its own edge. Bus fields can refer to other
+buses. Lookup follows the same includes as calls. Missing, ambiguous and
+non-bus declarations do not supply a type target. The parser does not
+enforce the compiler version, type-check signals or expand arrays.
 
 Move uses the bundled Move grammar pinned to MystenLabs/sui commit
 `f3fd7754ebe506e2a8b1cb4e0ddb45be3e5eb6c1`, with small syntax additions recorded in

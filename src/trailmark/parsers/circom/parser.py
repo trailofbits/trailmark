@@ -30,6 +30,7 @@ from trailmark.parsers._common import (
     planned_source,
 )
 from trailmark.parsers._evidence import collect_source_evidence
+from trailmark.parsers._simple import descendants, first_child_type
 
 _BRANCH_NODE_TYPES = frozenset(
     {
@@ -97,8 +98,8 @@ def _visit_top_level(
     graph: CodeGraph,
 ) -> None:
     """Dispatch a single top-level node."""
-    if child.type == "template_definition":
-        _extract_template(child, file_path, module_id, graph)
+    if child.type in {"template_definition", "bus_definition"}:
+        _extract_container(child, file_path, module_id, graph)
     elif child.type == "function_definition":
         _extract_function(child, file_path, module_id, graph)
     elif child.type == "main_component_definition":
@@ -107,18 +108,19 @@ def _visit_top_level(
         _extract_include(child, file_path, module_id, graph)
 
 
-def _extract_template(
+def _extract_container(
     node: Node,
     file_path: str,
     module_id: str,
     graph: CodeGraph,
 ) -> None:
-    """Extract a template definition."""
+    """Extract a template or a bus, keeping header parameters separate from fields."""
     name_node = node.child_by_field_name("name")
     if name_node is None:
         return
-    tmpl_name = node_text(name_node).strip()
-    tmpl_id = f"{module_id}:{tmpl_name}"
+    name = node_text(name_node).strip()
+    owner = f"{module_id}:{name}"
+    bus = node.type == "bus_definition"
 
     params = _extract_parameters(node)
     body = node.child_by_field_name("body")
@@ -127,18 +129,49 @@ def _extract_template(
     docstring = _extract_docstring(node)
 
     unit = CodeUnit(
-        id=tmpl_id,
-        name=tmpl_name,
-        kind=NodeKind.TEMPLATE,
+        id=owner,
+        name=name,
+        kind=NodeKind.STRUCT if bus else NodeKind.TEMPLATE,
         location=make_location(node, file_path),
         parameters=tuple(params),
         cyclomatic_complexity=complexity,
         branches=tuple(branches),
         docstring=docstring,
+        attributes=(("circom_bus", True),) if bus else (),
     )
-    graph.nodes[tmpl_id] = unit
-    add_contains_edge(graph, module_id, tmpl_id)
-    _add_call_edges(calls, tmpl_id, module_id, file_path, graph)
+    graph.nodes[owner] = unit
+    add_contains_edge(graph, module_id, owner)
+    _add_call_edges(calls, owner, module_id, file_path, graph)
+    if body:
+        _add_bus_references(body, owner, module_id, file_path, graph)
+
+
+def _add_bus_references(
+    body: Node, owner: str, module: str, file_path: str, graph: CodeGraph
+) -> None:
+    """Retain the type site for each group of signals pending include resolution."""
+    for decl in descendants(body):
+        if decl.type != "bus_declaration_statement" or decl.has_error:
+            continue
+        ty = decl.child_by_field_name("type")
+        name = ty.child_by_field_name("name") if ty else None
+        if ty is None or name is None:
+            continue
+        visibility = first_child_type(decl, {"signal_visibility"})
+        fields = ",".join(node_text(n) for n in decl.children_by_field_name("name"))
+        graph.edges.append(
+            CodeEdge(
+                owner,
+                f"{module}:{node_text(name)}",
+                EdgeKind.TYPE_USES,
+                location=make_location(ty, file_path),
+                attributes=(
+                    ("type_name", node_text(name)),
+                    ("circom_bus_role", node_text(visibility) if visibility else "intermediate"),
+                    ("circom_bus_fields", fields),
+                ),
+            )
+        )
 
 
 def _extract_function(
@@ -323,7 +356,7 @@ def _add_call_edges(
 
 
 def _link_includes(graph: CodeGraph) -> None:
-    """Resolve calls through the transitive closure of inspected include edges."""
+    """Resolve calls and bus types through the closure of inspected include edges."""
     includes: dict[str, set[str]] = {}
     owners: dict[str, str] = {}
     symbols: dict[tuple[str, str], list[str]] = {}
@@ -335,10 +368,14 @@ def _link_includes(graph: CodeGraph) -> None:
             # Duplicate declarations can share an ID but have separate
             # containment edges. Count them before choosing a unique target.
             unit = graph.nodes[edge.target_id]
-            if unit.kind in {NodeKind.TEMPLATE, NodeKind.FUNCTION}:
+            if unit.kind in {NodeKind.TEMPLATE, NodeKind.FUNCTION, NodeKind.STRUCT}:
                 symbols.setdefault((edge.source_id, unit.name), []).append(unit.id)
     visible = {module: _include_closure(module, includes) for module in includes}
-    graph.edges[:] = [_include_edge(e, owners, visible, symbols) for e in graph.edges]
+    graph.edges[:] = [
+        linked
+        for edge in graph.edges
+        if (linked := _include_edge(edge, owners, visible, symbols, graph)) is not None
+    ]
 
 
 def _include_closure(path: str, includes: dict[str, set[str]]) -> set[str]:
@@ -356,8 +393,12 @@ def _include_edge(
     owners: dict[str, str],
     visible: dict[str, set[str]],
     symbols: dict[tuple[str, str], list[str]],
-) -> CodeEdge:
-    if edge.kind != EdgeKind.CALLS or not dict(edge.attributes).get("circom_dependency"):
+    graph: CodeGraph,
+) -> CodeEdge | None:
+    bus = edge.kind == EdgeKind.TYPE_USES and "circom_bus_role" in dict(edge.attributes)
+    if not bus and (
+        edge.kind != EdgeKind.CALLS or not dict(edge.attributes).get("circom_dependency")
+    ):
         return edge
     path = owners[edge.source_id]
     raw = dict(edge.attributes).get("raw_target", edge.target_id)
@@ -370,7 +411,10 @@ def _include_edge(
     if len(candidates) == 1:
         target = candidates[0]
         confidence = EdgeConfidence.CERTAIN if owners[target] == path else EdgeConfidence.INFERRED
-        return replace(edge, target_id=target, confidence=confidence)
+        if (graph.nodes[target].kind == NodeKind.STRUCT) == bus:
+            return replace(edge, target_id=target, confidence=confidence)
+    if bus:
+        return None
     if candidates:
         return replace(
             edge,
