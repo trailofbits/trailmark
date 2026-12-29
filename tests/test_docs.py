@@ -200,6 +200,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/entrypoints.md", "`libuv.stream` rule checks the third argument"),
     ("docs/entrypoints.md", "`qt.connect` matches selected Qt input signals"),
     ("docs/languages.md", "Qt slots can resolve across C++ files in one directory"),
+    ("docs/languages.md", "`Sub Push() Implements ILog.Write, ISink.Send` keeps `Push`"),
+    ("docs/languages.md", "type-level `Implements` clause adds interface relationships"),
     ("docs/languages.md", "An axum, actix-web or warp builder"),
     ("docs/entrypoint-patterns.md", "At least one must come from the stub package"),
     ("docs/entrypoint-patterns.md", "Both packages must share the same nearest `go.mod`"),
