@@ -1572,6 +1572,8 @@ def test_round5_binding_contracts(marker: str) -> None:
         "different fixed positional arities",
         "message such as `[Box read]` can link to `Box.+read` with inferred confidence",
         "distinguish `send::` from `send:`",
+        "parameters introduced by a same-file macro also hide class names inside nested blocks",
+        "the expanded name owns the calls and captured blocks",
         "as a class message in `.m` and an ivar message in `.mm`",
         "imported or included with quotes before the send",
         "conflicting superclass declarations stay unresolved",

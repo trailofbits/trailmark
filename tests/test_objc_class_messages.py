@@ -349,3 +349,113 @@ def test_signature_or_category_cannot_disambiguate_inherited_method(
     graph = parse_file(str(path), "objc", strict=True)
     (unique,) = _sends(graph, "Members:run")
     assert unique.target_id == "Members:Child.+read"
+
+
+@pytest.mark.parametrize("extension", ["m", "mm"])
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "#define ARGS id PARAM\nint local(ARGS)",
+        "#define MAKE(n) int n(id PARAM)\nMAKE(local)",
+        "#define ENTRY int local(id PARAM)\nENTRY",
+    ],
+    ids=["parameters", "wrapper", "signature"],
+)
+def test_expanded_parameters_shadow_class_receivers_in_captured_blocks(
+    tmp_path: Path, extension: str, declaration: str
+) -> None:
+    path = tmp_path / f"Case.{extension}"
+    body = """ {
+    int (^read)(void) = ^{ return [Box read]; };
+    return [Box read];
+}
+int global(id value) { return [Box read]; }
+"""
+    for name in ("Box", "other"):
+        path.write_text(_BOX + declaration.replace("PARAM", name) + body)
+        graph = parse_file(str(path), "objc")
+        expected = ["missing_syntax"] if "ENTRY" in declaration else []
+        assert [d.kind for d in graph.parse_diagnostics] == expected
+        local = graph.nodes["Case:local"]
+        assert [p.name for p in local.parameters] == [name]
+        (sibling,) = _sends(graph, "Case:global")
+        assert sibling.target_id == "Case:Box.+read"
+        engine = QueryEngine.from_graph(graph)
+        for owner, line in (("Case:local", 12), ("Case:local.$block@11_24", 11)):
+            (send,) = _sends(graph, owner)
+            (site,) = [s for s in engine.call_sites(owner) if s["syntax"] == "[Box read]"]
+            assert site["caller_id"] == owner
+            assert site["location"]["start_line"] == line
+            if name == "Box":
+                _unresolved(graph, send)
+                assert not engine.paths_between(owner, "Case:Box.+read")
+            else:
+                assert send.target_id == "Case:Box.+read"
+                assert send.confidence == EdgeConfidence.INFERRED
+
+
+@pytest.mark.parametrize("extension", ["m", "mm"])
+@pytest.mark.parametrize(
+    "spelling,expanded", [("before_##n", "before_local"), ("actual", "actual")]
+)
+def test_renamed_wrapper_owns_the_send_and_its_captured_block(
+    tmp_path: Path, extension: str, spelling: str, expanded: str
+) -> None:
+    path = tmp_path / f"Case.{extension}"
+    owner = f"Case:{expanded}"
+    for parameter, storage in (("Box", "static "), ("other", "")):
+        path.write_text(
+            _BOX
+            + f"#define MAKE(n) {storage}int {spelling}(id {parameter})\n"
+            + """MAKE(local) {
+    int (^read)(void) = ^{ return [Box read]; };
+    return [Box read];
+}
+"""
+            + f"int caller(id value) {{ return {expanded}(value); }}\n"
+        )
+        graph = parse_file(str(path), "objc", strict=True)
+        assert "Case:local" not in graph.nodes
+        function = graph.nodes[owner]
+        assert [p.name for p in function.parameters] == [parameter]
+        assert function.return_type is not None and function.return_type.name == "int"
+        attributes = dict(function.attributes)
+        assert attributes["macro_wrapper"] == "MAKE"
+        assert attributes["source_alias"] == "local"
+        assert attributes["expansion_alias"] == expanded
+        assert attributes.get("internal_linkage", False) is bool(storage)
+        (call,) = [
+            e for e in graph.edges if e.kind == EdgeKind.CALLS and e.source_id == "Case:caller"
+        ]
+        assert call.target_id == owner
+        for source in (owner, f"{owner}.$block@11_24"):
+            (send,) = _sends(graph, source)
+            if parameter == "Box":
+                _unresolved(graph, send)
+            else:
+                assert send.target_id == "Case:Box.+read"
+
+
+def test_parameter_macro_only_shadows_after_its_definition(tmp_path: Path) -> None:
+    path = tmp_path / "Order.m"
+    path.write_text(
+        _BOX
+        + """typedef id ARGS;
+int before(ARGS) { return [Box read]; }
+#define ARGS id Box
+int after(ARGS) {
+    int (^read)(void) = ^{
+        int (^inner)(void) = ^{ return [Box read]; };
+        return inner();
+    };
+    return read();
+}
+"""
+    )
+    graph = parse_file(str(path), "objc", strict=True)
+    (early,) = _sends(graph, "Order:before")
+    assert early.target_id == "Order:Box.+read"
+    assert not graph.nodes["Order:before"].parameters
+    assert [p.name for p in graph.nodes["Order:after"].parameters] == ["Box"]
+    (captured,) = _sends(graph, "Order:after.$block@13_24.$block@14_29")
+    _unresolved(graph, captured)

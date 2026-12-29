@@ -540,9 +540,19 @@ The class name must appear in an earlier declaration or implementation in
 the file or a local header directly imported or included with quotes before
 the send. An `@class` declaration introduces a name. Trailmark still needs
 an inspected method and prefers a unique body over an interface signature.
-A local value or parameter named `Box` blocks this lookup. In an instance method
-with an ivar named `Box`, Clang treats `[Box read]` as a class message in
-`.m` and an ivar message in `.mm`. Trailmark preserves this distinction when
+A local value or parameter named `Box` blocks this lookup. In a C function,
+parameters introduced by a same-file macro also hide class names inside
+nested blocks. Trailmark recognizes a whole parameter list such as
+`#define ARGS id Box` in `int local(ARGS)` and single-argument declaration
+wrappers such as `#define MAKE(n) int n(id Box)`. If the wrapper renames
+the function, the expanded name owns the calls and captured blocks. The
+`macro_wrapper`, `source_alias`, and `expansion_alias` attributes record
+both spellings. Header-only definitions and unsupported expansions still
+require preprocessing.
+
+In an instance method with an ivar named `Box`, Clang treats `[Box read]`
+as a class message in `.m` and an ivar message in `.mm`. Trailmark preserves
+this distinction when
 it sees the ivar declaration. An inherited selector alone, competing category
 implementations and conflicting superclass declarations stay unresolved.
 
