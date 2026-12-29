@@ -216,6 +216,76 @@ def test_sibling_validator_handlers_stay_distinct(tmp_path: Path) -> None:
 
 
 @pytest.mark.mutation_fast
+def test_handler_names_require_a_validator_qualifier(tmp_path: Path) -> None:
+    source = """use cardano/address.{Credential}
+use cardano/assets.{PolicyId}
+use cardano/transaction.{Transaction}
+fn mint(n: Int) -> Bool { n > 0 }
+validator payment {
+  mint(n: Int, _p: PolicyId, _tx: Transaction) { mint(n) }
+  withdraw(n: Int, _c: Credential, _tx: Transaction) { n |> mint }
+  else(_) { mint(1) }
+}
+pub fn invoke(n: Int, p: PolicyId, tx: Transaction) -> Bool { payment.mint(n, p, tx) }
+"""
+    path = _source(tmp_path, source)
+    for imported in (False, True):
+        if imported:
+            # Moving the helper into a library changes only the bare calls.
+            (tmp_path / "numeric.ak").write_text("pub fn mint(n: Int) -> Bool { n > 0 }\n")
+            path.write_text(
+                source.replace("fn mint(n: Int) -> Bool { n > 0 }", "use numeric.{mint}")
+            )
+        graph = parse_directory(str(tmp_path), language="aiken", strict=True)
+        engine = QueryEngine.from_directory(str(tmp_path), language="aiken")
+        target = "numeric:mint" if imported else "sample:mint"
+        confidence = EdgeConfidence.INFERRED if imported else EdgeConfidence.CERTAIN
+        assert [
+            (e.source_id, e.target_id, e.confidence, e.location.start_line)
+            for e in graph.edges
+            if e.kind == EdgeKind.CALLS and e.location
+        ] == [
+            ("sample:payment.mint", target, confidence, 6),
+            ("sample:payment.withdraw", target, confidence, 7),
+            ("sample:payment.else", target, confidence, 8),
+            ("sample:invoke", "sample:payment.mint", EdgeConfidence.CERTAIN, 10),
+        ]
+        (site,) = engine.call_sites("sample:payment.mint")
+        assert site["syntax"] == "mint(n)"
+        assert site["bindings"] == [{"target_id": target, "confidence": confidence.value}]
+        assert {row["node_id"] for row in engine.attack_surface()} == {
+            "sample:payment.mint",
+            "sample:payment.withdraw",
+            "sample:payment.else",
+        }
+
+
+@pytest.mark.mutation_fast
+def test_handler_spelling_cannot_resolve_unknown_or_shadowed_calls(tmp_path: Path) -> None:
+    _source(
+        tmp_path,
+        """fn spend(n: Int) -> Bool { n > 0 }
+validator payment {
+  mint(n, p, t) { mint(n, p, t) }
+  spend(_d, n, _ref, _tx) {
+    let spend = fn(i) { i < 0 }
+    spend(n)
+  }
+}
+""",
+    )
+    graph = parse_directory(str(tmp_path), language="aiken", strict=True)
+    calls = [
+        edge
+        for edge in graph.edges
+        if edge.kind == EdgeKind.CALLS and not dict(edge.attributes).get("deferred")
+    ]
+    assert [edge.source_id for edge in calls] == ["sample:payment.mint", "sample:payment.spend"]
+    assert all(edge.confidence == EdgeConfidence.UNCERTAIN for edge in calls)
+    assert all(graph.nodes[edge.target_id].kind == NodeKind.PROXY for edge in calls)
+
+
+@pytest.mark.mutation_fast
 def test_parse_errors_warn(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     path = tmp_path / "broken.ak"
     path.write_text("validator broken { spend(")
