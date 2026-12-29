@@ -41,6 +41,7 @@ from trailmark.analysis._native_callbacks import detect_native_callbacks
 from trailmark.analysis._python_decorators import DecoratorFact, python_decorators
 from trailmark.analysis._python_php_entrypoints import detect_python_php_entrypoints
 from trailmark.analysis._script_handlers import detect_script_handlers
+from trailmark.analysis._script_hooks import SCRIPT_HOOK_SUFFIXES, record_script_hooks
 from trailmark.analysis._startup import is_main, is_script_entry, selected_mains
 from trailmark.analysis._swift_handlers import detect_swift_handlers
 from trailmark.models._parsing import CDeclarationIndex
@@ -326,6 +327,8 @@ def _detect_framework_entrypoints(
         result.update(detect_swift_handlers(graph, cache.declarations))
     if extensions & {".jl", ".r", ".pl", ".pm", ".ps1", ".psm1"}:
         result.update(detect_script_handlers(graph, cache.declarations))
+    if extensions & SCRIPT_HOOK_SUFFIXES:
+        record_script_hooks(graph, cache.declarations)
     _annotate_overridden_solidity_entrypoints(graph, result)
     _record_python_decorators(graph, cache)
     return result

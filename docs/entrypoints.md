@@ -298,6 +298,32 @@ whether a route is mounted or a server starts.
   import. A `Handler.*` module using the project prelude `Import` must
   also declare a `Handler` result.
 
+### Script lifecycle hooks
+
+Lifecycle evidence adds no entrypoint tags or call edges. Use
+`entrypoint_candidates()` to review untagged callbacks and
+`entrypoint_evidence()` to include callbacks that other rules already tag.
+The source span covers the registration or block. A resolved binding
+identifies a declaration in the graph. Execution still depends on the runtime.
+
+- `php.register_shutdown_function` checks the global registrar, including
+  imported aliases and namespace fallback. It binds the first callback
+  argument to a function, closure or public static method. First-class and
+  partial expressions that acquire the registrar do not register a callback.
+- `bash.trap_exit` follows the last direct, foreground `EXIT` or `0` trap
+  with a single literal command name. A reset clears it. A unique local
+  function can bind even when defined later. Expansions, sourced scripts
+  and aliases can prevent a match. A later trap can replace the handler.
+- `ruby.at_exit` recognizes a top-level block on `at_exit` or `Kernel.at_exit`.
+  It records direct calls to unique local methods in the block. The file
+  module owns the registration. Receiver dispatch remains uncertain.
+- `perl.BEGIN` records a top-level `sub BEGIN` or direct calls in a `BEGIN`
+  block to local subroutines already compiled at that point. Ruby and Perl
+  blocks without a bound target retain their source sites.
+- `r.onLoad` records a direct, two-parameter `.onLoad` declaration with
+  unresolved `package_context` and `namespace_loading`. Sourcing a file alone
+  does not establish that R loads it as part of a package namespace.
+
 ### Startup and callback limits
 
 A matching interpreter shebang marks the outer script body in Bash, Julia,

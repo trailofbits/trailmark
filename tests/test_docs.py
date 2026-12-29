@@ -1207,6 +1207,24 @@ def test_entrypoint_coverage_lists_every_frontend() -> None:
     assert sorted(languages) == sorted(row[0] for row in _language_rows())
 
 
+def test_script_hooks_retain_runtime_uncertainty() -> None:
+    section = (
+        _flat("docs/entrypoints.md")
+        .split("### Script lifecycle hooks", 1)[1]
+        .split("### Startup and callback limits", 1)[0]
+    )
+    assert "Lifecycle evidence adds no entrypoint tags or call edges" in section
+    for rule in (
+        "php.register_shutdown_function",
+        "bash.trap_exit",
+        "ruby.at_exit",
+        "perl.BEGIN",
+        "r.onLoad",
+    ):
+        assert f"`{rule}`" in section
+    assert "unresolved `package_context` and `namespace_loading`" in section
+
+
 def test_language_extensions_match_registry() -> None:
     for _name, extensions, key, _extracts in _language_rows():
         documented = {item.strip().strip("`") for item in extensions.split(",")}
