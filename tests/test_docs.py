@@ -261,6 +261,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/parser-coverage.md", "C++ also retains literal namespaces"),
     ("docs/languages.md", "File includes resolve by their exact path"),
     ("docs/languages.md", "Dafny uses Dafny 4 function syntax"),
+    ("docs/entrypoints.md", "A marked method takes precedence over `Main`"),
+    ("docs/entrypoints.md", "`{:main false}` also marks a method"),
     ("docs/languages.md", "`{:trigger ...}` expressions record proof references"),
     ("docs/languages.md", "Quantifier patterns (`{:pattern ...}`) record proof references"),
     ("docs/languages.md", "Unavailable program callees retain"),

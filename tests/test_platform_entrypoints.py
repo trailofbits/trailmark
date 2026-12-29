@@ -33,7 +33,7 @@ def _engine(tmp_path: Path, filename: str, source: str) -> QueryEngine:
         ("app.cs", "class C { static void Main() {} }", "C.Main"),
         ("app.cs", "class C { static int Main(System.String[] args) => 0; }", "C.Main"),
         ("app.dfy", "method Main() {} ghost method Fake() {}", "Main"),
-        ("app.dfy", "method {:main} Start() {} method {:main false} Main() {}", "Start"),
+        ("app.dfy", "method {:main} Start() {} method Main() {}", "Start"),
         ("app.ps1", "function MAIN { return 1 }", "MAIN"),
         ("app.fst", "module App\nlet main () : Tot unit = ()", "App.main"),
         ("app.mlw", "module App\nlet main () = ()\nend", "App.main"),

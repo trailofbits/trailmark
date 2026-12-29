@@ -140,7 +140,7 @@ registration evidence and remaining gaps separately.
 | Circom | Synthetic `main` for `component main`, tagged `user_input`, `untrusted_external`, `high` |
 | Haskell | Top-level `main`, typed Servant servers and Yesod verb handlers such as `getUsersR` |
 | Lean 4 | Public root `main` definitions and explicit `@[export symbol]` functions |
-| Dafny | Executable `Main` methods and methods marked `{:main}`. Ghost methods and `{:main false}` are excluded |
+| Dafny | A unique executable method marked `{:main}`, or a unique `Main` when no method is marked |
 | F* | Executable `main` implementations. Signatures, assumptions and proof declarations are excluded |
 | Rocq/Coq | Specification declarations have no automatic runtime entrypoints |
 | WhyML | Executable `main` program bindings. Ghost bindings and signatures are excluded |
@@ -342,6 +342,24 @@ It does not prove protocol conformance.
 
 See [entrypoint patterns](entrypoint-patterns.md) for example syntax and
 proposed extensions. Use the override file for project-specific conventions.
+
+### Dafny startup
+
+Trailmark follows the [Dafny selection order](https://dafny.org/latest/DafnyRef/DafnyRef#sec-compilation)
+within each inspected program. Each root file and its transitive `include`
+directives form a program. A marked method takes precedence over `Main`.
+The [Dafny 4.11 compiler](https://github.com/dafny-lang/dafny/blob/v4.11.0/Source/DafnyCore/Backends/SinglePassCodeGenerator/SinglePassCodeGenerator.cs#L1772)
+checks for the attribute's presence, so `{:main false}` also marks a method.
+Abstract modules are skipped. Competing methods at the winning priority or
+an invalid chosen method leave the program without a startup tag.
+
+The check excludes ghost methods, generic methods, non-ghost outputs and
+incompatible built-in argument types. It allows one `seq<string>` input
+and ignores ghost formals. For unmarked methods it also excludes `requires`
+and `modifies`. Instance methods in classes with constructors are ineligible.
+Named input types can be aliases. Resolving them, checking type initialization,
+grouping unrelated files named on a command line and applying compiler
+overrides still require the build configuration or compiler.
 
 ### JavaScript and TypeScript
 
