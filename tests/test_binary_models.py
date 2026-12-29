@@ -13,7 +13,11 @@ import pytest
 from trailmark.analysis.native_binary import _restore_functions, tools
 from trailmark.analysis.native_binary.decoder import _tail_calls
 from trailmark.analysis.native_binary.formats import Function, Image, Span, Target
-from trailmark.analysis.native_binary.mapping import SourceResolver
+from trailmark.analysis.native_binary.mapping import (
+    ExplicitMapping,
+    SourceResolver,
+    explicit_mappings,
+)
 from trailmark.analysis.native_binary.tools import (
     branch_target,
     call_target,
@@ -340,6 +344,28 @@ def evidence() -> CodeGraph:
         binary_ranges={row.id: row},
         binary_source_mappings={first.id: first, second.id: second},
     )
+
+
+def _mapping_file(tmp_path: Path, index: object) -> str:
+    mapping = tmp_path / "mapping.json"
+    row = {"source_node_id": "a:helper", "start": "0x1000", "end": "0x1004", "slice_index": index}
+    mapping.write_text(json.dumps({"sha256": "a" * 64, "mappings": [row]}))
+    return str(mapping)
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("index", [None, 0, 1])
+def test_explicit_mapping_preserves_slice_index(tmp_path: Path, index: int | None) -> None:
+    assert explicit_mappings(_mapping_file(tmp_path, index), "a" * 64, evidence()) == [
+        ExplicitMapping("a:helper", BinarySelection(0x1000, 0x1004, "va"), index)
+    ]
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("index", [-1, False, True, "0", 0.5])
+def test_explicit_mapping_rejects_invalid_slice_indices(tmp_path: Path, index: object) -> None:
+    with pytest.raises(ValueError, match="slice_index must be a nonnegative integer"):
+        explicit_mappings(_mapping_file(tmp_path, index), "a" * 64, evidence())
 
 
 @pytest.mark.mutation_fast

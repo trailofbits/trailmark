@@ -7,7 +7,7 @@ import subprocess
 import sys
 from io import StringIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import pytest
 
@@ -48,6 +48,86 @@ def _write_finding_report(report: Path, source: str, source_file: str) -> None:
             ]
         }
     report.write_text(json.dumps(payload))
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("limit", [0, -1])
+def test_binary_rejects_nonpositive_instruction_limits(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], limit: int
+) -> None:
+    argv = ["trailmark", "binary", "app", "--max-instructions", str(limit)]
+    monkeypatch.setattr(sys, "argv", argv)
+    with patch.object(QueryEngine, "from_graph") as load, pytest.raises(SystemExit) as error:
+        main()
+    assert error.value.code == 2
+    assert "--max-instructions must be positive" in capsys.readouterr().err
+    load.assert_not_called()
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    ("limit", "image_complete", "range_complete", "expected_exit"),
+    [
+        (1, True, True, 3),
+        (2, True, True, 0),
+        (3, True, True, 0),
+        (2, True, False, 3),
+        (2, False, True, 3),
+    ],
+)
+def test_binary_instruction_budget_across_ranges(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    limit: int,
+    image_complete: bool,
+    range_complete: bool,
+    expected_exit: int,
+) -> None:
+    argv = [
+        "trailmark",
+        "binary",
+        "app",
+        "--json",
+        "--disassemble",
+        "--function",
+        "helper",
+        "--max-instructions",
+        str(limit),
+    ]
+    monkeypatch.setattr(sys, "argv", argv)
+    with patch.object(QueryEngine, "from_graph") as load:
+        engine = load.return_value
+        engine.augment_binary_file.return_value = {"complete": image_complete}
+        engine.to_json.return_value = "{}"
+        engine.binary_ranges.return_value = [
+            {"artifact_id": "app", "start": start, "end": start + 4} for start in (8, 16)
+        ]
+        engine.disassemble_binary.side_effect = [
+            {"instructions": [start], "complete": complete, "diagnostics": [], "truncated": False}
+            for start, complete in [(8, range_complete), (16, True)]
+        ]
+        if expected_exit:
+            with pytest.raises(SystemExit) as error:
+                main()
+            assert error.value.code == expected_exit
+        else:
+            main()
+
+    engine.binary_ranges.assert_called_once_with("helper")
+    calls = [
+        call("app", 8, 12, max_instructions=limit),
+        call("app", 16, 20, max_instructions=limit - 1),
+    ]
+    assert engine.disassemble_binary.call_args_list == calls[:limit]
+    results = json.loads(capsys.readouterr().out)["disassembly"]
+    assert [row["instructions"] for row in results] == [[8], [16]][:limit]
+    if limit == 1:
+        assert results[0]["truncated"] and not results[0]["complete"]
+        assert results[0]["diagnostics"] == [
+            {"code": "instruction_limit", "message": "Further ranges omitted"}
+        ]
+    else:
+        assert all(not row["truncated"] and not row["diagnostics"] for row in results)
 
 
 @pytest.mark.mutation_fast
