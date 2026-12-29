@@ -111,6 +111,16 @@ def selected_mains(graph: CodeGraph, declarations: DeclarationCache) -> list[Cod
             for u in candidates
             if lower_suffix(u.location.file_path) != ".java" or u.id in selected
         ]
+    kotlin = [u for u in candidates if lower_suffix(u.location.file_path) in {".kt", ".kts"}]
+    if kotlin:
+        from trailmark.analysis._kotlin_startup import kotlin_mains
+
+        selected = kotlin_mains(declarations, kotlin)
+        candidates = [
+            u
+            for u in candidates
+            if lower_suffix(u.location.file_path) not in {".kt", ".kts"} or u.id in selected
+        ]
     top_level = {u.location.file_path for u in candidates if u.name == "<top-level>"}
     if top_level:
         programs = _csharp_programs(
