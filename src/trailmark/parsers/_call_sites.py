@@ -584,6 +584,19 @@ class _Invocation(NamedTuple):
     gaps: tuple[str, ...] = ()
 
 
+def _c_result_operands(node: Node) -> list[Node]:
+    """Only top-level commas separate arguments in a recovered (factory())(args)."""
+    value = node.child_by_field_name("value")
+    if value is None:  # The factory's type_descriptor spans the zero-argument call.
+        return []
+    item = next(c for c in value.named_children if not c.is_extra)
+    operands = []
+    while item.type == "comma_expression":
+        left, item = (c for c in item.named_children if not c.is_extra)
+        operands.append(left)
+    return [*operands, item]
+
+
 def _invocation_site(node: Node, language: str, path: str, data: bytes) -> _Invocation:
     node = _dart_selector(node) if language == "dart" else node
     if language == "dafny":
@@ -597,6 +610,8 @@ def _invocation_site(node: Node, language: str, path: str, data: bytes) -> _Invo
     if language == "swift":
         _, operands, known = _operands(swift_arguments_owner(node))
         invocation = node
+    elif language == "c" and node.type in {"type_descriptor", "cast_expression"}:
+        invocation, operands, known = node, _c_result_operands(node), True
     else:
         invocation, operands, known = _operands(node)
     start, receiver, gaps = _invocation_prefix(invocation, language, path, data)

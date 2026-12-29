@@ -592,10 +592,33 @@ tags them. Syntax errors warn that the graph may be incomplete.
 
 ## C call extraction
 
+Grouping a function name preserves the direct target. For example,
+`(serve)(value)` calls the function without invoking a function-like macro
+named `serve`. The call site retains its parentheses. A visible object-like
+macro can still replace `serve`, and a local callback can hide the function.
+Both cases block the direct match.
+
+With unresolved preprocessing, `(Name)(value)` could also cast `value` to a
+type supplied by a header. Without a visible declaration in the current
+translation unit, Trailmark keeps an uncertain indirect site and retains
+calls inside the operand. A header alone cannot establish a direct target.
+This ambiguity also applies to `(Name)(x, y)` because a cast can contain a
+comma expression. An extra pair of parentheses in `((Name))(value)` or an
+empty argument list in `(Name)()` rules out a cast.
+
 In C input with no unresolved preprocessing directives, a visible typedef can
 disambiguate a parenthesized cast from an indirect call. GCC diagnostic pragmas
 can remain in a preprocessed translation unit. Calls inside the cast operand
 remain in the graph.
+
+Under the same preprocessing conditions, Trailmark can recover
+`(factory())(value)` when the grammar reads it as a cast. The visible
+function declaration or definition must accept an empty argument list.
+The inner call targets `factory`. The outer call stays indirect and keeps
+its own arguments. A local value or parameter named `factory` blocks this
+recovery. Trailmark skips cast disambiguation in recovered function bodies,
+including bodies reconstructed from conditional compilation profiles.
+Ordinary calls in those bodies can still appear with uncertain confidence.
 
 ## C, C++, and Objective-C headers
 
