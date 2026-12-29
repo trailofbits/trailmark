@@ -615,6 +615,13 @@ Constructor sites retain their arguments. When an unrelated declaration is
 damaged, intact ordinary methods can retain bare same-container links.
 Recovery does not infer qualified, conditional or ambiguous targets.
 
+`AddHandler` and `RemoveHandler` preserve calls in both operands. For example,
+`AddHandler Source(form).Shown, AddressOf Receiver(form).Close` calls
+`Source(form)` and `Receiver(form)`. `AddressOf` takes a method reference
+without calling `Close`. Inline and multiline `Sub` lambdas own their calls,
+including bare calls. The graph marks these callbacks as deferred and does
+not predict when an event will invoke them.
+
 Explicit Main methods are CLI entrypoints when they belong to a Module or are
 Shared, accept no parameters or one String() parameter, and return nothing or
 Integer. Instance Main methods are excluded, including lowercase `main`.

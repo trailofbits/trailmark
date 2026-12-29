@@ -20,6 +20,12 @@ Trailmark retains the upstream grammar and corrects these source forms:
 - Constructor arguments do not become array type suffixes.
 - `REM` comments require a keyword boundary and do not consume `Remaining`.
 - Interpolated literal text takes precedence over comment trivia.
+- `AddHandler` and `RemoveHandler` statements have separate event and handler
+  expressions and allow a line break after the comma.
+- Single-line `Sub` lambdas accept call statements, including bare calls.
+  Single-line `Function` lambdas retain expression bodies.
+- Longer identifiers such as `form`, `Callback` and `AddressOfFactory` take
+  precedence over keyword prefixes in handler expressions and bodies.
 
 The grammar name is `vb` to use Trailmark's shared native binding. Generated C
 sources remain build artifacts; the pinned tree-sitter CLI generates them for

@@ -417,6 +417,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/languages.md", "longer than 63 characters"),
     ("docs/graph-model.md", "formal signature &rarr; implementation"),
     ("docs/parser-coverage.md", "VB.NET uses a bundled grammar with source-preserving corrections"),
+    ("docs/languages.md", "`AddHandler` and `RemoveHandler` preserve calls in both operands"),
+    ("docs/languages.md", "Inline and multiline `Sub` lambdas own their calls"),
     ("docs/installation.md", "VB.NET also uses a bundled grammar"),
     ("docs/parser-coverage.md", "arrows inherit lexical `this`"),
     ("docs/parser-coverage.md", "`{owner}.{name}@ambiguous`"),
