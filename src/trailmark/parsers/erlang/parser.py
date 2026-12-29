@@ -7,6 +7,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 from tree_sitter_language_pack import get_language
 
+from trailmark._erlang_atoms import erlang_atom
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import (
@@ -29,11 +30,15 @@ from trailmark.parsers._common import (
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._signature_types import link_signature_types
 from trailmark.parsers._walk import walk_owned
-from trailmark.parsers.erlang._symbols import exported, imported, module_export, module_symbols
+from trailmark.parsers.erlang._symbols import (
+    export_attributes,
+    imported,
+    module_export,
+    module_symbols,
+    raises,
+)
 
 _BRANCH_NODE_TYPES = frozenset({"cr_clause", "if_clause", "catch_clause", "receive_after"})
-
-_THROW_ATOMS = frozenset({"throw", "error", "exit"})
 
 _EXTENSIONS = (".erl",)
 
@@ -54,7 +59,7 @@ class ErlangParser:
         tree = self._parser.parse(source)
         graph = CodeGraph(language="erlang", root_path=file_path)
         module_id = module_id_from_path(file_path)
-        with module_symbols(tree.root_node):
+        with module_symbols(tree.root_node, _get_clause_name):
             _visit_module(tree.root_node, file_path, module_id, graph)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
         return graph
@@ -188,7 +193,7 @@ def _create_function_node(
         cyclomatic_complexity=complexity,
         branches=tuple(branches),
         docstring=docstring,
-        attributes=(("erlang_arity", _arity(clause)), ("erlang_exported", exported(name))),
+        attributes=(("erlang_arity", _arity(clause)), *export_attributes(name)),
     )
     graph.nodes[func_id] = unit
     add_contains_edge(graph, module_id, func_id)
@@ -247,7 +252,7 @@ def _get_spec_name(node: Node) -> str:
     fun_node = node.child_by_field_name("fun")
     sig = next(iter(node.children_by_field_name("sigs")), None)
     return (
-        f"{node_text(fun_node)}/{_arity(sig) if sig is not None else 0}"
+        f"{erlang_atom(node_text(fun_node))}/{_arity(sig) if sig is not None else 0}"
         if fun_node is not None
         else ""
     )
@@ -256,13 +261,13 @@ def _get_spec_name(node: Node) -> str:
 def _get_clause_name(clause: Node) -> str:
     """Get the function name from a function_clause node."""
     name_node = clause.child_by_field_name("name")
-    return f"{node_text(name_node)}/{_arity(clause)}" if name_node is not None else ""
+    return f"{erlang_atom(node_text(name_node))}/{_arity(clause)}" if name_node is not None else ""
 
 
 def _get_attribute_name(node: Node) -> str:
     """Get the name from a module/behaviour/import attribute."""
     name_node = node.child_by_field_name("name")
-    return node_text(name_node) if name_node is not None else ""
+    return erlang_atom(node_text(name_node)) if name_node is not None else ""
 
 
 def _extract_param_names(clause: Node) -> list[str]:
@@ -472,7 +477,7 @@ def _call_target_name(node: Node) -> str:
     if expr.type == "remote":
         return _remote_call_name(expr)
     if expr.type == "atom":
-        return f"{node_text(expr)}/{_arity(node)}"
+        return f"{erlang_atom(node_text(expr))}/{_arity(node)}"
     return f"$dynamic.{node_text(expr)}/{_arity(node)}"
 
 
@@ -484,7 +489,11 @@ def _remote_call_name(remote: Node) -> str:
         return ""
     # remote_module has a module field containing the atom.
     mod_atom = mod_node.child_by_field_name("module")
-    mod_name = node_text(mod_atom) if mod_atom is not None else node_text(mod_node).rstrip(":")
+    mod_name = (
+        erlang_atom(node_text(mod_atom))
+        if mod_atom is not None
+        else node_text(mod_node).rstrip(":")
+    )
     fun_name = _call_target_name(fun_node) if fun_node.type == "call" else node_text(fun_node)
     if mod_name and fun_name:
         return f"{mod_name}:{fun_name}"
@@ -497,9 +506,8 @@ def _collect_exceptions(
     """Extract exception types from throw/error/exit calls."""
     exceptions: list[TypeRef] = []
     for name, _ in calls:
-        bare = name.rsplit("/", 1)[0]
-        if bare in _THROW_ATOMS:
-            exceptions.append(TypeRef(name=bare))
+        if raises(name):
+            exceptions.append(TypeRef(name=name.rsplit("/", 1)[0]))
     return exceptions
 
 
@@ -515,7 +523,7 @@ def _add_call_edges(
 ) -> None:
     """Add CALLS edges for all collected call expressions."""
     for call_name, call_node in calls:
-        if call_name.rsplit("/", 1)[0] in _THROW_ATOMS:
+        if raises(call_name):
             continue
         target_id, confidence, dynamic = _erlang_call_target(
             call_name, call_node, source_id, module_id
@@ -664,7 +672,7 @@ def _extract_import(node: Node, graph: CodeGraph) -> None:
     mod_node = node.child_by_field_name("module")
     if mod_node is None:
         return
-    mod_name = node_text(mod_node)
+    mod_name = erlang_atom(node_text(mod_node))
     if mod_name and mod_name not in graph.dependencies:
         graph.dependencies.append(mod_name)
 

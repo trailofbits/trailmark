@@ -24,6 +24,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from trailmark._erlang_atoms import erlang_atom
 from trailmark._path_glob import compile_path_glob
 from trailmark._paths import lower_suffix
 from trailmark.analysis._contract_hooks import record_contract_hooks
@@ -917,7 +918,9 @@ def _detect_erlang(
     return EntrypointTag(
         kind=EntrypointKind.API,
         trust_level=TrustLevel.SEMI_TRUSTED_EXTERNAL,
-        description="Erlang -export declaration",
+        description="Erlang -compile(export_all)"
+        if attributes.get("erlang_export_all")
+        else "Erlang -export declaration",
         asset_value=AssetValue.MEDIUM,
     )
 
@@ -1297,7 +1300,7 @@ class _SourceCache:
             root = self.declarations.syntax_root(path)
             self._behaviours[path] = (
                 {
-                    node_text(name)
+                    erlang_atom(node_text(name))
                     for form in root.named_children
                     if form.type == "behaviour_attribute"
                     if (name := form.child_by_field_name("name")) is not None

@@ -360,6 +360,10 @@ whether a route is mounted or a server starts.
 - **Erlang.** The declaring module's behaviour and export arity distinguish
   OTP `handle_call/3`, `handle_cast/2` and `handle_info/2` from ordinary
   exports. Cowboy recognizes `init/2` and WebSocket `websocket_handle/2`.
+  A quoted behaviour such as `-behaviour('gen_server').` and a quoted
+  export such as `-export(['handle_cast'/2]).` match their bare spellings.
+  A literal, unconditional `-compile(export_all).` also exports the
+  unguarded functions defined in the same module.
 - **Haskell.** Servant requires an import and a result type headed by
   `Server` or `ServerT`. Yesod accepts a matching verb name with a Yesod
   import. A `Handler.*` module using the project prelude `Import` must

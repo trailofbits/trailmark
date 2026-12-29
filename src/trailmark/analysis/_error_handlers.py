@@ -7,6 +7,7 @@ from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
+from trailmark._erlang_atoms import erlang_atom, erlang_callee
 from trailmark.analysis._python_exceptions import _BUILTIN_EXCEPTIONS
 from trailmark.models.edges import EdgeConfidence, EdgeKind
 from trailmark.models.error_trace import ErrorEvidence, ErrorStep
@@ -172,7 +173,7 @@ def _name(facts: ErrorEvidence, name: str) -> str:
 def thrown_type(facts: ErrorEvidence, event: ExceptionEvent) -> str | None:
     expression = event.expression or ""
     if facts.language == "erlang":
-        return expression.partition("(")[0].strip().removeprefix("erlang:") or None
+        return erlang_callee(expression.partition("(")[0]).removeprefix("erlang:") or None
     if facts.language == "ruby":
         operand = re.match(r"(?:Kernel\.)?(?:raise|fail)(?:\s*\(\s*|\s+)(.*)", expression)
         if operand:
@@ -196,7 +197,7 @@ def _key(name: str, language: str) -> str:
     if language == "vb":
         return name.lower().removeprefix("system.")
     if language == "erlang":
-        return name.rstrip(":")
+        return erlang_atom(name.rstrip(":").rstrip())
     if language == "kotlin":
         name = name.removeprefix("kotlin.")
     prefix, _, simple = name.rpartition(".")

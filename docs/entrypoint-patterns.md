@@ -1487,6 +1487,11 @@ import the project prelude `Import`, it also checks for a `Handler` result.
 ### `-export`
 
 Module-level `-export([fn/arity, ...]).` declarations mark functions callable externally.
+An unconditional [compiler option](https://www.erlang.org/doc/apps/compiler/compile.html)
+such as `-compile([debug_info, export_all]).` exports each unguarded function
+definition. Nested literal option lists also work. A warning setting such
+as `nowarn_export_all` does not enable exports. Trailmark does not evaluate
+compile options supplied by macros, build scripts or command-line flags.
 
 ```erlang
 -module(auth).
@@ -1504,8 +1509,9 @@ Modules implementing `gen_server` behaviour have callbacks `init/1`, `handle_cal
 
 - **Scope:** function
 - **Kind:** `third_party` · **Trust:** `semi_trusted_external` · **Asset:** `medium`
-- **Pattern:** module contains `-behaviour(gen_server).` and functions named `handle_call` or `handle_cast`.
-- **Source:** <https://www.erlang.org/doc/design_principles/gen_server_concepts.html>
+- The module declares `gen_server` and exports `handle_call/3`, `handle_cast/2` or `handle_info/2`.
+- Redundant atom quotes work in behaviour, export and function declarations.
+- **Source:** <https://www.erlang.org/doc/apps/stdlib/gen_server.html>
 
 ### Cowboy handlers
 

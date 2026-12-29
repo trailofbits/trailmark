@@ -5,6 +5,7 @@ from collections.abc import Mapping
 
 from tree_sitter import Node
 
+from trailmark._erlang_atoms import erlang_atom
 from trailmark._paths import lower_suffix
 from trailmark.analysis._entrypoint_declarations import DeclarationCache
 from trailmark.models.entrypoints import EntrypointEvidence
@@ -119,7 +120,7 @@ def _erlang_loader(
             continue
         point = clause.start_point
         target = functions.get((point.row + 1, point.column))
-        if target and target.name == node_text(identifier):
+        if target and target.name == erlang_atom(node_text(identifier)):
             targets.add(target.id)
     node_id = next(iter(targets)) if len(targets) == 1 else None
     return EntrypointEvidence(

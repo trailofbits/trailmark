@@ -1,31 +1,52 @@
 """Cache Erlang import/export declarations for a single parse operation."""
 
-from collections.abc import Generator
+import re
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 
 from tree_sitter import Node
 
+from trailmark._erlang_atoms import ERLANG_RAISES, erlang_atom
+from trailmark.parsers._common import node_text
+
 
 @dataclass(frozen=True)
 class Symbols:
     exports: frozenset[str]
+    implicit_exports: frozenset[str]
     imports: dict[str, str]
     module_end: int | None
     unconditional_exports: frozenset[str]
+    shadowed: frozenset[str]
 
 
 _CURRENT: ContextVar[Symbols | None] = ContextVar("_ERLANG_SYMBOLS", default=None)
 
 
+def _exports_all(form: Node) -> bool:
+    """OTP flattens option lists. Tuple arguments are not additional options."""
+    pending = list(form.children_by_field_name("options"))
+    while pending:
+        option = pending.pop()
+        if option.type in {"list", "pipe", "paren_expr"}:
+            pending.extend(option.named_children)
+        elif option.type == "atom" and erlang_atom(node_text(option)) == "export_all":
+            return True
+    return False
+
+
 @contextmanager
-def module_symbols(root: Node) -> Generator[None]:
+def module_symbols(root: Node, clause_name: Callable[[Node], str]) -> Generator[None]:
     exports: set[str] = set()
+    definitions = set()
+    export_all = False
     imports = {}
     module_end = None
     ambiguous = False
     unconditional = set()
+    shadowed = set()
     depth = 0
     for form in root.named_children:
         if form.type in {"pp_if", "pp_ifdef", "pp_ifndef"}:
@@ -48,6 +69,14 @@ def module_symbols(root: Node) -> Generator[None]:
             name = lhs.child_by_field_name("name")
             if name is not None and name.text == b"MODULE":
                 ambiguous = True
+        elif form.type == "compile_options_attribute" and not depth and not form.has_error:
+            export_all |= _exports_all(form)
+        elif form.type == "fun_decl" and (clause := form.child_by_field_name("clause")):
+            name_arity = clause_name(clause)
+            if not depth and not form.has_error:
+                definitions.add(name_arity)
+            if name_arity in ERLANG_RAISES:
+                shadowed.add(name_arity)
         elif form.type == "export_attribute":
             names = {function_arity(fa) for fa in form.children_by_field_name("funs")}
             exports.update(names)
@@ -56,12 +85,19 @@ def module_symbols(root: Node) -> Generator[None]:
         elif form.type == "import_attribute":
             module = form.child_by_field_name("module")
             if module is not None and module.text:
+                module_name = erlang_atom(node_text(module))
                 for fa in form.children_by_field_name("funs"):
                     name = function_arity(fa)
-                    imports[name] = f"{module.text.decode()}:{name}"
+                    imports[name] = f"{module_name}:{name}"
+    implicit = definitions if export_all else set()
     token = _CURRENT.set(
         Symbols(
-            frozenset(exports), imports, None if ambiguous else module_end, frozenset(unconditional)
+            frozenset(exports),
+            frozenset(implicit - exports),
+            imports,
+            None if ambiguous else module_end,
+            frozenset(unconditional | implicit),
+            frozenset(shadowed),
         )
     )
     try:
@@ -73,14 +109,38 @@ def module_symbols(root: Node) -> Generator[None]:
 def function_arity(node: Node) -> str:
     function = node.child_by_field_name("fun")
     arity = node.child_by_field_name("arity")
-    if function is None or arity is None:
+    value = arity.child_by_field_name("value") if arity else None
+    if node.has_error or function is None or value is None or value.type != "integer":
         return ""
-    return f"{(function.text or b'').decode()}/{(arity.text or b'').decode().removeprefix('/')}"
+    # An arity may include whitespace, a comment after '/', or a non-decimal literal.
+    text = node_text(value)
+    match = re.fullmatch(r"(?:([2-9]|[12][0-9]|3[0-6])#)?([0-9A-Za-z](?:_?[0-9A-Za-z])*)", text)
+    if not match:
+        return ""
+    # At most 255 arguments, even in binary. Avoid converting unbounded source integers.
+    digits = match[2].replace("_", "").lstrip("0") or "0"
+    if len(digits) > 8:
+        return ""
+    try:
+        count = int(digits, int(match[1] or "10"))
+    except ValueError:
+        return ""
+    return f"{erlang_atom(node_text(function))}/{count}" if count <= 255 else ""
 
 
-def exported(name: str) -> bool:
+def raises(name: str) -> bool:
+    """An exact local or imported declaration can shadow a built-in function."""
+    if name not in ERLANG_RAISES:
+        return False
     symbols = _CURRENT.get()
-    return symbols is not None and name in symbols.exports
+    return symbols is None or (name not in symbols.shadowed and name not in symbols.imports)
+
+
+def export_attributes(name: str) -> tuple[tuple[str, bool], ...]:
+    symbols = _CURRENT.get()
+    if symbols and name in symbols.implicit_exports:
+        return (("erlang_exported", True), ("erlang_export_all", True))
+    return (("erlang_exported", symbols is not None and name in symbols.exports),)
 
 
 def module_export(name: str, position: int) -> bool:

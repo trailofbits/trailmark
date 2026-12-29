@@ -165,6 +165,20 @@ def test_erlang_export_is_independent_of_loader_evidence(tmp_path: Path, directi
     assert not engine.entrypoint_candidates()
 
 
+@pytest.mark.parametrize(("name", "owner"), [("'boot'", "boot"), ("'Boot'", "'Boot'")])
+def test_erlang_quoted_loader_declaration(tmp_path: Path, name: str, owner: str) -> None:
+    (tmp_path / "app.erl").write_text(
+        f"-module(app).\n-on_load({name}/0).\n{name}() -> ok.\nboot(X) -> X.\n"
+    )
+    engine = _engine(tmp_path, "erlang")
+    (site,) = engine.entrypoint_candidates()
+    assert (site["rule"], site["binding"], site["node_id"]) == (
+        "erlang.on_load",
+        "resolved",
+        f"app:{owner}/0",
+    )
+
+
 def test_erlang_missing_local_loader_stays_unresolved(tmp_path: Path) -> None:
     (tmp_path / "app.erl").write_text(
         "-module(app).\n-on_load(boot/0).\n-import(other,[boot/0]).\nboot(X) -> X.\n"
