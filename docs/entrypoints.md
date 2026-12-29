@@ -350,6 +350,12 @@ Route registrations can bind inline callbacks, local named functions and
 by a local synchronous factory. The return must be an inline function or
 arrow with no alternate return path. The callback receives the tag.
 
+Grouping a known registration method preserves its receiver. For example,
+`(app.get)('/ok', serve)` selects the same handler as `app.get('/ok', serve)`.
+The evidence spans the full call, including the parentheses. A TypeScript
+assertion on the method, such as `app.get!`, also preserves that binding.
+Computed keys and conditional method selection stay unresolved.
+
 For a relative ES import such as `import { status } from "./checks.js"`,
 the exact inspected file takes precedence. If the `.js` file is absent from
 the selection, a TypeScript importer can match a single inspected `.ts` or `.tsx`
