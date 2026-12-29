@@ -255,7 +255,6 @@ def _r_on_load(script: _Script, root: Node) -> None:
                 script.location(site),
                 source_id=script.owner.id,
                 symbol=".onLoad",
-                binding="unresolved",
                 unresolved=("package_context", "namespace_loading"),
             )
         )

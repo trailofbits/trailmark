@@ -84,7 +84,7 @@ def test_hooks_retain_sites_and_uncertainty_without_tags(
     assert fact["node_id"] == f"app:{target}"
     assert fact["source_id"] == ("app" if ext == "rb" else "app:<script>")
     assert fact["basis"] == ("declaration" if ext == "R" else "reference")
-    assert fact["binding"] == ("unresolved" if ext == "R" else "resolved")
+    assert fact["binding"] == "resolved"
     assert not fact["reported"]
     assert fact["unresolved"] == unknowns
     line = declaration.count("\n") + 2
@@ -316,8 +316,9 @@ def test_r_hook_requires_one_direct_binding_and_two_parameters(tmp_path: Path) -
     assert (fact["node_id"], fact["symbol"], fact["binding"]) == (
         "app:.onLoad",
         ".onLoad",
-        "unresolved",
+        "resolved",
     )
+    assert fact["unresolved"] == ["package_context", "namespace_loading"]
     for other in (
         hook.replace("lib, pkg", "pkg"),
         hook.replace("lib, pkg", "lib, ..."),
@@ -328,3 +329,20 @@ def test_r_hook_requires_one_direct_binding_and_two_parameters(tmp_path: Path) -
         hook + "\n" + hook,
     ):
         assert not _hooks(_engine(tmp_path, "R", other))
+
+
+def test_r_hook_identifies_each_source_declaration_without_selecting_a_package_hook(
+    tmp_path: Path,
+) -> None:
+    sources = tmp_path / "R"
+    sources.mkdir()
+    for name in ("early", "late"):
+        (sources / f"{name}.R").write_text(f".onLoad <- function(lib, pkg) print('{name}')\n")
+    engine = QueryEngine.from_directory(str(tmp_path), language="r", strict=True)
+    assert not engine.attack_surface()
+    facts = _hooks(engine)
+    assert {(f["node_id"], f["source_id"], f["binding"]) for f in facts} == {
+        ("R.early:.onLoad", "R.early:<script>", "resolved"),
+        ("R.late:.onLoad", "R.late:<script>", "resolved"),
+    }
+    assert all(f["unresolved"] == ["package_context", "namespace_loading"] for f in facts)

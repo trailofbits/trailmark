@@ -320,9 +320,10 @@ identifies a declaration in the graph. Execution still depends on the runtime.
 - `perl.BEGIN` records a top-level `sub BEGIN` or direct calls in a `BEGIN`
   block to local subroutines already compiled at that point. Ruby and Perl
   blocks without a bound target retain their source sites.
-- `r.onLoad` records a direct, two-parameter `.onLoad` declaration with
-  unresolved `package_context` and `namespace_loading`. Sourcing a file alone
-  does not establish that R loads it as part of a package namespace.
+- `r.onLoad` resolves the binding to a direct, two-parameter `.onLoad`
+  declaration in its source file. The candidate retains unresolved
+  `package_context` and `namespace_loading`. Sourcing a file alone does not
+  establish that R loads it as part of a package namespace.
 
 ### Startup and callback limits
 

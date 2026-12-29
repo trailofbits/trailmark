@@ -1222,6 +1222,7 @@ def test_script_hooks_retain_runtime_uncertainty() -> None:
         "r.onLoad",
     ):
         assert f"`{rule}`" in section
+    assert "`r.onLoad` resolves the binding to a direct, two-parameter `.onLoad`" in section
     assert "unresolved `package_context` and `namespace_loading`" in section
 
 
