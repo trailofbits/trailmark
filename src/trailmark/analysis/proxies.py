@@ -7,6 +7,7 @@ from array import array
 from hashlib import sha256
 
 from trailmark._source_context import source_path_key
+from trailmark.analysis._error_handlers import _contains
 from trailmark.models._replace import replace
 from trailmark.models.constraints import CallSite
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
@@ -152,6 +153,31 @@ def _bound_call_target(graph: CodeGraph, edge: CodeEdge) -> bool:
     return target.kind != NodeKind.MODULE or not dict(edge.attributes).get("binding_blocked")
 
 
+def _bound_type_names(graph: CodeGraph) -> dict[str, set[str]]:
+    """Collect local parameters and those visible on directly enclosed methods."""
+    bound = {
+        unit.id: {p.name for p in unit.type_parameters}
+        for unit in graph.nodes.values()
+        if unit.type_parameters
+    }
+    if not bound:
+        return bound
+    for edge in graph.edges:
+        if edge.kind != EdgeKind.CONTAINS or edge.source_id not in bound:
+            continue
+        owner = graph.nodes[edge.source_id]
+        method = graph.nodes.get(edge.target_id)
+        # Receiver-based containment, for example in Go, is not a lexical scope.
+        if (
+            owner.kind in _TYPE_KINDS
+            and method is not None
+            and method.kind == NodeKind.METHOD
+            and _contains(owner.location, method.location)
+        ):
+            bound.setdefault(method.id, set()).update(bound[owner.id])
+    return bound
+
+
 def materialize_type_use_edges(graph: CodeGraph) -> None:
     """Link type references before language-local candidate sets are merged.
 
@@ -164,6 +190,7 @@ def materialize_type_use_edges(graph: CodeGraph) -> None:
         if edge.kind == EdgeKind.TYPE_USES
     }
     type_index = _type_index(graph)
+    bound = _bound_type_names(graph)
     new_edges: list[CodeEdge] = []
     for unit in graph.nodes.values():
         if unit.location.file_path in graph._parse_state.resolved_type_files or dict(
@@ -171,6 +198,8 @@ def materialize_type_use_edges(graph: CodeGraph) -> None:
         ).get("macro_template"):
             continue
         for type_ref in unit_type_refs(unit):
+            if not type_ref.module and type_ref.name in bound.get(unit.id, ()):
+                continue
             target_id = _resolve_type_ref(type_ref, type_index, unit.id)
             if target_id is None:
                 continue

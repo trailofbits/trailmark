@@ -50,6 +50,9 @@ class FuncParser:
         source = Path(file_path).read_bytes()
         tree = self._parser.parse(source)
         graph = CodeGraph(language="func", root_path=file_path)
+        # FunC has no user-declared nominal types. Its atomic and polymorphic
+        # type names cannot designate a type in a different source language.
+        graph._parse_state.resolved_type_files.add(file_path)
         module_id = module_id_from_path(file_path)
         _visit_root(tree.root_node, file_path, module_id, graph)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
