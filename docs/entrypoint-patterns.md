@@ -425,8 +425,19 @@ excludes `+page.server.*` modules and unexported helpers.
 
 ### NestJS
 
-Trailmark reads decorators on the method declaration. It does not check
-the enclosing class for `@Controller()` or resolve decorator imports.
+Trailmark reads decorators on the method declaration. It follows named
+imports, aliases and namespace imports from `@nestjs/common` for HTTP and
+server-sent events, `@nestjs/websockets` for `SubscribeMessage` and
+`@nestjs/microservices` for message and event patterns. The imported
+export determines the handler kind, even if the local alias names a
+different decorator.
+
+A direct `const` binding to a literal `require` can also select a namespace,
+a property or a destructured name. A local binding or a type-only import
+blocks the bare-name convention. A method parameter does not shadow its
+own decorator. Trailmark does not follow re-exports or require the enclosing
+class to have `@Controller()`. A source match does not establish that the
+compiler emits the legacy decorators NestJS expects.
 
 ```ts
 @Controller("users")

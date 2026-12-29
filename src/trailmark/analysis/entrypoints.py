@@ -28,7 +28,7 @@ from trailmark._path_glob import compile_path_glob
 from trailmark._paths import lower_suffix
 from trailmark.analysis._contract_hooks import record_contract_hooks
 from trailmark.analysis._csharp_initializers import record_csharp_initializers
-from trailmark.analysis._ecmascript_routes import record_ecmascript_entrypoints
+from trailmark.analysis._ecmascript_routes import NestBindings, record_ecmascript_entrypoints
 from trailmark.analysis._entrypoint_declarations import HTTP_EXPORT_NAMES, DeclarationCache
 from trailmark.analysis._framework_attributes import (
     KtorBindings,
@@ -107,11 +107,6 @@ _RS_NO_MANGLE = re.compile(
 )
 _RS_EXTERN_C_FN = re.compile(r"\bpub\s+(?:unsafe\s+)?extern\s+\"C\"\s+fn\b")
 
-# NestJS HTTP, server-sent event and WebSocket handlers receive client traffic.
-_JS_NEST_DECORATOR = re.compile(
-    r"^\s*@\s*(Get|Post|Put|Delete|Patch|Options|Head|All|Sse|SubscribeMessage)\s*\(",
-)
-_JS_NEST_MESSAGE = re.compile(r"^\s*@\s*(MessagePattern|EventPattern)\s*\(")
 
 # Cairo/StarkNet attributes
 _CAIRO_CONTRACT_ATTR = re.compile(
@@ -750,27 +745,31 @@ def _detect_js_ts(
             asset_value=AssetValue.HIGH,
         )
 
-    # NestJS decorators on methods.
     if unit.kind != NodeKind.METHOD:
         return None
-    for line in cache.declarations.decorators(unit):
-        if match := _JS_NEST_DECORATOR.match(line):
-            return EntrypointTag(
-                kind=EntrypointKind.API,
-                trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-                description=(
-                    "NestJS WebSocket handler"
-                    if match.group(1) == "SubscribeMessage"
-                    else "NestJS controller method"
-                ),
-                asset_value=AssetValue.HIGH,
-            )
-        if _JS_NEST_MESSAGE.match(line):
+    markers = cache.declarations.decorators(unit)
+    if not markers:
+        return None
+    method = cache.declarations.declaration(unit)
+    root = cache.declarations.syntax_root(path)
+    if method is None or root is None:
+        return None
+    if path not in cache.nest:
+        cache.nest[path] = NestBindings(root)
+    for marker in markers:
+        name = cache.nest[path].resolve(method, marker)
+        if name in {"MessagePattern", "EventPattern"}:
             return EntrypointTag(
                 kind=EntrypointKind.THIRD_PARTY,
                 trust_level=TrustLevel.SEMI_TRUSTED_EXTERNAL,
                 description="NestJS microservice message handler",
                 asset_value=AssetValue.MEDIUM,
+            )
+        if name is not None:
+            return api_tag(
+                "NestJS WebSocket handler"
+                if name == "SubscribeMessage"
+                else "NestJS controller method"
             )
     return None
 
@@ -1264,6 +1263,7 @@ class _SourceCache:
         self.bases: dict[str, list[str]] = {}
         self.servlets: set[str] = set()
         self.ktor: KtorBindings | None = None
+        self.nest: dict[str, NestBindings] = {}
         self._haskell: dict[str, tuple[set[str], bool]] = {}
         self._behaviours: dict[str, set[str]] = {}
         self._python_decorators: dict[str, list[DecoratorFact]] = {}

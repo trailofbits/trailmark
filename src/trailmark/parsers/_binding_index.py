@@ -718,6 +718,8 @@ def declaration_names(node: Node, field_name: str) -> set[str]:
         "initialized_variable_definition",
         "initialized_identifier",
         "exception_variable",
+        "import_alias",
+        "import_require_clause",
     }:
         patterns = [
             child
