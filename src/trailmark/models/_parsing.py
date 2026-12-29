@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from itertools import count
+from typing import Literal
 
 from trailmark.models.constraints import CallSite
 from trailmark.models.edges import CodeEdge
+from trailmark.models.nodes import Attribute, NodeKind, SourceLocation
 
 _REFERENCE_IDS = count()
 
@@ -17,6 +19,17 @@ class Lookup:
     position: tuple[int, int] = (0, 0)
     atomic: bool = False
     group: str | None = None
+
+
+@dataclass(frozen=True)
+class ContractHook:
+    """A declaration marker keyed by the source span of its graph owner."""
+
+    rule: Literal["sui.init", "solidity.getter"]
+    kind: NodeKind
+    location: SourceLocation
+    symbol: str
+    details: tuple[Attribute, ...]
 
 
 @dataclass(frozen=True)
@@ -78,6 +91,7 @@ class CHeaderFacts:
 class ParseState:
     references: dict[str, PendingReference] = field(default_factory=dict)
     arguments: dict[str, dict[str, ArgumentScope]] = field(default_factory=dict)
+    contract_hooks: dict[SourceLocation, list[ContractHook]] = field(default_factory=dict)
     resolved_type_files: set[str] = field(default_factory=set)
     call_sites: dict[str, CallSite] = field(default_factory=dict)
     c_declarations: dict[str, CDeclarationIndex] = field(default_factory=dict)
@@ -97,6 +111,7 @@ class ParseState:
         self.references.update(other.references)
         for owner, scopes in other.arguments.items():
             self.arguments.setdefault(owner, {}).update(scopes)
+        self.contract_hooks.update(other.contract_hooks)
         self.resolved_type_files.update(other.resolved_type_files)
         self.call_sites.update(other.call_sites)
         self.c_declarations.update(other.c_declarations)

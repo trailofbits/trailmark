@@ -773,6 +773,11 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/languages.md", "A shadowed `require` does not create an import"),
     ("docs/languages.md", "syntax errors produce a warning"),
     # Solidity persistent state
+    ("docs/entrypoints.md", "`solidity.getter` evidence on the existing state variable"),
+    ("docs/entrypoints.md", "Public constants, immutables and transient variables"),
+    ("docs/entrypoints.md", "Legacy settings leave `compiler_version` unresolved"),
+    ("docs/entrypoints.md", "`sui.init` rule records a candidate"),
+    ("docs/entrypoints.md", "`move_dialect`, `module_publication`"),
     ("docs/languages.md", "state_variable"),
     ("docs/languages.md", "file:payments.spend"),
     ("docs/languages.md", "Aiken can resolve public functions through exact `use` paths"),

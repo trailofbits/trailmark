@@ -33,6 +33,7 @@ from trailmark.parsers._common import (
 from trailmark.parsers._contracts import add_contract, order_contracts
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._walk import walk_owned
+from trailmark.parsers.move._sui import collect_sui_initializer
 from trailmark.tree_sitter_custom.move import language
 
 _EXTENSIONS = (".move",)
@@ -132,6 +133,8 @@ def _module(node: Node, module: str, path: str, graph: CodeGraph, counts: Counte
             specs.append(item)
     if specs and counts[logical] == 1 and not identity.has_error:
         _module_contracts(body, specs, context)
+    if f"{owner}:init" in graph.nodes and counts[logical] == 1 and not identity.has_error:
+        collect_sui_initializer(body, path, graph, logical, imports, modules)
 
 
 def _signature_part(node: Node, field: str) -> tuple[str, ...]:
