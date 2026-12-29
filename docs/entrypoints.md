@@ -255,6 +255,18 @@ whether a route is mounted or a server starts.
   `routes/web.php` and `routes/api.php`. WordPress
   requires a literal hook name beginning with `wp_ajax_` or `admin_post_`.
   Callback arrays can use `__CLASS__` for the enclosing class.
+- **Dart Frog.** A [route](https://dart-frog.dev/basics/routes/) under
+  `routes/` needs a top-level `onRequest` whose first positional parameter
+  has type `RequestContext` or `RequestContext?`. The generator reserves
+  [`_middleware.dart`](https://dart-frog.dev/basics/middleware/) at every
+  depth. Other underscore-prefixed filenames still qualify. A direct import
+  of `package:dart_frog/dart_frog.dart` can use `show`, `hide` or a prefix
+  such as `api` in `api.RequestContext`. Trailmark treats
+  [`as _`](https://dart.dev/language/libraries) as a wildcard unless a
+  leading language comment selects Dart 2.12 through 3.6. It checks local
+  type names and accepts a bare `RequestContext` in snippets without imports.
+  It does not read package language defaults, follow type aliases, re-exports
+  or conditional imports, or verify the generated server and its arguments.
 - **Ruby.** Sinatra requires a bare verb block with a literal slash path
   after `require 'sinatra'` or in a direct subclass of `Sinatra::Base` or
   `Sinatra::Application`. After `register Sinatra::Namespace`, a subclass

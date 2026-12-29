@@ -29,6 +29,7 @@ from trailmark._path_glob import compile_path_glob
 from trailmark._paths import lower_suffix
 from trailmark.analysis._contract_hooks import record_contract_hooks
 from trailmark.analysis._csharp_initializers import record_csharp_initializers
+from trailmark.analysis._dart_frog import is_dart_frog_handler
 from trailmark.analysis._dart_pragmas import DartPragmas
 from trailmark.analysis._ecmascript_routes import NestBindings, record_ecmascript_entrypoints
 from trailmark.analysis._entrypoint_declarations import HTTP_EXPORT_NAMES, DeclarationCache
@@ -1045,14 +1046,7 @@ def _detect_dart(
     path: str,
 ) -> EntrypointTag | None:
     """Detect Dart Frog routes. Flutter lifecycle methods need independent evidence."""
-    if (
-        unit.kind == NodeKind.FUNCTION
-        and unit.name == "onRequest"
-        and "routes" in Path(path).parts
-        and unit.parameters
-        and unit.parameters[0].type_ref is not None
-        and unit.parameters[0].type_ref.name == "RequestContext"
-    ):
+    if is_dart_frog_handler(cache.declarations, unit, path):
         return api_tag("Dart Frog request handler")
     return None
 
