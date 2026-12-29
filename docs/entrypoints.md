@@ -206,8 +206,10 @@ whether a route is mounted or a server starts.
   [view base](entrypoint-patterns.md#django-rest-framework) must resolve to
   a supported import. Functions and methods decorated with `pyramid.view.view_config`
   must resolve to that import.
-  gRPC methods on generated servicer bases need an uppercase initial and
-  two arguments after `self`, with `context`, `_context`, `unused_context`
+  When a [generated gRPC servicer](entrypoint-patterns.md#grpc-servicer)
+  has a recognized registration table in the selected files, its RPC names
+  determine which methods qualify. Without that table, look for an uppercase
+  initial and two arguments after `self`, with `context`, `_context`, `unused_context`
   or `ctx` last.
 - **PHP.** Laravel facade calls can register a controller callback or closure.
   Trailmark resolves [literal controller actions](entrypoint-patterns.md#laravel)

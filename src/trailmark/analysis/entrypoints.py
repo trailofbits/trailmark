@@ -39,6 +39,7 @@ from trailmark.analysis._go_rust_routes import detect_go_rust_entrypoints
 from trailmark.analysis._minimal_api import detect_minimal_api
 from trailmark.analysis._native_callbacks import detect_native_callbacks
 from trailmark.analysis._python_decorators import DecoratorFact, python_decorators
+from trailmark.analysis._python_grpc import grpc_services, is_grpc_method
 from trailmark.analysis._python_php_entrypoints import detect_python_php_entrypoints
 from trailmark.analysis._script_handlers import detect_script_handlers
 from trailmark.analysis._startup import is_main, is_script_entry, selected_mains
@@ -295,6 +296,8 @@ def _detect_framework_entrypoints(
         cache.ktor = KtorBindings(
             cache.declarations, {p for p in paths if lower_suffix(p) in {".kt", ".kts"}}
         )
+    if ".py" in extensions:
+        cache.grpc_services = grpc_services(graph, cache.declarations)
     result = (
         detect_python_php_entrypoints(
             graph, cache.declarations, cache.bases, cache._python_decorators
@@ -554,7 +557,7 @@ def _detect_python(
             if base in seen:
                 continue
             seen.add(base)
-            if tag := _python_handler_method(unit, base):
+            if tag := _python_handler_method(unit, base, cache):
                 return tag
             pending.extend(cache.bases.get(base, ()))
     if (
@@ -567,7 +570,7 @@ def _detect_python(
     return None
 
 
-def _python_handler_method(unit: CodeUnit, base: str) -> EntrypointTag | None:
+def _python_handler_method(unit: CodeUnit, base: str, cache: _SourceCache) -> EntrypointTag | None:
     """Use the parser's resolved base, so aliases work and local lookalikes do not."""
     if unit.name in _PY_HTTP_VERBS:
         if base.startswith(("django.views.", "rest_framework.")) and base.endswith("View"):
@@ -584,12 +587,7 @@ def _python_handler_method(unit: CodeUnit, base: str) -> EntrypointTag | None:
         and unit.name in {"list", "create", "retrieve", "update", "partial_update", "destroy"}
     ):
         return api_tag("Django REST Framework viewset action")
-    if (
-        re.search(r"_pb2_grpc[.:]\w+Servicer$", base)
-        and unit.name[:1].isupper()
-        and len(unit.parameters) == 2
-        and unit.parameters[-1].name in {"context", "_context", "unused_context", "ctx"}
-    ):
+    if is_grpc_method(unit, base, cache.grpc_services, cache.declarations):
         return api_tag("gRPC servicer method")
     return None
 
@@ -1326,6 +1324,7 @@ class _SourceCache:
         self._haskell: dict[str, tuple[set[str], bool]] = {}
         self._behaviours: dict[str, set[str]] = {}
         self._python_decorators: dict[str, list[DecoratorFact]] = {}
+        self.grpc_services: dict[str, set[str]] = {}
         self.declarations = DeclarationCache(language, prepared)
 
     def python_decorators(self, path: str) -> list[DecoratorFact]:
