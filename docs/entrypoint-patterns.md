@@ -778,6 +778,21 @@ Functions of shape `long my_ioctl(struct file *, unsigned int cmd, unsigned long
 
 ### ASP.NET Core controllers
 
+For an HTTP attribute, Trailmark checks the declaring class and method
+in C# and VB.NET. A [`NonController` class](https://learn.microsoft.com/en-us/dotnet/api/microsoft.aspnetcore.mvc.noncontrollerattribute)
+and a [`NonAction` method](https://learn.microsoft.com/en-us/dotnet/api/microsoft.aspnetcore.mvc.nonactionattribute)
+are excluded. The detector also skips nested, abstract, explicitly internal
+and open generic classes, generic methods and explicitly nonpublic or
+static methods.
+
+For a class whose name ends in `Controller` or that has a `Controller` or
+`ApiController` attribute, the class and action must be public. A C# class
+method defaults to private. A VB.NET class method defaults to public.
+A partial class can declare its visibility in a different file. Standalone
+HTTP attributes in snippets without a controller name or marker retain
+their heuristic tags when visibility is omitted. Inherited actions, custom
+controller discovery and deployed routes still require separate checks.
+
 A public instance method returning `IActionResult` can match by convention.
 The file must import `Microsoft.AspNetCore.Mvc`. The enclosing public
 top-level class must end in `Controller` and its first base must be

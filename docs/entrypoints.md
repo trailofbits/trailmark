@@ -283,7 +283,10 @@ whether a route is mounted or a server starts.
   the context. A lambda binds by position. A member pointer must identify
   a unique method of the enclosing class in the same directory.
 - **C# and VB.NET.** ASP.NET attributes support groups, qualified names,
-  the `Attribute` suffix and `NonAction`. C# can recognize a conventional
+  the `Attribute` suffix and `NonAction`. The HTTP attribute rule checks
+  the method and its enclosing class. `NonController` excludes the class.
+  See [controller eligibility](entrypoint-patterns.md#aspnet-core-controllers)
+  for visibility and generic declarations. C# can recognize a conventional
   [MVC action](entrypoint-patterns.md#aspnet-core-controllers) without
   inferring a route. Minimal API detection follows local builders, route
   groups, `WebApplication` fields and typed endpoint parameters

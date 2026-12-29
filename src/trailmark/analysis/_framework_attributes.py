@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from tree_sitter import Node
 
-from trailmark.analysis._entrypoint_declarations import DeclarationCache, _owned_attributes
+from trailmark.analysis._entrypoint_declarations import (
+    DeclarationCache,
+    _attribute_texts,
+    _owned_attributes,
+)
 from trailmark.models.annotations import AssetValue, EntrypointKind, EntrypointTag, TrustLevel
 from trailmark.models.entrypoints import EntrypointEvidence
 from trailmark.models.nodes import CodeUnit, NodeKind
@@ -343,37 +347,96 @@ def _modifiers(method: Node) -> set[str]:
 
 
 _FUNCTIONS = {"Function", "FunctionName"}
-_VB_NAMES = {s.casefold(): s for s in _HTTP | _FUNCTIONS | {"NonAction"}}
+_CONTROLLERS = {"Controller", "ApiController"}
+_VB_NAMES = {
+    s.casefold(): s for s in _HTTP | _FUNCTIONS | _CONTROLLERS | {"NonAction", "NonController"}
+}
 _VB_PACKAGES = {s.casefold(): s for s in _MVC | _AZURE}
+
+
+def _dotnet_names(markers: list[str], *, vb: bool) -> set[str]:
+    names = set()
+    for marker in markers:
+        qualified = marker.removeprefix("[").partition("(")[0].removesuffix("]").strip()
+        qualified = (
+            qualified.casefold().removeprefix("global.")
+            if vb
+            else qualified.removeprefix("global::")
+        )
+        package, _, name = qualified.rpartition(".")
+        if vb:
+            name = _VB_NAMES.get(name.removesuffix("attribute"), "")
+            package = _VB_PACKAGES.get(package, package)
+        else:
+            name = name.removesuffix("Attribute")
+        if not package or package in (_AZURE if name in _FUNCTIONS else _MVC):
+            names.add(name)
+    return names
+
+
+def _mvc_attribute_action(method: Node, *, vb: bool) -> bool:
+    """Apply the controller and action exclusions before accepting an HTTP attribute."""
+    modifiers = _modifiers(method)
+    if modifiers & {"private", "protected", "internal", "friend", "static", "shared"}:
+        return False
+    if first_child_type(method, {"type_parameter_list", "type_parameters"}):
+        return False
+
+    owner = method.parent
+    if owner and owner.type == "declaration_list":
+        owner = owner.parent
+    if not owner or owner.type not in {"class_declaration", "class_block", "record_declaration"}:
+        return False
+    declaration = (
+        owner.parent if owner.parent and owner.parent.type == "type_declaration" else owner
+    )
+    markers = _owned_attributes(owner)
+    if vb:
+        # VB attaches the class attributes just before the type declaration.
+        previous = declaration.prev_named_sibling
+        while previous and previous.type in {"attribute_block", "comment", "blank_line"}:
+            if previous.type == "attribute_block":
+                markers.extend(_attribute_texts(previous))
+            previous = previous.prev_named_sibling
+    names = _dotnet_names(markers, vb=vb)
+    if "NonController" in names:
+        return False
+    if first_child_type(owner, {"type_parameter_list", "type_parameters"}):
+        return False
+    access = _modifiers(owner)
+    if access & {"abstract", "mustinherit", "internal", "friend", "file"}:
+        return False
+    container = declaration.parent
+    if container and container.type == "declaration_list":
+        container = container.parent
+    if container and container.type in {
+        "class_block",
+        "class_declaration",
+        "record_declaration",
+        "struct_declaration",
+        "interface_declaration",
+        "structure_block",
+        "module_block",
+    }:
+        return False
+
+    # Retain the standalone attribute heuristic for snippets without a controller.
+    name = child_text(owner, {"identifier"})
+    if not name.casefold().endswith("controller") and not names & _CONTROLLERS:
+        return True
+    # A VB class method defaults to Public. A C# class method defaults to private.
+    return ("public" in access or "partial" in access) and (vb or "public" in modifiers)
 
 
 def dotnet_handler(cache: DeclarationCache, unit: CodeUnit, *, vb: bool) -> EntrypointTag | None:
     """Recognize grouped attributes and the optional Attribute suffix."""
     if unit.kind != NodeKind.METHOD:
         return None
-    names = set()
-    for marker in cache.decorators(unit):
-        qualified = marker.removeprefix("[").partition("(")[0].removesuffix("]").strip()
-        qualified = qualified.removeprefix("global::").removeprefix("Global.")
-        package, _, name = qualified.rpartition(".")
-        if vb:
-            name = _VB_NAMES.get(name.casefold().removesuffix("attribute"), "")
-            package = _VB_PACKAGES.get(package.casefold(), package)
-        else:
-            name = name.removesuffix("Attribute")
-        if not package or package in (_AZURE if name in _FUNCTIONS else _MVC):
-            names.add(name)
+    names = _dotnet_names(cache.decorators(unit), vb=vb)
     if names & _FUNCTIONS:
         return api_tag("Azure Function")
     if "NonAction" not in names and names & _HTTP:
         method = cache.declaration(unit)
-        if method is not None and not _modifiers(method) & {
-            "private",
-            "protected",
-            "internal",
-            "friend",
-            "static",
-            "shared",
-        }:
+        if method is not None and _mvc_attribute_action(method, vb=vb):
             return api_tag("ASP.NET Core HTTP handler")
     return None
