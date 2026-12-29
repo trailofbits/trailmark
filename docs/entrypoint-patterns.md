@@ -361,6 +361,29 @@ Verb and middleware callbacks receive `api`, `untrusted_external`, `high`.
 Mounting a router with `app.route(path, child)` does not register the child
 object as a handler.
 
+With `OpenAPIHono`, Trailmark also recognizes the second argument of
+`app.openapi(config, handler, hook)`. The optional validation hook and
+middleware inside the configuration receive no tag from this rule.
+
+```ts
+import { OpenAPIHono, createRoute } from "@hono/zod-openapi";
+const app = new OpenAPIHono();
+const route = createRoute({
+  method: "get", path: "/users/{id}", responses: { 200: { description: "OK" } }
+});
+app.openapi(route, c => c.text("ok"));
+```
+
+The configuration must expose `method` and `path` in a local object literal
+or a call to the imported `createRoute` helper. Both forms can use an
+unmodified local `const`. The `hono.route` evidence retains the written path
+template before Hono rewrites parameters or adds a base path. It marks
+dynamic methods and paths as uncertain. Imported configurations, spreads,
+computed keys and `openapiRoutes` batches are outside this rule.
+
+See the [OpenAPIHono example](https://hono.dev/examples/hono-openapi)
+and [registration implementation](https://github.com/honojs/middleware/blob/main/packages/zod-openapi/src/index.ts).
+
 ### Node.js HTTP and HTTPS
 
 Trailmark recognizes `createServer` from `http`, `https`, `node:http` and

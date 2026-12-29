@@ -592,8 +592,10 @@ remain unresolved.
   chains and `.use` middleware. Express factories and routers may use `let`
   if initialized before use and never reassigned. Koa supports
   `.use`, `@koa/router` and `koa-router`. Hono and `OpenAPIHono` support verbs
-  and middleware. See [TypeScript](languages.md#typescript) for parameter
-  types and [Elysia](#elysia) for builder chains.
+  and middleware. For [OpenAPIHono](entrypoint-patterns.md#hono), the second
+  argument to `app.openapi` supplies the request handler. See
+  [TypeScript](languages.md#typescript) for parameter types and
+  [Elysia](#elysia) for builder chains.
 - **[Fastify](entrypoint-patterns.md#fastify).** Trailmark recognizes
   shorthand methods, `.route({method, url, handler})` and the first parameter
   of an inline `.register` callback. A named import of a `const` options
