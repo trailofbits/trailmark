@@ -204,6 +204,12 @@ an optional `location` on `references`, using the same source-location object as
 `reads` and `writes`; edges without a location omit the key. This is an additive
 export change within schema version 1.
 
+For [Java resource cleanup](exceptions.md#failure-mechanisms), a located
+`references` edge can link the owner to a candidate `close()` implementation.
+It has `uncertain` confidence, `reference_context="java_resource_close"`,
+the `resource` name and a zero-based `close_order` within the resource list.
+Order excludes literal nulls and assumes successful initialization.
+
 ### Import edges
 
 The following frontends can emit `imports` edges when they recognize an

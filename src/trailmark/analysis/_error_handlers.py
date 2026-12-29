@@ -326,6 +326,26 @@ class Handlers:
             )
         yield flow
 
+    def _suppressed_closes(
+        self, owner: str, header: SourceLocation, failure: SourceLocation
+    ) -> tuple[ErrorStep, ...]:
+        """After an initializer or close fails, only earlier resources can close."""
+        return tuple(
+            ErrorStep(
+                owner,
+                signal.location,
+                "possible_suppressed_close",
+                EdgeConfidence.UNCERTAIN,
+                expression=signal.expression,
+                error_type=signal.error_type,
+            )
+            for signal in self.graph.error_evidence[owner].signals
+            if signal.action == "resource_close"
+            and _contains(header, signal.location)
+            and (signal.location.end_line, signal.location.end_col or 0)
+            <= (failure.start_line, failure.start_col or 0)
+        )
+
     def unwind(self, owner: str, location: SourceLocation, flow: Flow) -> Iterator[Flow]:
         """Use a stack of lazy iterators so the path limit also bounds ambiguous matches."""
         if self.language in {"sql", "fstar", "whyml"}:
@@ -348,9 +368,20 @@ class Handlers:
         frames = []
         for region, events in groups.items():
             catches = [e for e in events if e.kind == ExceptionEventKind.HANDLER]
-            cleanup = next((e for e in events if e.kind == ExceptionEventKind.CLEANUP), None)
-            if _contains(region, location):
-                frames.append((region, catches, cleanup))
+            header = (
+                next((e for e in events if e.syntax == "resource_specification"), None)
+                if self.language == "java"
+                else None
+            )
+            cleanup = next(
+                (e for e in events if e.kind == ExceptionEventKind.CLEANUP and e is not header),
+                None,
+            )
+            if _contains(region, location) or (header and _contains(header.location, location)):
+                secondary = (
+                    self._suppressed_closes(owner, header.location, location) if header else ()
+                )
+                frames.append((region, catches, cleanup, secondary))
             elif cleanup and (
                 any(_contains(e.location, location) for e in catches)
                 or any(
@@ -358,7 +389,7 @@ class Handlers:
                     for e in events
                 )
             ):
-                frames.append((region, [], cleanup))
+                frames.append((region, [], cleanup, ()))
         frames.sort(key=lambda item: (item[0].start_line, item[0].start_col or 0), reverse=True)
         stack = [iter((flow,))]
         while stack:
@@ -383,7 +414,10 @@ class Handlers:
             }:
                 yield current
                 continue
-            catches = frames[index][1]
+            _, catches, _, secondary = frames[index]
+            if not current.outcome and secondary:
+                # The primary failure still selects the catch.
+                current = replace(current, steps=(*current.steps, *secondary))
             stack.append(
                 iter((current,)) if current.outcome else self._dispatch(owner, current, catches)
             )

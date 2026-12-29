@@ -138,8 +138,31 @@ Scheduling, later awaits through aliases and promise chains remain uncertain.
   and a limited set of built-in exception families. The trace follows simple
   rethrows, replacement throws and returns through enclosing cleanup. A throw
   inside a catch skips its siblings. Complex exits produce a gap. A Java
-  `throws` declaration alone cannot start a trace. Implicit resource cleanup
-  and suppression remain outside the analysis.
+  `throws` declaration alone cannot start a trace.
+- **Java resource cleanup** follows the source order rules for
+  [try-with-resources](https://docs.oracle.com/javase/specs/jls/se27/html/jls-14.html#jls-14.20.3).
+  For `try (R r = new R())`, inspect the uncertain `references` edge to
+  `R.close`. The resource declaration supplies the location. Trailmark
+  looks for a unique inspected top-level or member class that directly implements
+  `AutoCloseable` or `Closeable` and defines a public zero-argument
+  `void close()` method. An explicit `close()` retains its own call site.
+  An implicit close adds no call site.
+
+  An empty close body contributes no failure. A single typed throw can
+  contribute an uncertain `resource_close` origin, even on normal completion
+  or early return. A literal null resource contributes neither a close
+  reference nor a failure. Factories, existing variables and unavailable
+  implementations can leave an `unknown_resource_close_target` gap.
+  Other close bodies can leave an `unknown_resource_close_effect` gap.
+
+  When a failure is already propagating, `possible_suppressed_close` steps
+  show potential secondary failures in reverse resource order. A failed
+  initializer includes only earlier resources. The primary failure selects
+  the catch before any explicit `finally`. For a body consisting of a throw,
+  or a later resource with a single typed throw, a secondary close origin
+  ends at `suppressed`. These candidates depend on successful acquisition.
+  The trace cannot establish all control-flow paths or runtime suppression
+  settings.
 - **PHP** treats [`trigger_error`](https://www.php.net/manual/en/function.trigger-error.php)
   and its alias `user_error` as diagnostics. The default severity is
   `E_USER_NOTICE`. Each diagnostic records the call expression and `severity`.

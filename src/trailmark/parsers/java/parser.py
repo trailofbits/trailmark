@@ -40,9 +40,10 @@ from trailmark.parsers._declarations import (
     callable_scope,
 )
 from trailmark.parsers._evidence import collect_source_evidence
-from trailmark.parsers._jvm import QualifiedCalls, java_bases
+from trailmark.parsers._jvm import java_bases
 from trailmark.parsers._nesting import bounded_nesting
 from trailmark.parsers._walk import walk_owned
+from trailmark.parsers.java._resources import JavaCalls
 
 _BRANCH_NODE_TYPES = frozenset(
     {
@@ -85,13 +86,13 @@ class JavaParser:
 
     def parse_file(self, file_path: str) -> CodeGraph:
         """Parse a single Java file into a CodeGraph."""
-        calls = QualifiedCalls()
+        calls = JavaCalls()
         graph = self._parse_file(calls, file_path)
         calls.link(graph)
         return graph
 
     @binding_scope
-    def _parse_file(self, calls: QualifiedCalls, file_path: str) -> CodeGraph:
+    def _parse_file(self, calls: JavaCalls, file_path: str) -> CodeGraph:
         source = Path(file_path).read_bytes()
         tree = self._parser.parse(source)
         graph = CodeGraph(language="java", root_path=file_path)
@@ -107,7 +108,7 @@ class JavaParser:
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
         """Parse all .java files under dir_path into a merged graph."""
-        calls = QualifiedCalls()
+        calls = JavaCalls()
 
         def link(graph: CodeGraph) -> None:
             _bind_constructors(graph)
