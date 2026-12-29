@@ -369,10 +369,12 @@ whether a route is mounted or a server starts.
   export such as `-export(['handle_cast'/2]).` match their bare spellings.
   A literal, unconditional `-compile(export_all).` also exports the
   unguarded functions defined in the same module.
-- **Haskell.** Servant requires an import and a result type headed by
-  `Server` or `ServerT`. Yesod accepts a matching verb name with a Yesod
-  import. A `Handler.*` module using the project prelude `Import` must
-  also declare a `Handler` result.
+- **Haskell.** Servant uses the imported name of `Server` or `ServerT`
+  in result position, including qualified aliases. Yesod can match the
+  handlers listed in a [flat inline route table](entrypoint-patterns.md#yesod).
+  Otherwise it accepts a conventional verb name with a Yesod import.
+  A `Handler.*` module using the project prelude `Import` must also
+  declare a `Handler` result.
 
 ### Go and Erlang initialization
 

@@ -40,6 +40,7 @@ from trailmark.analysis._framework_attributes import (
     ktor_route,
 )
 from trailmark.analysis._go_rust_routes import detect_go_rust_entrypoints
+from trailmark.analysis._haskell_handlers import haskell_handlers
 from trailmark.analysis._java_servlets import servlet_callbacks
 from trailmark.analysis._love import love_callbacks
 from trailmark.analysis._minimal_api import detect_minimal_api
@@ -115,8 +116,6 @@ _RS_EXTERN_C_FN = re.compile(r"\bpub\s+(?:unsafe\s+)?extern\s+\"C\"\s+fn\b")
 _CAIRO_CONTRACT_ATTR = re.compile(
     r"^\s*#\[\s*(external|view|l1_handler|constructor)\b",
 )
-
-_YESOD_HANDLER = re.compile(r"(?:get|post|put|patch|delete|head|options)[A-Z]\w*R")
 
 
 # Objective-C — AppDelegate lifecycle selectors on UIApplicationDelegate
@@ -855,11 +854,7 @@ def _detect_haskell(
             description="Haskell main",
             asset_value=AssetValue.HIGH,
         )
-    if _YESOD_HANDLER.fullmatch(unit.name) or (
-        unit.return_type and "Server" in unit.return_type.name
-    ):
-        return cache.haskell_handler(unit)
-    return None
+    return cache.haskell_handler(unit)
 
 
 def _detect_erlang(
@@ -1241,7 +1236,7 @@ class _SourceCache:
         self.ktor: KtorBindings | None = None
         self.nest: dict[str, NestBindings] = {}
         self._love: dict[str, dict[SourceLocation, str]] = {}
-        self._haskell: dict[str, tuple[set[str], bool]] = {}
+        self._haskell: dict[str, dict[str, str]] = {}
         self._behaviours: dict[str, set[str]] = {}
         self._python_decorators: dict[str, list[DecoratorFact]] = {}
         self.declarations = DeclarationCache(language, prepared)
@@ -1280,36 +1275,9 @@ class _SourceCache:
         path = unit.location.file_path
         if path not in self._haskell:
             root = self.declarations.syntax_root(path)
-            if root is None:
-                return None
-            modules = {
-                node_text(module).partition(".")[0]
-                for imports in root.named_children
-                if imports.type == "imports"
-                for item in imports.named_children
-                if item.type == "import"
-                if (module := item.child_by_field_name("module")) is not None
-            }
-            # Scaffolded Yesod applications re-export the framework from Import.
-            handler_module = any(
-                header.type == "header"
-                and (module := header.child_by_field_name("module")) is not None
-                and node_text(module).startswith("Handler.")
-                for header in root.named_children
-            )
-            self._haskell[path] = modules, handler_module and "Import" in modules
-        modules, prelude = self._haskell[path]
-        result = unit.return_type.name if unit.return_type else ""
-        if _YESOD_HANDLER.fullmatch(unit.name) and (
-            "Yesod" in modules or (prelude and result.startswith("Handler "))
-        ):
-            return api_tag("Yesod route handler")
-        # Quantified signatures can retain the entire arrow chain.
-        if "Servant" in modules and re.match(
-            r"(?:Servant\.)?ServerT?\s", result.rsplit("->", 1)[-1].strip()
-        ):
-            return api_tag("Servant server declaration")
-        return None
+            self._haskell[path] = haskell_handlers(root) if root else {}
+        description = self._haskell[path].get(unit.name)
+        return api_tag(description) if description else None
 
 
 def _find_repo_root(start: Path) -> Path:
