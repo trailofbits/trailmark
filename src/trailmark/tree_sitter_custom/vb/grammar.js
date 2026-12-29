@@ -502,6 +502,7 @@ module.exports = grammar({
       $.const_declaration,      // local constant
       prec(1, $.assignment_statement),
       $.call_statement,
+      $.event_handler_statement,
       $.if_statement,
       $.select_case_statement,
       $.while_statement,
@@ -577,8 +578,17 @@ module.exports = grammar({
       $.element_access
     ),
 
-    call_statement: $ => seq(
-      choice(seq(kw('Call'), $.expression), $.expression),
+    // Use ci at shared expression and statement starts so longer identifiers
+    // such as Callback, form and AddHandlerHelper win over keyword prefixes.
+    _call_body: $ => prec.right(seq(optional(ci('Call')), $.expression)),
+    call_statement: $ => seq($._call_body, $._terminator),
+
+    // Both operands are expressions. Neither the event nor the delegate is a call.
+    event_handler_statement: $ => seq(
+      field('action', choice(ci('AddHandler'), ci('RemoveHandler'))),
+      field('event', $.expression),
+      ',', optional($._newline),
+      field('handler', $.expression),
       $._terminator
     ),
 
@@ -675,7 +685,7 @@ module.exports = grammar({
     //   kw('Next'), optional(alias($.identifier, $.variable)), $._terminator
     // ),
     for_statement: $ => seq(
-      kw('For'),
+      ci('For'),
       choice(
         // With type declaration
         seq(
@@ -709,7 +719,7 @@ module.exports = grammar({
     //   kw('Next'), optional(alias($.identifier, $.variable)), $._terminator
     // ),
     for_each_statement: $ => seq(
-      kw('For'), kw('Each'),
+      ci('For'), kw('Each'),
       field('variable', $.identifier),
       kw('In'),
       field('collection', $.expression),
@@ -840,19 +850,17 @@ module.exports = grammar({
 
     parenthesized_expression: $ => seq('(', $.expression, ')'),
 
-    lambda_expression: $ => prec.right(seq(
-      choice(kw('Function'), kw('Sub')),
-      '(',
-      optional(commaSep($.lambda_parameter)),
-      ')',
-      choice(
-        $.expression,  // Single expression lambda
-        seq(           // Multi-line lambda
-          $._terminator,
-          repeat($.statement),
-          kw('End'), choice(kw('Function'), kw('Sub'))
-        )
-      )
+    // A single-line Sub can call a bare method. A Function returns an expression.
+    _lambda_parameters: $ => seq('(', optional(commaSep($.lambda_parameter)), ')'),
+    lambda_expression: $ => prec.right(choice(
+      seq(ci('Function'), $._lambda_parameters, choice(
+        $.expression,
+        seq($._terminator, repeat($.statement), kw('End'), kw('Function'))
+      )),
+      seq(ci('Sub'), $._lambda_parameters, choice(
+        alias($._call_body, $.call_statement),
+        seq($._terminator, repeat($.statement), kw('End'), kw('Sub'))
+      ))
     )),
 
     lambda_parameter: $ => seq(
@@ -938,7 +946,7 @@ module.exports = grammar({
 
     // Unary operators: e.g. -x, +x, Not x, AddressOf x
     unary_expression: $ => prec(8, seq(
-      field('operator', choice(kw('Not'), kw('AddressOf'), '-', '+')),
+      field('operator', choice(kw('Not'), ci('AddressOf'), '-', '+')),
       field('operand', $.expression)
     )),
 
