@@ -35,13 +35,13 @@ from tests.mutation_bootstrap import baseline_environment as _baseline_environme
 from tests.mutation_bootstrap import record_source_collection_exits, record_test_execution
 from tests.mutation_bootstrap import test_command as _test_command
 from tests.mutation_confirmation import FailurePrefixControls
-from tests.mutation_controls import baseline_receipt, input_fingerprint, validate_baselines
+from tests.mutation_controls import baseline_receipt, digest, input_fingerprint, validate_baselines
 from tests.mutation_coverage import collect_plan, validate_plan
-from tests.mutation_coverage import select_tests as coverage_tests
 from tests.mutation_order import prioritize_tests, relative_node_ids
+from tests.mutation_shards import by_source, ordered_tests, planned_shard, schedule
 
 VERSION = "1.14.3"
-RUNNER = "trailmark-pytest-coverage-v11"
+RUNNER = "trailmark-pytest-coverage-v12"
 
 
 def parse_shard(value: str) -> tuple[int, int]:
@@ -72,6 +72,9 @@ def _arguments() -> argparse.Namespace:
     )
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument(
+        "--plan-shards", type=int, help="Prepare balanced coverage partitions during the baseline"
+    )
+    parser.add_argument(
         "--shard", type=parse_shard, default=(1, 1), help="Run partition INDEX/TOTAL (one-based)"
     )
     parser.add_argument("--test-order", choices=["component", "collection"], default="component")
@@ -97,6 +100,10 @@ def _arguments() -> argparse.Namespace:
         parser.error("Report directories must be under coverage/ or outside the checkout")
     if args.workers < 1:
         parser.error("--workers must be positive")
+    if args.plan_shards is not None and (
+        args.plan_shards < 1 or args.baseline_shard != (1, 1) or args.test_selection != "coverage"
+    ):
+        parser.error("--plan-shards needs a positive count and a 1/1 coverage baseline")
     if version("pytest-gremlins") != VERSION:
         parser.error(
             f"Revalidate the mutation runner adapter before changing pytest-gremlins {VERSION}"
@@ -240,8 +247,10 @@ def _instrumented_writer(
 
 
 class _RequireCompleteInstrumentation:
-    def __init__(self, args: argparse.Namespace) -> None:
+    def __init__(self, args: argparse.Namespace, plans: list[dict[str, Any]]) -> None:
         self.args = args
+        self.plans = plans
+        self.partition: dict[str, Any] | None = None
         self.empty_shard = False
         self.inventory: list[dict[str, Any]] = []
         self.started = time.perf_counter()
@@ -258,16 +267,35 @@ class _RequireCompleteInstrumentation:
             raise pytest.UsageError(
                 f"Mutation instrumentation skipped files: {session.skipped_files}"
             )
-        if session is not None:
+        if session is None:
+            return
+        plan = self.plans[0]["plan"] if self.plans else {}
+        if self.args.plan_shards:
+            self.partition = schedule(
+                by_source(session.gremlins, Path.cwd()),
+                plan,
+                root=Path.cwd(),
+                order=self.args.test_order,
+                shards=self.args.plan_shards,
+                reviewed=self.args.reviewed,
+            )
+        if "partition" in plan:
+            try:
+                selected = planned_shard(
+                    by_source(session.gremlins, Path.cwd()), plan["partition"], self.args.shard
+                )
+            except ValueError as exc:
+                raise pytest.UsageError(f"Invalid shared mutation partitions: {exc}") from exc
+        else:
             if self.args.baseline_shard:
                 session.enabled = False
                 return
             selected = select_shard(session.gremlins, self.args.shard)
-            from tests.mutation_inventory import inventory
+        from tests.mutation_inventory import inventory
 
-            self.inventory = inventory(selected, Path.cwd())
-            self.empty_shard = bool(session.gremlins) and not selected
-            session.gremlins = selected
+        self.inventory = inventory(selected, Path.cwd())
+        self.empty_shard = bool(session.gremlins) and not selected
+        session.gremlins = selected
 
     def pytest_runtestloop(self) -> bool:
         # A real pytest subprocess validated neutral instrumentation, or
@@ -343,14 +371,15 @@ def _run_campaign(
         return [confirmed.get(result.gremlin.gremlin_id, result) for result in results]
 
     def uncached_tests(gremlin: Gremlin, session: plugin.GremlinSession) -> list[str]:
-        tests = list(session.test_node_ids)
         if args.test_selection == "coverage":
-            selected = coverage_tests(
-                plans[0]["plan"], str(gremlin.file_path), gremlin.line_number, tests
+            return ordered_tests(
+                plans[0]["plan"],
+                str(gremlin.file_path),
+                gremlin.line_number,
+                args.test_order,
+                Path.cwd(),
             )
-            if selected == tests or args.test_order == "collection":
-                return selected
-            return prioritize_tests(str(gremlin.file_path), selected)
+        tests = list(session.test_node_ids)
         return (
             tests
             if args.test_order == "collection"
@@ -377,7 +406,7 @@ def _run_campaign(
         plugin.JsonReporter().write_report(score, destination, skipped_files=skipped_files)
         return destination
 
-    instrumentation = _RequireCompleteInstrumentation(args)
+    instrumentation = _RequireCompleteInstrumentation(args, plans)
     with (
         patch.object(
             plugin,
@@ -411,6 +440,16 @@ def _run_campaign(
             ],
             plugins=[instrumentation],
         )
+    if result == 0 and args.plan_shards:
+        # The plugin finalizes its inventory after writing instrumented sources.
+        # Bind the resulting queues to both copies of the validated baseline context.
+        if instrumentation.partition is None or not plans or not receipts:
+            raise ValueError("Missing coverage partition plan")
+        envelope = plans[0]
+        envelope["plan"]["partition"] = instrumentation.partition
+        envelope["digest"] = digest(envelope["plan"])
+        envelope["context"]["coverage_plan"] = envelope["digest"]
+        receipts[0]["context"] = envelope["context"]
     if result == 0 and not args.baseline_shard:
         (report_dir / "inventory.json").write_text(
             json.dumps(instrumentation.inventory, indent=2) + "\n"

@@ -104,6 +104,7 @@ jobs:
       - name: Validate baseline and collect test coverage
         run: |
           scope=()
+          if [[ "$MUTATION_TEST_SELECTION" == coverage ]]; then scope+=(--plan-shards=32); fi
           if [[ "$MUTATION_REVIEWED" == true ]]; then scope+=(--reviewed); fi
           uv run --no-sync python -m tests.run_mutations "${scope[@]}" --test-group="$MUTATION_TEST_GROUP" --test-selection="$MUTATION_TEST_SELECTION" --test-order="$MUTATION_TEST_ORDER" --baseline-shard="$BASELINE_SHARD"
       - name: Upload validated baselines

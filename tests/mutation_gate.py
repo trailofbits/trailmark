@@ -18,9 +18,8 @@ from pytest_gremlins.instrumentation.transformer import transform_source
 
 from tests.mutation_campaign import combine, evaluate
 from tests.mutation_controls import digest
-from tests.mutation_coverage import select_tests as coverage_tests
 from tests.mutation_coverage import validate_plan
-from tests.mutation_order import prioritize_tests
+from tests.mutation_shards import Assignments, assigned_mutants, ordered_tests, validate_assignments
 from tests.run_mutations import RUNNER, VERSION, _source_hashes, parse_shard, select_shard
 
 
@@ -134,9 +133,9 @@ def _validate_versions(run: dict[str, Any], baseline: dict[str, Any]) -> None:
 
 def _validate_test_selection(
     root: Path, report: dict[str, Any], run: dict[str, Any], report_dir: Path | None = None
-) -> None:
+) -> Assignments | None:
     if run["test_selection"] == "full":
-        return
+        return None
     directory = report_dir if report_dir is not None else root / "coverage/gremlins"
     envelope = json.loads((directory / "coverage-plan.json").read_text())
     expected = {
@@ -157,11 +156,14 @@ def _validate_test_selection(
     tests = envelope["plan"]["tests"]
     plan = validate_plan(envelope, expected, tests, set(run["sources"]))
     for row in report["results"]:
-        selected = coverage_tests(plan, row["file_path"], row["line_number"], tests, root=root)
-        if selected != tests and run["test_order"] == "component":
-            selected = prioritize_tests(row["file_path"], selected)
+        selected = ordered_tests(
+            plan, row["file_path"], row["line_number"], run["test_order"], root
+        )
         if row["selected_tests"] != selected:
             raise ValueError("Mutation test selection differs from the validated coverage plan")
+    if "partition" in plan:
+        return validate_assignments(plan["partition"], run["shard"][1], set(run["sources"]))
+    return None
 
 
 def _validate_report(
@@ -203,6 +205,7 @@ def _file_findings(
     reviewed: dict[str, Any],
     legacy: dict[tuple[str, str], str],
     shard: tuple[int, int],
+    assignments: Assignments | None,
 ) -> list[dict[str, Any]]:
     source_path = root / path
     if (
@@ -212,7 +215,10 @@ def _file_findings(
         raise ValueError(f"Missing or stale mutation input: {path}")
     source = source_path.read_text()
     mutants, _ = transform_source(source, str(source_path.resolve()))
-    mutants = select_shard(mutants, shard)
+    if assignments is None:
+        mutants = select_shard(mutants, shard)
+    else:
+        mutants = [g for _, g in assigned_mutants(assignments, path, mutants, shard[0])]
     by_id = {r["gremlin_id"]: r for r in rows}
     if len(by_id) != len(rows) or set(by_id) != {g.gremlin_id for g in mutants}:
         raise ValueError(f"Mutation inventory does not match source: {path}")
@@ -251,7 +257,7 @@ def check(
     if run.get("shard") != list(shard):
         raise ValueError("Mutation report shard does not match the requested partition")
     _validate_report(report, baseline, allow_empty=shard[1] > 1)
-    _validate_test_selection(root, report, run, report_dir)
+    assignments = _validate_test_selection(root, report, run, report_dir)
     if baseline["scope"].keys() - run["sources"].keys():
         raise ValueError("Missing reviewed mutation input")
     by_file: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -281,6 +287,7 @@ def check(
                 reviewed=reviewed,
                 legacy=legacy,
                 shard=shard,
+                assignments=assignments,
             )
         )
     return findings

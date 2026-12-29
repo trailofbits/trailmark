@@ -122,8 +122,10 @@ and on manual dispatch. `--workers` already enables parallel execution.
 CI produces one baseline receipt and coverage plan from a single instrumented
 coverage pass. Its 32 mutation jobs reuse that evidence and execute mutants
 without replaying full baselines or prevalidating selected subsets.
-Local runs validate their own baselines by default. To reproduce a partition,
-pass the same `--shard=1/32` (one-based index/total) to both commands.
+Local runs validate their own baselines by default and deal mutants round-robin.
+To reproduce CI's balanced assignments, add `--plan-shards=32` to the shared
+coverage preparation and use the resulting `--baselines=PATH` with the runner.
+Pass the same `--shard=1/32` (one-based index/total) to the runner and gate.
 Use `--test-group=full --test-selection=full` for an unfiltered full-suite reference.
 Shared coverage preparation uses `--baseline-shard=1/1`; copy both
 `baseline-1-of-1.json` and `coverage-plan.json` together when using `--baselines=PATH`.
