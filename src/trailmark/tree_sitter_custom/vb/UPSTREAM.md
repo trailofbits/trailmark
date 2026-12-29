@@ -16,6 +16,9 @@ Trailmark retains the upstream grammar and corrects these source forms:
 - Import statements retain explicit type or namespace aliases.
 - Primitive type names can receive static member access in expressions.
 - Local array declarations retain their empty or explicit bounds.
+- Cast and `GetType` expressions distinguish type names from calls.
+- Array creation keeps bounds and element types separate from object
+  construction with `With` or `From` initializers.
 - `Using resource As New Type(...)` has an explicit construction expression.
 - Constructor arguments do not become array type suffixes.
 - `REM` comments require a keyword boundary and do not consume `Remaining`.
