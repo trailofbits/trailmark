@@ -642,7 +642,7 @@ class _Analyzer:
         return _UNKNOWN
 
     def _plugin_parameter(self, param: Node, depth: int) -> _Value:
-        """Fastify passes its instance as the first argument of a register callback."""
+        """Bind the first parameter of a recognized inline router callback."""
         fn = param.parent
         if fn is not None and fn.type == "formal_parameters":
             if next((n for n in fn.named_children if not n.is_extra), None) != param:
@@ -658,15 +658,33 @@ class _Analyzer:
                 return _UNKNOWN
         args = fn.parent
         call = args.parent if args and args.type == "arguments" else None
+        if not call or not (member := _member(call)):
+            return _UNKNOWN
+        receiver, method = member
+        if method not in {"register", "group", "guard"}:
+            return _UNKNOWN
+        arguments = _arguments(call)
+        owner = self.value(receiver, depth)
+        if owner.kind != "instance":
+            return _UNKNOWN
+        if method == "register":
+            return owner if owner.package == "fastify" and arguments[:1] == [fn] else _UNKNOWN
         if (
-            call
-            and (member := _member(call))
-            and member[1] == "register"
-            and _arguments(call)[:1] == [fn]
+            owner.package != "elysia"
+            or arguments[-1:] != [fn]
+            or param.type == "optional_parameter"
+            or any(arg.type == "spread_element" for arg in arguments)
+            or any(child.type == "async" for child in fn.children)
         ):
-            owner = self.value(member[0], depth)
-            if owner.kind == "instance" and owner.package == "fastify":
+            return _UNKNOWN
+        # Elysia chooses group(prefix, options, run) only when options is
+        # an object. A function in that slot is itself the group callback.
+        if method == "group":
+            arguments = arguments[1:]
+            if len(arguments) == 1:
                 return owner
+        if len(arguments) == 2 and self.value(arguments[0], depth).kind == "object":
+            return owner
         return _UNKNOWN
 
     def _call(self, call: Node, depth: int) -> _Value:
