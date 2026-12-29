@@ -26,6 +26,7 @@ from typing import Any
 
 from trailmark._path_glob import compile_path_glob
 from trailmark._paths import lower_suffix
+from trailmark.analysis._dart_frog import is_dart_frog_handler
 from trailmark.analysis._ecmascript_routes import detect_ecmascript_routes
 from trailmark.analysis._entrypoint_declarations import HTTP_EXPORT_NAMES, DeclarationCache
 from trailmark.analysis._framework_attributes import (
@@ -1128,14 +1129,7 @@ def _detect_dart(
     execute in-process and aren't directly attacker-reachable —
     add them via the override file if you want them surfaced.
     """
-    if (
-        unit.kind == NodeKind.FUNCTION
-        and unit.name == "onRequest"
-        and "routes" in Path(path).parts
-        and unit.parameters
-        and unit.parameters[0].type_ref is not None
-        and unit.parameters[0].type_ref.name == "RequestContext"
-    ):
+    if is_dart_frog_handler(cache.declarations, unit, path):
         return api_tag("Dart Frog request handler")
     decorators = cache.declarations.decorators(unit)
     for line in decorators:
