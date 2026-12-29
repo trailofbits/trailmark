@@ -51,6 +51,28 @@ class NativeInitializer:
 
 
 @dataclass(frozen=True)
+class SQLTrigger:
+    """One PostgreSQL registration in a top-level statement."""
+
+    location: SourceLocation
+    name: str
+    relation: str
+    symbol: str
+    argument_count: int
+    schema: str | None
+    function: str
+
+
+@dataclass(frozen=True)
+class SQLFunction:
+    """An inspected zero-argument function that can affect trigger lookup."""
+
+    schema: str
+    name: str
+    returns_trigger: bool
+
+
+@dataclass(frozen=True)
 class CExportFacts:
     """Export syntax of one C-family callable declaration, independent of its unit."""
 
@@ -115,6 +137,8 @@ class ParseState:
     objc_types: dict[str, ObjCTypeScope] = field(default_factory=dict)
     arguments: dict[str, dict[str, ArgumentScope]] = field(default_factory=dict)
     resolved_type_files: set[str] = field(default_factory=set)
+    sql_triggers: list[SQLTrigger] = field(default_factory=list)
+    sql_functions: dict[SourceLocation, SQLFunction] = field(default_factory=dict)
     call_sites: dict[str, CallSite] = field(default_factory=dict)
     java_record_block_ends: dict[SourceLocation, tuple[int, int]] = field(default_factory=dict)
     native_initializers: dict[SourceLocation, list[NativeInitializer]] = field(default_factory=dict)
@@ -140,6 +164,8 @@ class ParseState:
         for owner, scopes in other.arguments.items():
             self.arguments.setdefault(owner, {}).update(scopes)
         self.resolved_type_files.update(other.resolved_type_files)
+        self.sql_triggers.extend(other.sql_triggers)
+        self.sql_functions.update(other.sql_functions)
         self.call_sites.update(other.call_sites)
         self.java_record_block_ends.update(other.java_record_block_ends)
         self.native_initializers.update(other.native_initializers)
