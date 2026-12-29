@@ -115,6 +115,18 @@ identify a handler even when the framework dispatches it at runtime. A
 Django view, Laravel controller action or Mojolicious controller action
 can receive an entrypoint tag without a call edge from the registration.
 
+## Solidity calls through this
+
+In `this.read()`, the receiver denotes the current contract. Trailmark
+can link the call to a unique `public` or `external` method in that contract
+with inferred confidence. It checks positional argument count, including
+unnamed parameters, and retains the receiver and call site. Moving the call
+into a `try` block can therefore change the failure trace at that site.
+
+This lookup excludes constructors, virtual targets, contracts with base
+classes, named arguments and calls through other receivers. It does not
+predict whether the external call succeeds.
+
 ## C++ out-of-line methods
 
 Simple qualified definitions such as `Stream::flush` and `Stream::~Stream`

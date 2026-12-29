@@ -810,6 +810,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/call-resolution.md", "receiver types"),
     ("docs/call-resolution.md", "outside its counts"),
     ("docs/call-resolution.md", "Zero unresolved calls is not proof"),
+    ("docs/call-resolution.md", "In `this.read()`, the receiver denotes the current contract"),
     ("docs/languages.md", "A dynamic `character.only=TRUE` package argument"),
     # Graph model and directory parsing
     ("docs/graph-model.md", "@line_column"),

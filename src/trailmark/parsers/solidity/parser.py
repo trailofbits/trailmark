@@ -39,7 +39,7 @@ from trailmark.parsers._declarations import (
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._solidity_syntax import callee_start
 from trailmark.parsers._walk import walk_owned
-from trailmark.parsers.solidity._libraries import mark_library_calls, resolve_library_calls
+from trailmark.parsers.solidity._libraries import bind_member_calls, resolve_library_calls
 from trailmark.parsers.solidity._modifiers import link_calls, resolve_modifier_calls
 from trailmark.parsers.solidity._state import (
     StorageTypes,
@@ -98,7 +98,7 @@ class SolidityParser:
         resolve_local_method_calls(graph)
         resolve_inherited_method_calls(graph)
         resolve_modifier_calls(graph)
-        mark_library_calls(tree.root_node, file_path, module_id, graph)
+        bind_member_calls(tree.root_node, file_path, module_id, graph)
         resolve_library_calls(graph)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
         return graph
