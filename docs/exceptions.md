@@ -167,7 +167,9 @@ Scheduling, later awaits through aliases and promise chains remain uncertain.
   or a later resource with a single typed throw, a secondary close origin
   ends at `suppressed`. These candidates depend on successful acquisition.
   The trace cannot establish all control-flow paths or runtime suppression
-  settings.
+  settings. A [graph diff](python-api.md) shows which initializer calls
+  belong to the resource header. Moving a factory call before `try` can
+  put its failure outside the catch.
 - **PHP** treats [`trigger_error`](https://www.php.net/manual/en/function.trigger-error.php)
   and its alias `user_error` as diagnostics. The default severity is
   `E_USER_NOTICE`. Each diagnostic records the call expression and `severity`.
@@ -186,6 +188,12 @@ Scheduling, later awaits through aliases and promise chains remain uncertain.
   `noexcept` boundaries. Filters, untyped operands and incomplete hierarchies
   can leave several possible routes. A protected region only covers calls
   the parser can locate and bind.
+  For C#, a direct `System` exception base can establish a catch even
+  when the framework source is absent. For example, with `using System;`,
+  `class NotFound : InvalidOperationException {}` lets
+  `catch (InvalidOperationException)` handle `throw new NotFound()`.
+  The tracer checks the base name and the catch in their own scopes.
+  Ambiguous imports can still leave a possible bypass.
   For FunC, `catch (_, code)` and other simple wildcard handlers retain
   their written headers. A call inside the handler falls outside its own
   protected region and can reach an enclosing handler.

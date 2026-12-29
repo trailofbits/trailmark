@@ -561,14 +561,21 @@ gaps, target bindings, confidence and edge attributes.
 For a shared node, `changes.error_evidence` compares the recorded failure
 operations. The `before` and `after` objects contain the language, execution
 mode, gaps, signals, error returns, result uses, handler exits, diagnostics,
-awaited calls, protected callbacks and lexical regions. A side with no
+awaited calls, protected callbacks and lexical regions. The `type_bindings`
+map shows which exception names resolve to a different spelling in the
+trace. Changing a catch alias can change that map even when the handler
+text stays the same. Unused imports do not appear in it. A side with no
 recorded error evidence appears as `null`. Call and callback links use the
 same portable occurrence identities as the evidence sections. A missing
 link target appears as `{"missing": true}`.
 
 Region references use one-based positions within each side's lists.
-`protected_by` and `handler_bodies` refer to exception events. The
-`protected_exits` and `exit_bodies` fields refer to handler exits.
+`protected_by` and `handler_bodies` refer to exception events. In Java,
+`resource_headers` links a resource specification to its cleanup event.
+Each resource with a recorded close signal has a child region that groups
+its initializer calls with that signal. Moving a call outside the header or
+between resources can change the failure path even if the call stays on
+the same line. The `protected_exits` and `exit_bodies` fields refer to handler exits.
 Each region lists only its direct members. Calls carry their identities,
 while `signals`, `returns`, `diagnostics` and `events` refer to their
 respective lists. A nested region's `parent` points to its enclosing

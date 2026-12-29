@@ -1268,6 +1268,9 @@ and declarations outside the inspected source files.
 ## C# hierarchy coverage limits
 
 C# keeps ambiguous and uninspected base names in `csharp_bases` without
-guessing a relationship. Missing imports, `using static` and constructed
+guessing a relationship. For an unambiguous direct exception base in
+`System`, `csharp_exception_base` records the qualified name for
+[catch matching](exceptions.md) without adding a source inheritance edge.
+Missing imports, `using static` and constructed
 enclosing types can prevent a match. Check the type declaration before
 relying on a hierarchy diagram to rule out an inherited path.

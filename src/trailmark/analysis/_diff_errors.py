@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import TYPE_CHECKING, Any
 
-from trailmark.analysis._error_handlers import _contains
+from trailmark.analysis._error_handlers import _contains, exception_name
 from trailmark.models.exceptions import ExceptionEventKind
 from trailmark.models.nodes import NodeKind
 
@@ -32,6 +32,13 @@ def _regions(
             regions[event.protected_region].setdefault("protected_by", []).append(i)
             if event.kind == ExceptionEventKind.HANDLER:
                 regions[event.location].setdefault("handler_bodies", []).append(i)
+            elif event.syntax == "resource_specification":
+                # Java catches cover acquisition as well as the separate try body.
+                regions[event.location].setdefault("resource_headers", []).append(i)
+    for signal in facts.signals:
+        if signal.action == "resource_close":
+            # An initializer failure can only suppress closes of earlier resources.
+            regions.setdefault(signal.location, {})
     for i, end in enumerate(facts.exits, 1):
         if end.protected_region is not None:
             regions[end.protected_region].setdefault("protected_exits", []).append(i)
@@ -73,6 +80,19 @@ def _regions(
     return ordered
 
 
+def _type_bindings(unit: CodeUnit, facts: ErrorEvidence) -> dict[str, str]:
+    """Compare the names the trace uses, without reporting unrelated imports."""
+    if not unit.exception_events or not (facts.imports or facts.namespace):
+        return {}
+    imports = dict(facts.imports)
+    names = {t.name for event in unit.exception_events for t in event.types}
+    return {
+        name: target
+        for name in sorted(names)
+        if (target := exception_name(facts, name, imports)) != name
+    }
+
+
 class ErrorIndex:
     """Translate location links to the same call and declaration identities as the evidence diff."""
 
@@ -99,6 +119,7 @@ class ErrorIndex:
             "language": facts.language,
             "execution": facts.execution,
             "gaps": sorted(facts.gaps),
+            "type_bindings": _type_bindings(unit, facts),
             "signals": [
                 {
                     "action": s.action,

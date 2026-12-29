@@ -1257,7 +1257,10 @@ def test_exception_evidence_contract_is_documented() -> None:
     assert "An `error_evidence` change on a modified node" in _flat("docs/cli.md")
     api = _flat("docs/python-api.md")
     assert "`changes.error_evidence` compares the recorded failure operations" in api
+    assert "The `type_bindings` map shows which exception names" in api
     assert "Region references use one-based positions" in api
+    assert "`resource_headers` links a resource specification to its cleanup event" in api
+    assert "groups its initializer calls with that signal" in api
     assert "Each region lists only its direct members" in api
     trace = _flat("docs/exceptions.md")
     assert "operations and their handler coverage" in trace
@@ -1268,6 +1271,8 @@ def test_exception_evidence_contract_is_documented() -> None:
         "possible_suppressed_close",
         "unknown_resource_close_target",
         "unknown_resource_close_effect",
+        "Moving a factory call before `try` can put its failure outside the catch",
+        "a direct `System` exception base can establish a catch",
         "For FunC, `catch (_, code)` and other simple wildcard handlers",
         "ambient",
         "trigger_error",
@@ -2007,6 +2012,7 @@ def test_csharp_base_type_contract() -> None:
     assert "An interface uses `inherits` for each explicit base interface" in text
     assert "Each partial declaration resolves its bases in its own scope" in text
     assert "ambiguous and uninspected base names in `csharp_bases`" in text
+    assert "`csharp_exception_base` records the qualified name" in text
     assert "first listed base as `inherits`" not in text
 
 

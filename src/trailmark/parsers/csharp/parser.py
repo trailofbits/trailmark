@@ -109,8 +109,9 @@ class CSharpParser:
         add_module_node(root, file_path, module_id, graph)
         root = _recover_conditional_fragments(self._parser, source, root)
         bases = directory or BaseTypes()
+        bases.scopes[module_id] = BaseScope(bases)
         with callable_scope(graph):
-            _visit_module(root, file_path, module_id, graph, BaseScope(bases))
+            _visit_module(root, file_path, module_id, graph, bases.scopes[module_id])
         if directory is None:
             bases.link(graph)
         record_global_usings(root, module_id, graph)
@@ -119,6 +120,8 @@ class CSharpParser:
         bind_static_calls(graph)
         resolve_optional_overloads(graph)
         collect_source_evidence(root, file_path, graph, source=source)
+        if directory is None:
+            bases.link_exceptions(graph)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
@@ -127,6 +130,7 @@ class CSharpParser:
 
         def link(graph: CodeGraph) -> None:
             bases.link(graph)
+            bases.link_exceptions(graph)
             link_calls(graph)
 
         return parse_directory(

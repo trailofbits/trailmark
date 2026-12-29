@@ -98,6 +98,7 @@ class BaseScope:
 
     def declare(self, node: Node, unit: CodeUnit) -> int:
         """Number fragments of this file-local ID independently of source byte positions."""
+        self.index.scopes[unit.id] = self
         parts = self.index.parts.setdefault(unit.id, [])
         parts.append(unit)
         modifiers = {node_text(c) for c in node.children if c.type == "modifier"}
@@ -136,6 +137,8 @@ class BaseTypes:
     parts: dict[str, list[CodeUnit]] = field(default_factory=dict)
     file_local: set[str] = field(default_factory=set)
     parents: dict[str, str] = field(default_factory=dict)
+    scopes: dict[str, BaseScope] = field(default_factory=dict)
+    exception_bases: dict[str, str] = field(default_factory=dict)
 
     def _ancestors(self, path: str) -> Iterator[str]:
         seen = {path}
@@ -195,12 +198,21 @@ class BaseTypes:
                     return None
                 if not (dot or qualified):
                     return actual
-                if actual.arity or (qualified and actual.path not in self.namespaces):
+                if actual.arity or (
+                    qualified and actual.path != "System" and actual.path not in self.namespaces
+                ):
                     return None
                 return _Name(actual.path + "." + (path if qualified else tail), name.arity)
             if not qualified:
+                # A framework base can be relevant to a catch even without an inspected
+                # declaration. Keep its namespace distinct from local namesakes.
+                if not prefix and head == "System" and not arity:
+                    return _Name(path, name.arity)
                 imports: set[str] = set()
                 for namespace in uses.get("", ()):
+                    if namespace == _Name("System") and not arity and head.endswith("Exception"):
+                        imports.add("System")
+                        continue
                     if namespace is None or namespace.path not in self.namespaces:
                         return None
                     if self._declared(_Name(f"{namespace.path}.{head}", arity), owner):
@@ -225,6 +237,16 @@ class BaseTypes:
             if resolved is None:
                 continue
             types = self._declared(resolved, owner)
+            if (
+                first
+                and owner.kind == NodeKind.CLASS
+                and not types
+                and len(self.parts[owner.id]) == 1
+                and not resolved.arity
+                and resolved.path.rpartition(".")[0] == "System"
+                and resolved.path.endswith("Exception")
+            ):
+                self.exception_bases[owner.id] = resolved.path
             if not types or (
                 len(types) > 1
                 and (
@@ -259,6 +281,38 @@ class BaseTypes:
                         attributes=(("exact_target", True),),
                     )
         return list(edges.values())
+
+    def link_exceptions(self, graph: CodeGraph) -> None:
+        """Preserve external parents for catch matching without inventing source edges."""
+        for key, base in self.exception_bases.items():
+            unit = graph.nodes[key]
+            graph.nodes[key] = replace(
+                unit, attributes=(*unit.attributes, ("csharp_exception_base", base))
+            )
+
+        # Bind throws and catches where they were written. Two files can use the same
+        # alias for different types, or a namespace can hide an imported class.
+        owners = {e.target_id: e.source_id for e in graph.edges if e.kind == EdgeKind.CONTAINS}
+        for key, unit in graph.nodes.items():
+            if not unit.exception_events:
+                continue
+            parent = owners.get(key)
+            while parent and parent not in self.scopes:
+                parent = owners.get(parent)
+            if not parent or len(self.parts.get(parent, ())) > 1:
+                continue
+            owner = graph.nodes[parent]
+            prefix = parent.partition(":")[2]
+            names = {t.name for event in unit.exception_events for t in event.types}
+            imports = []
+            for spelling in sorted(names):
+                resolved = self.lookup(_Name(spelling), owner, prefix, self.scopes[parent])
+                if resolved and resolved.path != spelling and not resolved.arity:
+                    imports.append((spelling, resolved.path))
+            if imports:
+                graph.error_evidence[key] = replace(
+                    graph.error_evidence[key], imports=tuple(imports)
+                )
 
     def link(self, graph: CodeGraph) -> None:
         """Attach the resolved bases immediately after each type's containment edge."""

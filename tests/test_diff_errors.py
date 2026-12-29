@@ -21,7 +21,7 @@ pytestmark = pytest.mark.mutation_fast
 
 def _snapshot(root: Path, source: str, language: str = "python") -> QueryEngine:
     root.mkdir()
-    suffix = {"python": "py", "javascript": "js", "go": "go", "php": "php", "lua": "lua"}[language]
+    suffix = {"python": "py", "javascript": "js", "c_sharp": "cs"}.get(language, language)
     (root / f"app.{suffix}").write_text(source)
     engine = QueryEngine.from_directory(str(root), language=language, strict=True)
     return QueryEngine.from_snapshot(engine.to_snapshot(), verify_sources=True)
@@ -132,6 +132,143 @@ def test_protected_membership_changes_without_changing_source_operations(
     else:
         assert old["regions"][0]["signals"] == [1]
         assert "signals" not in new["regions"][0]
+
+
+@pytest.mark.parametrize(
+    ("language", "source", "owner", "spelling", "first", "second", "outcomes"),
+    [
+        (
+            "c_sharp",
+            "using Failure = System.InvalidOperationException; using Extra = System.String;\n"
+            "class NotFound : System.InvalidOperationException {} "
+            "class App { void run() { try { throw new NotFound(); } catch (Failure) {} } }",
+            "app:App.run",
+            "Failure",
+            "System.InvalidOperationException",
+            "System.ArgumentException",
+            ["caught", "graph_boundary"],
+        ),
+        (
+            "java",
+            "import java.lang.IllegalStateException; import java.util.List;\n"
+            "class App { void run() { try { throw new java.lang.IllegalStateException(); } "
+            "catch (IllegalStateException ex) {} } }",
+            "app:App.run",
+            "IllegalStateException",
+            "java.lang.IllegalStateException",
+            "custom.IllegalStateException",
+            ["graph_boundary"],
+        ),
+        (
+            "php",
+            "<?php use RuntimeException as Failure; use DateTime as Extra;\n"
+            "function run() { try { throw new RuntimeException(); } catch (Failure $e) {} }",
+            "app:run",
+            "Failure",
+            "RuntimeException",
+            "LogicException",
+            ["graph_boundary"],
+        ),
+    ],
+)
+def test_catch_rebinding_only_changes_the_affected_owner(
+    tmp_path: Path,
+    language: str,
+    source: str,
+    owner: str,
+    spelling: str,
+    first: str,
+    second: str,
+    outcomes: list[str],
+) -> None:
+    before = _snapshot(tmp_path / "before", source, language)
+    after = _snapshot(tmp_path / "after", source.replace(first, second, 1), language)
+    assert _outcomes(before, owner) == ["caught"]
+    assert _outcomes(after, owner) == outcomes
+    old, new = _change(before, after, owner)
+    assert old["type_bindings"] == {spelling: first}
+    assert new["type_bindings"] == {spelling: second}
+    assert old | {"type_bindings": new["type_bindings"]} == new
+
+
+def test_exception_bindings_do_not_depend_on_unrelated_classes_or_aliases(tmp_path: Path) -> None:
+    source = (
+        "using Failure = System.InvalidOperationException; using Extra = System.String;\n"
+        "class App { void run() { try { throw new Failure(); } catch (System.Exception) {} } }"
+    )
+    before = _snapshot(tmp_path / "before", source, "c_sharp")
+    after = _snapshot(
+        tmp_path / "after",
+        source.replace("System.String", "System.Int32") + " class Other : System.Exception {}",
+        "c_sharp",
+    )
+    for engine in (before, after):
+        (path,) = engine.error_trace("app:App.run")["paths"]
+        assert path["outcome"] == "caught"
+        assert path["steps"][0]["error_type"] == "System.InvalidOperationException"
+    assert before.diff_against(after)["nodes"]["modified"] == []
+
+
+def test_java_resource_header_owns_acquisition_and_close_across_snapshots(tmp_path: Path) -> None:
+    def source(acquire: str) -> str:
+        return (
+            "class R implements AutoCloseable { public void close() {} }\n"
+            "class App {\n"
+            "    static R open() { throw new IllegalStateException(); }\n"
+            f"    static void run() {{ {acquire} {{}} catch (IllegalStateException e) {{}} }}\n"
+            "}\n"
+        )
+
+    protected = source("try (R r = open())")
+    before = _snapshot(tmp_path / "before", protected, "java")
+    moved = _snapshot(tmp_path / "moved", "\n\n" + protected, "java")
+    after = _snapshot(tmp_path / "after", source("R r = open(); try (r)"), "java")
+    assert format_diff(moved.diff_against(before)) == "No structural changes."
+    assert _outcomes(before, "app:App.open") == ["caught"]
+    assert _outcomes(after, "app:App.open") == ["graph_boundary"]
+    old, new = _change(before, after, "app:App.run")
+    assert old["signals"] == new["signals"]
+    header, resource, body, handler = old["regions"]
+    (call,) = resource["calls"]
+    assert (call["syntax"], call["occurrence"]) == ("open()", 1)
+    assert header == {"resource_headers": [1]}
+    assert body == {"protected_by": [1, 2]}
+    assert handler == {"handler_bodies": [2]}
+    assert new["regions"] == [header, {"parent": 1, "signals": [1]}, body, handler]
+    assert resource == {**new["regions"][1], "calls": [call]}
+
+
+def test_java_failure_during_acquisition_only_closes_earlier_resources(tmp_path: Path) -> None:
+    def snapshot(name: str, a: str, b: str) -> QueryEngine:
+        return _snapshot(
+            tmp_path / name,
+            "class R implements AutoCloseable { public void close() {} }\n"
+            "class App {\n"
+            "    static R open() { throw new IllegalStateException(); }\n"
+            f"    static void run(R old) {{ try (R a = {a}; R b = {b}) {{}} "
+            "catch (IllegalStateException e) {} }\n"
+            "}\n",
+            "java",
+        )
+
+    first = snapshot("first", "open()", "old")
+    second = snapshot("second", "old", "open()")
+    before, after = _change(first, second, "app:App.run")
+    assert before["signals"] == after["signals"]
+    for engine, facts, earlier, pos in ((first, before, [], 0), (second, after, ["a"], 1)):
+        (path,) = engine.error_trace("app:App.open")["paths"]
+        assert path["outcome"] == "caught"
+        assert [
+            s["expression"] for s in path["steps"] if s["action"] == "possible_suppressed_close"
+        ] == earlier
+        resources = facts["regions"][1:3]
+        assert [r["parent"] for r in resources] == [1, 1]
+        assert [facts["signals"][r["signals"][0] - 1]["expression"] for r in resources] == [
+            "a",
+            "b",
+        ]
+        assert resources[pos]["calls"][0]["syntax"] == "open()"
+        assert "calls" not in resources[1 - pos]
 
 
 def test_changed_callable_execution_and_missing_await(tmp_path: Path) -> None:

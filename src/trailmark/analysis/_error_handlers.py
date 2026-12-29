@@ -13,7 +13,7 @@ from trailmark.models.edges import EdgeConfidence, EdgeKind
 from trailmark.models.error_trace import ErrorEvidence, ErrorStep
 from trailmark.models.exceptions import ExceptionEvent, ExceptionEventKind
 from trailmark.models.graph import CodeGraph
-from trailmark.models.nodes import SourceLocation
+from trailmark.models.nodes import NodeKind, SourceLocation
 
 _JAVA = {
     "Error": "Throwable",
@@ -158,16 +158,19 @@ def _contains(outer: SourceLocation, inner: SourceLocation) -> bool:
     )
 
 
-def _name(facts: ErrorEvidence, name: str) -> str:
+def exception_name(facts: ErrorEvidence, name: str, imports: dict[str, str] | None = None) -> str:
+    """Resolve the spelling used in a throw or handler in the owner's scope."""
+    if imports is None:
+        imports = dict(facts.imports)
     if facts.language == "php":
         if name.startswith("\\"):
             return name[1:]
         first, sep, rest = name.partition("\\")
-        alias = dict(facts.imports).get(first.lower())
+        alias = imports.get(first.lower())
         if alias:
             return alias + sep + rest
         return facts.namespace + "\\" + name if facts.namespace else name
-    return dict(facts.imports).get(name, name)
+    return imports.get(name, name)
 
 
 def thrown_type(facts: ErrorEvidence, event: ExceptionEvent) -> str | None:
@@ -183,7 +186,7 @@ def thrown_type(facts: ErrorEvidence, event: ExceptionEvent) -> str | None:
             constant = re.match(r"([A-Z]\w*(?:::[A-Z]\w*)*)(?:\.new\b|\s*[,)]|$)", value)
             if constant:
                 return constant[1]
-    return _name(facts, event.types[0].name) if len(event.types) == 1 else None
+    return exception_name(facts, event.types[0].name) if len(event.types) == 1 else None
 
 
 def _key(name: str, language: str) -> str:
@@ -216,6 +219,17 @@ class Handlers:
         self.language = language
         self.bases: dict[str, set[str]] = defaultdict(set)
         self.builtins, self.root = _HIERARCHIES.get(language, ({}, None))
+        self.csharp_classes: set[str] = set()
+        if language == "c_sharp":
+            for key, facts in graph.error_evidence.items():
+                unit = graph.nodes[key]
+                if facts.language != language or unit.kind != NodeKind.CLASS:
+                    continue
+                path = key.rsplit(":", 1)[-1]
+                self.csharp_classes.add(path)
+                base = dict(unit.attributes).get("csharp_exception_base")
+                if base:
+                    self.bases[self._type_key(path)].add(_key(str(base), language))
         for edge in graph.edges:
             if edge.kind != EdgeKind.INHERITS or edge.source_id not in graph.error_evidence:
                 continue
@@ -224,16 +238,22 @@ class Handlers:
             source = edge.source_id.rsplit(":", 1)[-1]
             base = edge.target_id.rsplit(":", 1)[-1]
             if language == "java":
-                base = _name(graph.error_evidence[edge.source_id], base)
-            self.bases[_key(source, language)].add(_key(base, language))
+                base = exception_name(graph.error_evidence[edge.source_id], base)
+            self.bases[self._type_key(source)].add(self._type_key(base))
+
+    def _type_key(self, name: str) -> str:
+        # System.X and X can refer to different types if the source declares X.
+        if name in self.csharp_classes:
+            return "global::" + name
+        return _key(name, self.language)
 
     def _match(self, actual: str | None, expected: str) -> bool | None:
-        wanted = _key(expected, self.language)
+        wanted = self._type_key(expected)
         if wanted == self.root:
             return True
         if not actual:
             return None
-        current = _key(actual, self.language)
+        current = self._type_key(actual)
         if self.language == "erlang":
             return current == wanted if wanted in {"throw", "exit", "error"} else None
         seen = set()
@@ -302,7 +322,7 @@ class Handlers:
         for clause in clauses:
             end = next((e for e in facts.exits if e.block == clause.location), None)
             mode = end.match if end else "typed"
-            names = [_name(facts, t.name) for t in clause.types]
+            names = [exception_name(facts, t.name) for t in clause.types]
             if not names and self.language == "ruby":
                 names = ["StandardError"]
             if not names and self.language == "erlang":
