@@ -407,7 +407,9 @@ being promoted to entrypoints. Custom records, enums, type aliases (represented
 as structs with `aiken_type_kind=alias`), and import dependencies are retained.
 
 Direct calls and pipeline stages resolve to known lexical functions or explicit
-same-file validator handlers. Parameters and pattern bindings conservatively
+same-file validator handlers. Named validators require a qualifier such as
+`payments.mint` to call a handler. A bare `mint` can refer to a helper or an
+import even inside the `mint` handler. Parameters and pattern bindings conservatively
 shadow names throughout a function. Anonymous functions get separate nodes
 with byte-offset IDs; their calls and branches belong to those nodes. Editing
 earlier source can change these IDs. Passing a function as an argument does not

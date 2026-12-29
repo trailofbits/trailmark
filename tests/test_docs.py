@@ -775,6 +775,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     # Solidity persistent state
     ("docs/languages.md", "state_variable"),
     ("docs/languages.md", "file:payments.spend"),
+    ("docs/languages.md", "Named validators require a qualifier"),
     ("docs/languages.md", "Aiken can resolve public functions through exact `use` paths"),
     ("docs/languages.md", "An absent edge is not proof"),
     ("docs/languages.md", "storage aliases"),
