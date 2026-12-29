@@ -521,17 +521,30 @@ Route::get('/users/{id}', [UserController::class, 'show']);
 
 ### Symfony
 
-Controller classes with `#[Route('/path', methods: ['GET'])]` attributes (PHP 8+) or annotations (`@Route(...)`) on older versions.
+Trailmark resolves PHP 8 route attributes and legacy `@Route` annotations
+on controller methods using PHP class imports. An alias applies only after
+its import and within the same namespace block.
 
 ```php
-#[Route('/products', methods: ['GET'])]
-public function list(): Response { ... }
+use Symfony\Component\Routing\Attribute\Route as Endpoint;
+
+class Products {
+    #[Endpoint('/products', methods: ['GET'])]
+    public function list(): Response { ... }
+}
 ```
 
 - **Scope:** class method
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** `^\s*#\[\s*Route\s*\(` (attributes) or `^\s*\*\s*@Route\s*\(` (annotations).
-- **Source:** <https://symfony.com/doc/current/routing.html>
+- **Pattern:** `Symfony\Component\Routing\Attribute\Route` or the older
+  `Symfony\Component\Routing\Annotation\Route`. Grouped imports and
+  qualified names work for attributes and `@Route(...)` annotations.
+  A bare `Route` in the global namespace remains a convention unless an
+  import or a declared type identifies another class. A class attribute
+  alone does not mark its methods.
+- **Sources:** [Symfony routing](https://symfony.com/doc/current/routing.html),
+  [Symfony 5.x routing](https://symfony.com/doc/5.x/routing.html) and
+  [PHP name resolution](https://www.php.net/manual/en/language.namespaces.rules.php)
 
 ### WordPress hooks
 
