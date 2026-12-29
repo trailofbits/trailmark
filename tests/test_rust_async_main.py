@@ -38,7 +38,7 @@ def _check_main(tmp_path: Path, source: str, *, launcher: bool) -> QueryEngine:
     return engine
 
 
-@pytest.mark.parametrize("crate", ["tokio", "async_std", "actix_web"])
+@pytest.mark.parametrize("crate", ["tokio", "async_std", "actix_web", "rocket", "actix_rt"])
 @pytest.mark.parametrize(
     "prefix",
     [
@@ -79,6 +79,9 @@ def test_rust_main_respects_source_shadowing_and_absolute_paths(tmp_path: Path) 
         "#[tokio::main]\nfn main() {}",
         "#[other::main]\nasync fn main() {}",
         "mod tokio {}\n#[tokio::main]\nasync fn main() {}",
+        "mod rocket {}\n#[rocket::main]\nasync fn main() {}",
+        "use other as actix_rt;\n#[actix_rt::main]\nasync fn main() {}",
+        "#[rocket::launch]\nasync fn main() {}",
         "use other as tokio;\n#[tokio::main]\nasync fn main() {}",
         "use other::main;\n#[main]\nasync fn main() {}",
         "use tokio::*;\nuse actix_web::*;\n#[main]\nasync fn main() {}",

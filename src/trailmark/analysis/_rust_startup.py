@@ -5,7 +5,9 @@ from tree_sitter import Node
 from trailmark.parsers.rust._contract_names import Names
 from trailmark.parsers.rust._contract_syntax import Path, attributes
 
-_LAUNCHERS: dict[Path, str] = {(crate,): crate for crate in ("tokio", "async_std", "actix_web")}
+_LAUNCHERS: dict[Path, str] = {
+    (crate,): crate for crate in ("tokio", "async_std", "actix_web", "rocket", "actix_rt")
+}
 _MAIN = {"main": set(_LAUNCHERS.values())}
 
 

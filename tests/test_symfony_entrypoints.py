@@ -11,6 +11,7 @@ pytestmark = pytest.mark.mutation_fast
 _ROUTING = r"Symfony\Component\Routing"
 _ATTRIBUTE = _ROUTING + r"\Attribute\Route"
 _ANNOTATION = _ROUTING + r"\Annotation\Route"
+_SENSIO = r"Sensio\Bundle\FrameworkExtraBundle\Configuration\Route"
 
 
 def _engine(root: Path, source: str) -> QueryEngine:
@@ -40,6 +41,9 @@ def _engine(root: Path, source: str) -> QueryEngine:
         (f"use {_ANNOTATION} as Legacy;", "#[Legacy('/ok')]"),
         (f"use {_ANNOTATION} as Legacy;", '/** @Legacy("/ok") */'),
         ("", rf'/** @\{_ANNOTATION}("/ok") */'),
+        (f"use {_SENSIO};", '/** @Route("/ok") */'),
+        (f"use {_SENSIO} as Legacy;", '/** @Legacy("/ok") */'),
+        ("", rf'/** @\{_SENSIO}("/ok") */'),
     ],
 )
 def test_symfony_marker_tracks_the_import_and_owning_method(
@@ -83,6 +87,8 @@ def test_symfony_marker_tracks_the_import_and_owning_method(
         ("use Route;", "#[Route('/ok')]"),
         (f"use {_ATTRIBUTE};", "#[Route★('/ok')]"),
         (r"use Local\Route;", '/** @Route("/ok") */'),
+        (f"use {_SENSIO};", "#[Route('/ok')]"),
+        (r"use Local\Route as Legacy;", '/** @Legacy("/ok") */'),
         (r"use Local\Route as Endpoint;", "#[Endpoint('/ok')]"),
         (r"use Local\{Audit, Route};", "#[Audit, Route('/ok')]"),
         (r"use Local as Symfony;", rf"#[{_ATTRIBUTE}('/ok')]"),

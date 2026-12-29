@@ -631,6 +631,10 @@ class Products {
 - **Pattern:** `Symfony\Component\Routing\Attribute\Route` or the older
   `Symfony\Component\Routing\Annotation\Route`. Grouped imports and
   qualified names work for attributes and `@Route(...)` annotations.
+  In PHPDoc, Trailmark also recognizes the legacy
+  [Sensio annotation](https://symfony.com/bundles/SensioFrameworkExtraBundle/current/annotations/routing.html)
+  `Sensio\Bundle\FrameworkExtraBundle\Configuration\Route`. A PHP 8 attribute
+  using that legacy class does not qualify.
   A bare `Route` in the global namespace remains a convention unless an
   import or a declared type identifies another class. A class attribute
   alone does not mark its methods.
@@ -1334,8 +1338,11 @@ The file-level `fn main()` receives `user_input`, `trusted_internal`, `low`
 by default. An async main attribute on `async fn main()` changes the trust
 level to `untrusted_external` and the asset value to `high`.
 Trailmark recognizes the `main` macros from [Tokio](https://docs.rs/tokio/latest/tokio/attr.main.html),
-[async-std](https://docs.rs/async-std/latest/async_std/attr.main.html)
-and [Actix Web](https://docs.rs/actix-web/latest/actix_web/attr.main.html).
+[async-std](https://docs.rs/async-std/latest/async_std/attr.main.html),
+[Actix Web](https://docs.rs/actix-web/latest/actix_web/attr.main.html),
+[Actix Runtime](https://docs.rs/actix-rt/latest/actix_rt/attr.main.html)
+and [Rocket](https://docs.rs/rocket/latest/rocket/attr.main.html).
+`#[actix_rt::main]` and `#[rocket::main]` follow the same binding rules.
 For example, `#[::tokio::main(flavor = "current_thread")]` and the alias below
 both select the Tokio policy.
 

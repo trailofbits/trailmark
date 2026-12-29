@@ -519,6 +519,7 @@ _SYMFONY_ROUTES = {
     "symfony.component.routing.attribute.route",
     "symfony.component.routing.annotation.route",
 }
+_SENSIO_ROUTE = "sensio.bundle.frameworkextrabundle.configuration.route"
 
 
 def _symfony_methods(module: _PhpFile, declarations: DeclarationCache) -> Iterator[str]:
@@ -528,17 +529,24 @@ def _symfony_methods(module: _PhpFile, declarations: DeclarationCache) -> Iterat
         if owner is None:
             continue
         for marker in declarations.decorators(module.index.graph.nodes[owner]):
-            match = _PHP_ATTRIBUTE.match(marker) or _PHP_ANNOTATION.match(marker)
+            annotation = _PHP_ANNOTATION.match(marker)
+            match = annotation or _PHP_ATTRIBUTE.match(marker)
             if not match:
                 continue
             name = match[1]
             target = php_key(module.names.class_name(name, method))
+            # Only PHPDoc can use the legacy Sensio annotation class.
+            legacy = annotation is not None and target == _SENSIO_ROUTE
             # Keep the global shorthand for snippets without an import or local type.
-            if target in _SYMFONY_ROUTES or (
-                name == "Route"
-                and target == "route"
-                and not module.names.at(method).name
-                and "route" not in module.symbols.classes
+            if (
+                target in _SYMFONY_ROUTES
+                or legacy
+                or (
+                    name == "Route"
+                    and target == "route"
+                    and not module.names.at(method).name
+                    and "route" not in module.symbols.classes
+                )
             ):
                 yield owner
                 break
