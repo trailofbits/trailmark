@@ -987,6 +987,28 @@ destructor name. Recovery preserves original bytes, source sites,
 and diagnostics; `cpp_declaration_markers` records each excluded token and role.
 Macro-generated namespace prefixes and unproven annotations remain unexpanded.
 
+## Java records
+
+Java 16+ record declarations appear as classes with `java_record=true`.
+The class's `parameters` list preserves the record components in header
+order. Explicit methods and constructors own their calls, branches and
+failures. A compact constructor has `java_compact_constructor=true` and
+takes its parameter names and types from the header. Fixed parameter lists
+can carry binding evidence. Varargs retain their array type and have no
+binding profile.
+
+Trailmark records each written `implements` clause at the interface's
+source location. An unavailable interface can leave an unresolved target.
+Generated accessors, fields, constructors and methods have no source nodes.
+Calls that could select an implicit constructor or accessor can remain
+proxies. A record declared inside a nested block has an `@line_column`
+suffix so separate blocks can use the same name. Competing constructors
+remain unresolved.
+
+For Java 25+ instance `main` methods, the record needs an accessible
+zero-argument constructor. An implicit canonical constructor meets that
+requirement only for a record with no components.
+
 ## C-family preprocessing limitations
 
 C# groups direct top-level statements under `module:<top-level>`. This
@@ -1194,18 +1216,9 @@ Missing, ambiguous or inaccessible targets can leave no edge. Check the
 header before ruling out a base, especially for nested types, type aliases
 and declarations outside the inspected source files.
 
-## Other hierarchy coverage limits
+## C# hierarchy coverage limits
 
-A comparison with the C++ struct-inheritance defect found related coverage gaps:
-
-- Java record declarations are currently skipped, including their explicit
-  methods and implemented interfaces.
-- C# keeps ambiguous and uninspected base names in `csharp_bases` without
-  guessing a relationship. Missing imports, `using static` and constructed
-  enclosing types can prevent a match.
-
-Agents should inspect the original type headers and bodies before relying on a
-class-hierarchy diagram or the absence of inherited paths in these cases. The
-source declaration determines whether a relationship is inheritance or interface
-implementation. These gaps need frontend-specific handling; C++ base-clause
-extraction does not supply the missing semantics for another language.
+C# keeps ambiguous and uninspected base names in `csharp_bases` without
+guessing a relationship. Missing imports, `using static` and constructed
+enclosing types can prevent a match. Check the type declaration before
+relying on a hierarchy diagram to rule out an inherited path.

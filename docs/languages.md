@@ -21,7 +21,7 @@ header handling, and cross-file linking are in [Graph model](graph-model.md).
 | C++ | `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.hxx` | `cpp` | functions, classes, structs, namespaces |
 | C# | `.cs` | `c_sharp` | methods, classes, interfaces, structs, enums, namespaces |
 | PowerShell | `.ps1`, `.psm1` | `powershell` | functions, filters, classes, methods, script blocks, parameters, command calls, imports |
-| Java | `.java` | `java` | methods, classes, interfaces, enums |
+| Java | `.java` | `java` | methods, classes, records, interfaces, enums |
 | VB.NET | `.vb` | `vb` | namespaces, modules, types, methods, constructors/accessors, lambdas, overloads, direct calls |
 | Go | `.go` | `go` | functions, methods, inline callbacks, structs, interfaces |
 | Rust | `.rs` | `rust` | functions, structs, traits, enums, impl blocks, `verus!` blocks |

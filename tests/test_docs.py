@@ -1909,7 +1909,6 @@ def test_cpp_identity_and_preprocessing_contracts() -> None:
         "different owners for the same physical function",
         "at most 64 recovery profile parses",
         "calls stay uncertain after directory linking",
-        "Java record declarations are currently skipped",
     ):
         assert text in guide
     assert (
@@ -2112,6 +2111,23 @@ def test_parser_plugin_contract_and_example(tmp_path: Path) -> None:
     assert module.location.start_line == module.location.end_line == 1
     assert graph.source_digests == {str(source): hashlib.sha256(source.read_bytes()).hexdigest()}
     QueryEngine.from_snapshot(QueryEngine.from_graph(graph).to_snapshot(), verify_sources=True)
+
+
+def test_java_record_contract() -> None:
+    assert "methods, classes, records, interfaces, enums" in _flat("docs/languages.md")
+    guide = _flat("docs/parser-coverage.md")
+    for text in (
+        "## Java records",
+        "classes with `java_record=true`",
+        "record components in header order",
+        "`java_compact_constructor=true`",
+        "Varargs retain their array type and have no binding profile",
+        "each written `implements` clause",
+        "Generated accessors, fields, constructors and methods have no source nodes",
+        "separate blocks can use the same name",
+        "the record needs an accessible zero-argument constructor",
+    ):
+        assert text in guide
 
 
 def test_javascript_and_typescript_handler_binding_limits() -> None:

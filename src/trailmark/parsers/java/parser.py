@@ -43,6 +43,7 @@ from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._jvm import java_bases
 from trailmark.parsers._nesting import bounded_nesting
 from trailmark.parsers._walk import walk_owned
+from trailmark.parsers.java._records import guard_implicit_methods, guard_record_scope
 from trailmark.parsers.java._resources import JavaCalls
 
 _BRANCH_NODE_TYPES = frozenset(
@@ -65,12 +66,16 @@ _EXTENSIONS = (".java",)
 
 _CLASS_NODE_KINDS: dict[str, NodeKind] = {
     "class_declaration": NodeKind.CLASS,
+    "record_declaration": NodeKind.CLASS,
     "interface_declaration": NodeKind.INTERFACE,
     "enum_declaration": NodeKind.ENUM,
 }
 
 _FUNCTION_TYPES = frozenset(
     {"method_declaration", "constructor_declaration"},
+)
+_BODY_BOUNDARIES = frozenset(
+    {"lambda_expression", "class_declaration", "record_declaration", "class_body"}
 )
 
 
@@ -103,6 +108,7 @@ class JavaParser:
         link_type_relationships(graph)
         bind_lexical_calls(graph)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
+        guard_implicit_methods(graph)
         calls.collect(graph, tree.root_node, _package_of(graph, module_id))
         return graph
 
@@ -174,7 +180,7 @@ def _extract_class(
     *,
     name_override: str | None = None,
 ) -> None:
-    """Extract a class, interface, or enum declaration."""
+    """Extract a class, record, interface, or enum declaration."""
     name_node = node.child_by_field_name("name")
     if name_node is None and name_override is None:
         return
@@ -183,8 +189,27 @@ def _extract_class(
     kind = _CLASS_NODE_KINDS.get(node.type, NodeKind.CLASS)
     location = make_location(node, file_path)
     flags = _modifiers(node)
+    record = node.type == "record_declaration"
+    if (
+        record
+        and parent_id is not None
+        and graph.nodes[parent_id].kind in {NodeKind.METHOD, NodeKind.FUNCTION}
+        and node.parent is not None
+    ):
+        # Disjoint blocks may each declare a record with the same simple name.
+        block = node.parent
+        end = block.end_point
+        graph._parse_state.java_record_block_ends[location] = (end.row + 1, end.column)  # noqa: SLF001
+        if block.parent and block.parent.type not in {
+            "method_declaration",
+            "constructor_declaration",
+            "compact_constructor_declaration",
+            "lambda_expression",
+        }:
+            class_id += f"@{location.start_line}_{location.start_col}"
     inner = (
         kind == NodeKind.CLASS
+        and not record
         and parent_id is not None
         and graph.nodes[parent_id].kind in {NodeKind.CLASS, NodeKind.ENUM}
         and "static" not in flags
@@ -195,9 +220,13 @@ def _extract_class(
         name=class_name,
         kind=kind,
         location=location,
-        type_parameters=extract_type_parameters(node),
+        parameters=tuple(_extract_parameters(node)) if record else (),
+        type_parameters=extract_type_parameters(
+            node, field_name="type_parameters" if record else None
+        ),
         docstring=_extract_docstring(node),
         attributes=(("java_servlet_base", _servlet_base(node)),)
+        + ((("java_record", True),) if record else ())
         + ((("java_package_private", True),) if _package_private(node, flags) else ())
         + ((("java_abstract", True),) if "abstract" in flags else ())
         + ((("java_private", True),) if "private" in flags else ())
@@ -230,7 +259,11 @@ def _visit_class_body(
         if child.type == "enum_body_declarations":
             children.extend(reversed(child.children))
             continue
-        if child.type in _FUNCTION_TYPES:
+        if child.type in _FUNCTION_TYPES or (
+            node.type == "record_declaration"
+            and child.type == "compact_constructor_declaration"
+            and _get_func_name(child) == graph.nodes[class_id].name
+        ):
             _extract_function(
                 child,
                 file_path,
@@ -266,6 +299,28 @@ def _extract_inheritance(
                 )
             )
         return
+    if node.type == "record_declaration":
+        interfaces = node.child_by_field_name("interfaces")
+        types = first_child_by_type(interfaces, "type_list") if interfaces is not None else None
+        for syntax in types.named_children if types else ():
+            base = syntax
+            if syntax.type == "annotated_type" and syntax.named_children:
+                base = syntax.named_children[-1]
+            if base.type not in {"type_identifier", "scoped_type_identifier", "generic_type"}:
+                continue
+            name = _parse_type_node(base).name
+            if name:
+                graph.edges.append(
+                    CodeEdge(
+                        class_id,
+                        f"{module_id}:{name}",
+                        EdgeKind.IMPLEMENTS,
+                        EdgeConfidence.INFERRED,
+                        make_location(base, graph.nodes[class_id].location.file_path),
+                        (("java_record_interface", name),),
+                    )
+                )
+        return
     for kind, name in java_bases(node):
         graph.edges.append(
             CodeEdge(
@@ -300,6 +355,13 @@ def _extract_function(
     if node.type == "lambda_expression":
         kind = NodeKind.FUNCTION
     unit, calls = _function_unit(node, file_path, func_id=func_id, func_name=func_name, kind=kind)
+    if node.type == "compact_constructor_declaration" and class_id is not None:
+        # JLS §8.10.4.2 derives this signature from the record header.
+        unit = replace(
+            unit,
+            parameters=graph.nodes[class_id].parameters,
+            attributes=(*unit.attributes, ("java_compact_constructor", True)),
+        )
     body = node.child_by_field_name("body")
     func_id = add_callable(graph, unit)
     add_contains_edge(graph, container_id, func_id)
@@ -369,7 +431,7 @@ def _visit_node(
     calls: list[tuple[str, Node]],
 ) -> None:
     """Recursively visit a node, collecting body info."""
-    if node.type in {"lambda_expression", "class_declaration", "class_body"}:
+    if node.type in _BODY_BOUNDARIES:
         return
     if node.type in _BRANCH_NODE_TYPES:
         cond = node.child_by_field_name("condition")
@@ -665,11 +727,22 @@ def _bind_constructors(graph: CodeGraph) -> None:
     bases = {e.source_id: e.target_id for e in graph.edges if e.kind == EdgeKind.INHERITS}
     types: dict[str, list[str]] = {}
     constructors: dict[str, list[str]] = {}
+    records: set[str] = set()
     for unit in graph.nodes.values():
         if unit.kind == NodeKind.CLASS:
             types.setdefault(unit.name, []).append(unit.id)
+            if dict(unit.attributes).get("java_record"):
+                records.add(unit.id)
         _index_constructor(unit, graph, owners, constructors)
+    for type_id in records:
+        targets = constructors.get(type_id, [])
+        owner = graph.nodes[type_id]
+        if len(targets) == 1 and graph.nodes[targets[0]].parameters != owner.parameters:
+            # A lone convenience constructor still competes with an implicit canonical one.
+            del constructors[type_id]
     graph.edges[:] = [_constructor_edge(e, owners, bases, types, constructors) for e in graph.edges]
+    if records:
+        guard_record_scope(graph, owners, records)
 
 
 def _bind_anonymous_bases(graph: CodeGraph) -> None:
@@ -903,7 +976,7 @@ def _extract_nested_callables(
         for nested in walk_owned(
             body,
             root_is_owner=False,
-            boundaries=frozenset({"lambda_expression", "class_declaration", "class_body"}),
+            boundaries=_BODY_BOUNDARIES,
         ):
             if nested.type == "lambda_expression":
                 _extract_function(
@@ -916,7 +989,7 @@ def _extract_nested_callables(
                         f"$lambda@{nested.start_point.row + 1}_{nested.start_point.column}"
                     ),
                 )
-            elif nested.type == "class_declaration":
+            elif nested.type in {"class_declaration", "record_declaration"}:
                 _extract_class(nested, file_path, module_id, graph, func_id)
             elif (
                 nested.type == "class_body"

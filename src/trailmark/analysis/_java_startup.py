@@ -145,8 +145,13 @@ class _JavaTypes:
         flags = dict(owner.attributes)
         if owner.kind != NodeKind.CLASS or flags.get("java_inner") or flags.get("java_abstract"):
             return False
-        constructors = self.constructors.get(owner.id)
-        if not constructors:
+        constructors = self.constructors.get(owner.id, [])
+        if flags.get("java_record"):
+            # An implicit canonical constructor takes one parameter per component,
+            # even in the presence of explicit noncanonical constructors.
+            if not owner.parameters and not any(not c.parameters for c in constructors):
+                return not flags.get("java_private")
+        elif not constructors:
             # The implicit constructor has the same access as the class.
             return not flags.get("java_private")
         return any(

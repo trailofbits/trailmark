@@ -51,6 +51,8 @@ _SCOPES = frozenset(
         "enum_class_body",
         "method_declaration",
         "constructor_declaration",
+        "record_declaration",
+        "compact_constructor_declaration",
         "function_declaration",
         "block",
         "lambda_expression",
