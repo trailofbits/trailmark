@@ -307,6 +307,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ),
     ("docs/languages.md", "diagnosed once per opaque boundary"),
     ("docs/entrypoints.md", "except declarations explicitly marked non-executable"),
+    ("docs/entrypoints.md", "can receive a `List<String>`, even when that parameter is optional"),
     ("CONTRIBUTING.md", "supplies unstripped symbols only after every executable byte matches"),
     (
         "docs/binaries.md",
