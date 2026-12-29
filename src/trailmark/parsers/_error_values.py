@@ -303,8 +303,12 @@ def collect_error_values(root: Node, path: str, graph: CodeGraph) -> None:
         if unit.kind in {NodeKind.FUNCTION, NodeKind.METHOD}
     }
     resolved = _resolved_call_sites(graph)
+    if language == "zig":
+        from trailmark.parsers.zig.parser import function_location
+    else:
+        function_location = make_location
     for decl in syntax_nodes(root, _FUNCTIONS):
-        unit = owners.get(make_location(decl, path))
+        unit = owners.get(function_location(decl, path))
         if not unit:
             continue
         facts = graph.error_evidence[unit.id]

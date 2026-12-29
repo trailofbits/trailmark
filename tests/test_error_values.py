@@ -170,6 +170,80 @@ fn optional() -> Option<u8> { Some(read()?) }
         assert engine.error_trace(name)["origins"] == []
 
 
+@pytest.mark.parametrize(
+    ("origin", "caller", "start"),
+    [
+        ("", "", (1, 0)),
+        ("pub ", "", (1, 4)),
+        ("", "pub ", (1, 0)),
+        ("pub ", "pub ", (1, 4)),
+        ("pub\n", "pub\n", (2, 0)),
+        ("pub inline ", "pub inline ", (1, 4)),
+    ],
+)
+def test_zig_visibility_preserves_return_and_use_owners(
+    tmp_path: Path, origin: str, caller: str, start: tuple[int, int]
+) -> None:
+    source = (
+        f"{origin}fn toss() !u8 {{ return error.Bad; }}\n"
+        f"{caller}fn route() !u8 {{ return try toss(); }}\n"
+        f"{caller}fn consume() u8 {{ return toss() catch 9; }}\n"
+    )
+    path = tmp_path / "app.zig"
+    path.write_text(source)
+    graph = parse_file(str(path), "zig", strict=True)
+    engine = QueryEngine.from_graph(graph)
+    location = graph.nodes["app:toss"].location
+    assert (location.start_line, location.start_col) == start
+    trace = engine.error_trace("toss")
+    (error,) = trace["origins"]
+    assert (error["node_id"], error["action"], error["expression"]) == (
+        "app:toss",
+        "return_error",
+        "error.Bad",
+    )
+    assert _routes(trace) == {
+        "route": (["forward"], "graph_boundary"),
+        "consume": (["consume"], "consumed"),
+    }
+    assert len(trace["paths"]) == 2
+    for route in trace["paths"]:
+        _, call, result = route["steps"]
+        assert call["node_id"] == result["node_id"]
+        (site,) = engine.call_sites(call["node_id"])
+        assert site["id"] == call["call_site_id"]
+        assert site["syntax"] == "toss()"
+        line = source.splitlines()[call["location"]["start_line"] - 1]
+        assert f"fn {call['node_id'].split(':')[-1]}(" in line
+        assert call["location"]["start_col"] == line.index("toss(") + len("toss")
+    restored = QueryEngine.from_snapshot(engine.to_snapshot())
+    assert restored.error_trace("app:toss") == trace
+
+
+def test_zig_public_container_methods_do_not_share_result_evidence(tmp_path: Path) -> None:
+    source = """const Box = struct {
+    pub fn toss() !u8 { return error.Bad; }
+    pub fn run() u8 { return toss() catch 9; }
+};
+pub fn toss() !u8 { return 0; }
+"""
+    path = tmp_path / "app.zig"
+    path.write_text(source)
+    graph = parse_directory(str(tmp_path), "zig", strict=True)
+    engine = QueryEngine.from_graph(graph)
+    assert not engine.error_trace("app:toss")["origins"]
+    trace = engine.error_trace("app:Box.toss")
+    (failure,) = trace["paths"]
+    assert failure["outcome"] == "consumed"
+    assert [(s["node_id"], s["action"]) for s in failure["steps"]] == [
+        ("app:Box.toss", "return_error"),
+        ("app:Box.run", "caller"),
+        ("app:Box.run", "consume"),
+    ]
+    assert graph.nodes["app:Box.toss"].location.start_col == 8
+    assert graph.nodes["app:toss"].location.start_col == 4
+
+
 def test_zig_catch_fallback_and_payload(tmp_path: Path) -> None:
     engine = _engine(
         tmp_path,

@@ -163,7 +163,9 @@ Scheduling, later awaits through aliases and promise chains remain uncertain.
   forwards, selected checks, wrapping and fallbacks. Rust `?` in a function
   returning `Option` does not start an error trace. Swift `try?` and `try!`
   affect thrown errors independently of a returned `Result`. Unresolved uses
-  end at `unknown_result_use`. Panic, abort and revert have separate paths.
+  end at `unknown_result_use`. Zig `pub` preserves error returns, `try`
+  propagation and `catch` fallbacks on both functions and container methods.
+  Panic, abort and revert have separate paths.
 - **C, C++ and Objective-C** treat conventional sentinels such as `-1` and
   `NULL` as uncertain candidates. Matching C jump-buffer spellings can suggest
   a `nonlocal_jump` target. Ruby symbol tags can also suggest a nonlocal target.
