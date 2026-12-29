@@ -37,6 +37,7 @@ from trailmark.analysis._framework_attributes import (
 )
 from trailmark.analysis._go_rust_routes import detect_go_rust_entrypoints
 from trailmark.analysis._minimal_api import detect_minimal_api
+from trailmark.analysis._module_hooks import record_module_hooks
 from trailmark.analysis._native_callbacks import detect_native_callbacks
 from trailmark.analysis._python_decorators import DecoratorFact, python_decorators
 from trailmark.analysis._python_php_entrypoints import detect_python_php_entrypoints
@@ -318,6 +319,8 @@ def _detect_framework_entrypoints(
         result.update(detect_ecmascript_routes(graph, cache.declarations))
     if extensions & {".go", ".rs"}:
         result.update(detect_go_rust_entrypoints(graph, cache.declarations))
+    if extensions & {".go", ".erl"}:
+        record_module_hooks(graph, cache.declarations, cache.owners)
     if extensions & {".c", ".cpp", ".cc", ".cxx"}:
         result.update(detect_native_callbacks(graph, cache.declarations))
     if ".cs" in extensions:

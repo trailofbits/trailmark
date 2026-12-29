@@ -298,6 +298,26 @@ whether a route is mounted or a server starts.
   import. A `Handler.*` module using the project prelude `Import` must
   also declare a `Handler` result.
 
+### Go and Erlang initialization
+
+`entrypoint_evidence()` retains initialization hooks without adding
+attack-surface tags or caller edges. A hook appears in
+`entrypoint_candidates()` unless another rule already reports its target.
+
+- `go.init` identifies each package-level `init` declaration with a body,
+  no type parameters, no arguments and no results. This includes library
+  packages, repeated declarations in one file and separate files. Receiver
+  methods named `init` do not qualify. Check build selection and
+  [package initialization](https://go.dev/ref/spec#Package_initialization)
+  before relying on execution or ordering.
+- `erlang.on_load` points from a literal `-on_load(Name/0).` directive to
+  the zero-argument function in the same module, even without an export.
+  A literal `{Name,0}` pair also qualifies. If the local target is missing,
+  the evidence keeps the directive and leaves the target unresolved.
+  Macros and multiple directives are outside this rule. Check conditional
+  compilation and [module loading](https://www.erlang.org/doc/system/code_loading.html#running-a-function-when-a-module-is-loaded)
+  before assuming activation.
+
 ### Startup and callback limits
 
 A matching interpreter shebang marks the outer script body in Bash, Julia,
