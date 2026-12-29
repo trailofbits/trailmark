@@ -103,7 +103,12 @@ def record_test_execution(directory: Path) -> None:
 
     recorder = SuiteLoadRecorder()
     execution = ExecutionRecorder()
-    exit_code = pytest.main(pytest_args, plugins=[FinderFronter(), recorder, execution])
+    # Concurrent pytest sessions otherwise race to update and remove pytest-current.
+    # Keep the private base under the campaign so the parent can clean up a timeout.
+    import tempfile
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(sources_file)) as scratch:
+        pytest_args.append("--basetemp=" + os.path.join(scratch, "cases"))
+        exit_code = pytest.main(pytest_args, plugins=[FinderFronter(), recorder, execution])
     active = os.environ.get('ACTIVE_GREMLIN')
     destination = os.environ.get('TRAILMARK_PREFIX_REPORT')
     if active:
