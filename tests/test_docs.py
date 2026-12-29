@@ -1286,6 +1286,19 @@ def test_entrypoint_coverage_lists_every_frontend() -> None:
     assert sorted(languages) == sorted(row[0] for row in _language_rows())
 
 
+def test_go_erlang_initialization_evidence() -> None:
+    guide = _flat("docs/entrypoints.md")
+    for text in (
+        "initialization hooks without adding attack-surface tags or caller edges",
+        "`go.init` identifies each package-level `init` declaration",
+        "Receiver methods named `init` do not qualify",
+        "`erlang.on_load` points from a literal `-on_load(Name/0).`",
+        "in the same module, even without an export",
+        "keeps the directive and leaves the target unresolved",
+    ):
+        assert text in guide
+
+
 def test_language_extensions_match_registry() -> None:
     for _name, extensions, key, _extracts in _language_rows():
         documented = {item.strip().strip("`") for item in extensions.split(",")}
