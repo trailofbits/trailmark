@@ -190,6 +190,18 @@ registration can have an unresolved or ambiguous target. Check
 expressions can prevent detection entirely. These rules do not establish
 whether a route is mounted or a server starts.
 
+- **PostgreSQL.** A top-level [`CREATE TRIGGER`](https://www.postgresql.org/docs/current/sql-createtrigger.html)
+  can add `postgresql.trigger` evidence to a stored function. Both
+  `EXECUTE FUNCTION` and the older `EXECUTE PROCEDURE` spelling name a
+  zero-argument function returning `trigger`. The registration records the
+  trigger name, relation and argument count. Trigger arguments do not
+  select an overload. A qualified name requires a matching written schema
+  within the same source root. Unqualified names retain `search_path`
+  uncertainty. Competing declarations can leave an ambiguous target.
+  Trailmark records individual statements, including those inside a
+  transaction. It does not apply migrations or infer whether they commit.
+  Dynamic SQL, event triggers and database-qualified targets are outside
+  this rule. Stored routine tags stay the same.
 - **[JavaScript and TypeScript](#javascript-and-typescript).** Trailmark
   traces receivers to package imports, literal CommonJS `require` calls,
   supported parameter types or runtime globals. It can bind a handler in

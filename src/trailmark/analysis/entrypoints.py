@@ -41,6 +41,7 @@ from trailmark.analysis._native_callbacks import detect_native_callbacks
 from trailmark.analysis._python_decorators import DecoratorFact, python_decorators
 from trailmark.analysis._python_php_entrypoints import detect_python_php_entrypoints
 from trailmark.analysis._script_handlers import detect_script_handlers
+from trailmark.analysis._sql_triggers import record_sql_triggers
 from trailmark.analysis._startup import is_main, is_script_entry, selected_mains
 from trailmark.analysis._swift_handlers import detect_swift_handlers
 from trailmark.models._parsing import CDeclarationIndex
@@ -291,6 +292,8 @@ def _detect_framework_entrypoints(
     # Use file extensions even for mixed-language and manually merged graphs.
     paths = {u.location.file_path for u in graph.nodes.values()}
     extensions = {lower_suffix(path) for path in paths}
+    if ".sql" in extensions:
+        record_sql_triggers(graph)
     if extensions & {".kt", ".kts"}:
         cache.ktor = KtorBindings(
             cache.declarations, {p for p in paths if lower_suffix(p) in {".kt", ".kts"}}

@@ -10,6 +10,7 @@ from pathlib import Path
 import tree_sitter_sql
 from tree_sitter import Language, Node, Parser
 
+from trailmark.models._parsing import SQLFunction, SQLTrigger
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import (
@@ -66,9 +67,15 @@ class SQLParser:
         graph = CodeGraph(language="sql", root_path=file_path)
         module_id = module_id_from_path(file_path)
         add_module_node(tree.root_node, file_path, module_id, graph)
-        declarations = {
-            node.start_byte: node for node in _walk(tree.root_node) if node.type in _DECLARATIONS
-        }
+        declarations: dict[int, Node] = {}
+        triggers: dict[int, Node] = {}
+        for node in _walk(tree.root_node):
+            if node.type in _DECLARATIONS:
+                declarations[node.start_byte] = node
+            elif node.type == "create_trigger" and not node.has_error:
+                # A valid statement may sit under recovery for earlier PL/pgSQL.
+                # The lexical pass below independently checks top-level bounds.
+                triggers[node.start_byte] = node
         if tree.root_node.has_error:
             for view in _recover_joined_views(self._parser, source):
                 original = declarations.get(view.start_byte)
@@ -89,6 +96,7 @@ class SQLParser:
                     for node in declarations.values()
                     if node.type in {"create_function", "create_procedure"}
                 },
+                triggers=triggers,
             )
         _link_cross_file_sql_dependencies(graph)
         if materialize_dependencies:
@@ -335,33 +343,55 @@ def _extract_routines(
     graph: CodeGraph,
     *,
     native_nodes: dict[int, Node],
+    triggers: dict[int, Node],
 ) -> None:
-    """Keep native or recovered routines within their top-level statement."""
+    """Keep routines and trigger registrations within their top-level statement."""
     text = source.decode("utf-8", errors="replace")
+    previous = byte_start = 0
     for tokens in _statements(text):
         header = _routine_header(tokens)
+        if header is None and not triggers:
+            continue
+        start, end = tokens[0][1], tokens[-1][2]
+        # Lexical offsets are characters. Tree-sitter uses UTF-8 bytes.
+        byte_start += len(text[previous:start].encode())
+        previous = start
+        stop = tokens[-2][2] if len(tokens) > 1 and tokens[-1][0] == ";" else end
+        byte_end = byte_start + len(text[start:stop].encode())
         if header is None:
+            trigger = triggers.get(byte_start)
+            if trigger is not None and trigger.end_byte == byte_end:
+                _collect_trigger(trigger, file_path, graph)
             continue
         kind, schema, name, cursor = header
         end_params = _parameter_end(tokens, cursor)
         if end_params == cursor:
             continue
-        start, end = tokens[0][1], tokens[-1][2]
-        byte_start = len(text[:start].encode("utf-8"))
-        declaration_end = tokens[-2][2] if tokens[-1][0] == ";" else end
         native = native_nodes.get(byte_start)
         # Error recovery may absorb following declarations or stop inside a
         # quoted body. Only trust a native routine with the same lexical bounds.
-        if native is not None and native.end_byte == len(text[:declaration_end].encode("utf-8")):
+        if native is not None and native.end_byte != byte_end:
+            native = None
+        location = (
+            make_location(native, file_path)
+            if native
+            else SourceLocation(
+                file_path,
+                text.count("\n", 0, start) + 1,
+                text.count("\n", 0, end) + 1,
+                len(text[text.rfind("\n", 0, start) + 1 : start].encode("utf-8")),
+                len(text[text.rfind("\n", 0, end) + 1 : end].encode("utf-8")),
+            )
+        )
+        if kind == NodeKind.FUNCTION and end_params == cursor + 1:
+            graph._parse_state.sql_functions[location] = SQLFunction(
+                _identifier(schema or ""),
+                _identifier(name),
+                _returns_trigger(tokens[end_params + 1 : end_params + 6]),
+            )
+        if native is not None:
             _extract_declaration(native, kind, file_path, module_id, graph)
             continue
-        location = SourceLocation(
-            file_path,
-            text.count("\n", 0, start) + 1,
-            text.count("\n", 0, end) + 1,
-            len(text[text.rfind("\n", 0, start) + 1 : start].encode("utf-8")),
-            len(text[text.rfind("\n", 0, end) + 1 : end].encode("utf-8")),
-        )
         unit_id = _add_routine(
             graph,
             CodeUnit(
@@ -376,6 +406,49 @@ def _extract_routines(
         container = f"{module_id}:{schema}" if schema else module_id
         add_contains_edge(graph, container if container in graph.nodes else module_id, unit_id)
         _routine_dependencies(_routine_body(tokens[end_params + 1 :]), unit_id, module_id, graph)
+
+
+def _returns_trigger(tokens: list[_Token]) -> bool:
+    """Require the scalar pseudo-type in a function's written return clause."""
+    if not tokens or tokens[0][0].upper() != "RETURNS":
+        return False
+    result = [_identifier(token[0]) for token in tokens[1:]]
+    if result[:2] == ["pg_catalog", "."]:
+        result = result[2:]
+    return result[:1] == ["trigger"] and (
+        len(result) == 1 or result[1] not in {".", "[", "array", "(", "%"}
+    )
+
+
+def _collect_trigger(node: Node, path: str, graph: CodeGraph) -> None:
+    """Read the handler after EXECUTE, skipping any constraint's FROM relation."""
+    parts = [c for c in node.named_children if not c.is_extra]
+    fields = {n.type: i for i, n in enumerate(parts)}
+    if not {"keyword_trigger", "keyword_on", "keyword_execute"} <= fields.keys():
+        return
+    name = parts[fields["keyword_trigger"] + 1]
+    relation = parts[fields["keyword_on"] + 1]
+    tail = parts[fields["keyword_execute"] + 1 :]
+    if len(tail) < 2 or tail[0].type not in {"keyword_function", "keyword_procedure"}:
+        return
+    handler = tail[1]
+    if handler.type != "object_reference" or handler.child_by_field_name("database"):
+        return
+    target = _object_reference(handler)
+    if not target:
+        return
+    schema, function = target
+    graph._parse_state.sql_triggers.append(
+        SQLTrigger(
+            make_location(node, path),
+            node_text(name),
+            node_text(relation),
+            node_text(handler),
+            len(node.children_by_field_name("parameter")),
+            _identifier(schema) if schema else None,
+            _identifier(function),
+        )
+    )
 
 
 def _routine_header(tokens: list[_Token]) -> tuple[NodeKind, str | None, str, int] | None:
