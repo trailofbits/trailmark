@@ -465,7 +465,9 @@ cannot accept the argument count. A unique exact arity can win. A competing
 accessible signature on an inspected base class can prevent a match.
 If the local method cannot take that many arguments, a unique public or
 protected instance method on the direct base class can win by exact
-arity. For a single bare argument, the explicit type of a local or field
+arity. This lookup follows the resolved base class. An ambiguous import
+cannot redirect a call to a global class with the same name.
+For a single bare argument, the explicit type of a local or field
 can keep the call on the derived class. Trailmark treats `T?` and `T` as
 the same type here only when it can identify `T` as a class. These
 inferences do not model implicit conversions or runtime dispatch.
@@ -486,6 +488,9 @@ context, and no uninspected base-class family. Named arguments, generic methods,
 `params`, reference parameters, virtual methods, differing provided types, and
 families spread across declaration contexts remain uncertain. Directory merging
 rechecks the family and can retract an earlier per-file selection.
+The `context` field in `csharp_optional_signature` numbers the parts of
+each type within a file, starting at zero. Adding blank lines or moving
+an unrelated declaration leaves this number unchanged.
 
 ## C++ cast receivers
 
