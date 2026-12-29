@@ -245,17 +245,22 @@ remains unresolved.
 import { Elysia as Web } from 'elysia';
 const app = new Web();
 app.get('/health', () => ({ ok: true }));
+function status() { return 'ok'; }
+app.group('/v1', child => child.guard({}, router => router.get('/status', status)));
 ```
 
 - **Scope:** the handler callable, including inline arrows/function expressions
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
 - **Pattern:** HTTP method calls on receivers traced through local `const`
   bindings and known builder chains to an Elysia ES import and construction.
+  Inline group and guard callbacks receive a child router. The example
+  records `/status` at the inner `get` call without expanding the `/v1` prefix.
 - **Gotcha:** matching `.get`/`.post` alone also matches HTTP clients and other
   libraries. Respect lexical shadowing, and do not treat plugin callbacks or
   static response values as HTTP handlers. Registration is not a call edge.
 - **Coverage:** see [Elysia detection limits](entrypoints.md#elysia).
-- **Source:** <https://elysiajs.com/essential/route>
+- **Source:** [Routing](https://elysiajs.com/essential/route) and
+  [grouped guards](https://elysiajs.com/essential/plugin)
 
 ### Express
 

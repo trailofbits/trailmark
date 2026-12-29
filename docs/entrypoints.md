@@ -644,6 +644,14 @@ function status() { return 'ok'; }
 new Elysia().get('/status', status).post('/echo', ({ body }) => body);
 ```
 
+Inside `group(prefix, run)`, `group(prefix, options, run)` and
+`guard(options, run)`, Trailmark follows the child router passed to `run`.
+Use a synchronous inline arrow or function expression with a plain,
+untyped first parameter. Options must be an object literal or a local
+`const` alias to one. For example, `app.group('/v1', child =>
+child.get('/status', status))` registers `status` at the local path
+`/status`. Neither the group callback nor a guard hook becomes a handler.
+
 Each registration produces `elysia.route` evidence with its source location,
 HTTP method and local path expression. Repeated registrations of one handler
 retain separate evidence. Trailmark records literal paths without expanding
@@ -653,8 +661,9 @@ have no handler node. Registration does not create a call edge to the handler.
 The [relative import and local factory rules](#javascript-and-typescript)
 apply to Elysia handlers. Trailmark does not follow router values between
 files or resolve member dispatch, mutable bindings, CommonJS constructors,
-computed method names, group/guard callback receivers or WebSocket and
-lifecycle callbacks. A recognized registration with an unresolved handler
+computed method names, named group or guard callback references, spread
+arguments to these builders, or WebSocket and lifecycle callbacks.
+A recognized registration with an unresolved handler
 remains a candidate. Trailmark skips unrecognized receivers.
 
 Detection does not establish mounting, listening, middleware, authentication

@@ -216,13 +216,163 @@ function register() { return new Elysia().get('/', handler); }
         "new Elysia().get('/', wrapper(handler));",
         "new Elysia().get('/', handlers.handler);",
         "new Elysia().get(...args, handler);",
-        "new Elysia().group('/v1', app => app.get('/', handler));",
-        "new Elysia().guard({}, app => app.get('/', handler));",
     ],
 )
 def test_unsupported_bindings_do_not_promote_unrelated_handler(tmp_path: Path, body: str) -> None:
     engine = _engine(tmp_path, "import { Elysia } from 'elysia'; function handler() {}\n" + body)
     assert engine.attack_surface() == []
+
+
+_CHILD_SETUP = """import { Elysia as Web } from 'elysia';
+const app = new Web();
+function serve() { return 'serve'; }
+function other() { return 'other'; }
+function inspect() {}
+"""
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("suffix", [".js", ".jsx", ".mjs", ".ts", ".tsx"])
+@pytest.mark.parametrize(
+    ("wrapper", "handler"),
+    [
+        ("app.group('/v1', child => ROUTE)", "serve"),
+        ("app.group('/v1', {beforeHandle: inspect}, child => ROUTE)", "other"),
+        ("app.guard({beforeHandle: inspect}, function routes(child) { return ROUTE; })", "serve"),
+    ],
+)
+def test_child_receiver_binds_only_http_handler_and_local_site(
+    tmp_path: Path, suffix: str, wrapper: str, handler: str
+) -> None:
+    call = f"child.get('/live', {handler})"
+    line = "  " + wrapper.replace("ROUTE", call) + ";"
+    engine = _engine(tmp_path, _CHILD_SETUP + "function setup() {\n" + line + "\n}", suffix)
+    assert engine.parse_diagnostics() == []
+    [entry] = engine.attack_surface()
+    owner = "app:" + handler
+    assert entry["node_id"] == owner
+    assert (entry["kind"], entry["trust_level"], entry["asset_value"]) == (
+        "api",
+        "untrusted_external",
+        "high",
+    )
+    [fact] = [e for e in engine.entrypoint_evidence() if e["rule"] == "elysia.route"]
+    assert (fact["node_id"], fact["symbol"], fact["binding"]) == (owner, handler, "resolved")
+    start = line.index(call)
+    assert fact["location"] == {
+        "file_path": str(tmp_path / f"app{suffix}"),
+        "start_line": 7,
+        "start_col": start,
+        "end_line": 7,
+        "end_col": start + len(call),
+    }
+    assert fact["details"] == {"framework": "elysia", "method": "GET", "path": "/live"}
+    assert fact["arguments"] == ["'/live'"]
+    assert fact["reported"] is True
+    assert fact["unresolved"] == ["registrar_semantics", "runtime_activation"]
+    for fn in ("serve", "other", "inspect"):
+        assert engine._store.find_node_id(fn) == "app:" + fn
+        assert engine.paths_between("setup", fn) == []
+    assert engine.entrypoint_candidates() == []
+    replay = QueryEngine.from_snapshot(engine.to_snapshot(), verify_sources=True)
+    assert [e for e in replay.entrypoint_evidence(owner) if e["rule"] == "elysia.route"] == [fact]
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    "registration",
+    [
+        "new Web().group('/v1', app => app.get('/', serve));",
+        "new Web().guard({}, app => app.get('/', serve));",
+        "const opts = {beforeHandle: inspect}; app.guard(opts, child => child.get('/', serve));",
+        "const opts = {}; app.group('/api', opts, child => child.get('/', serve));",
+        "app.group('/v1', function(r) { const router = r; return router.get('/', serve); });",
+        "app.group('/v1', /* registration */ (child) => child.get('/', serve));",
+    ],
+)
+def test_child_receiver_uses_the_callback_parameter(tmp_path: Path, registration: str) -> None:
+    engine = _engine(tmp_path, _CHILD_SETUP + registration)
+    assert engine.parse_diagnostics() == []
+    assert [e["node_id"] for e in engine.attack_surface()] == ["app:serve"]
+
+
+@pytest.mark.mutation_fast
+def test_child_receiver_nested_shadowing_and_parent_chain(tmp_path: Path) -> None:
+    engine = _engine(
+        tmp_path,
+        _CHILD_SETUP
+        + """app.group('/api', child => child.guard({}, child => {
+    const fake = child => child.get('/fake', inspect);
+    fake({ get() {} });
+    return child.get('/one', serve).route('POST', '/two', serve);
+})).post('/root', other);
+""",
+    )
+    assert engine.parse_diagnostics() == []
+    assert {e["node_id"] for e in engine.attack_surface()} == {"app:serve", "app:other"}
+    facts = [e for e in engine.entrypoint_evidence() if e["rule"] == "elysia.route"]
+    assert len(facts) == 3
+    assert {(e["node_id"], e["details"]["method"], e["details"]["path"]) for e in facts} == {
+        ("app:serve", "GET", "/one"),
+        ("app:serve", "POST", "/two"),
+        ("app:other", "POST", "/root"),
+    }
+
+
+@pytest.mark.mutation_fast
+def test_child_receiver_preserves_inline_and_unresolved_owners(tmp_path: Path) -> None:
+    engine = _engine(
+        tmp_path,
+        _CHILD_SETUP
+        + """app.group('/v1', child => child.get('/live', () => serve()));
+app.guard({}, child => child.post('/unknown', handlers.other));
+""",
+    )
+    assert engine.parse_diagnostics() == []
+    [entry] = engine.attack_surface()
+    assert "$lambda" in entry["node_id"]
+    assert engine.entrypoint_paths_to("serve") == [[entry["node_id"], "app:serve"]]
+    [pending] = [e for e in engine.entrypoint_candidates() if e["rule"] == "elysia.route"]
+    assert pending["node_id"] is None
+    assert pending["binding"] == "unresolved"
+    assert pending["symbol"] == "handlers.other"
+    assert pending["details"]["path"] == "/unknown"
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    "body",
+    [
+        "const client = {}; client.group('/v1', child => child.get('/', serve));",
+        "function install(app) { app.guard({}, child => child.get('/', serve)); }",
+        "app.guard({beforeHandle: child => child.get('/', serve)}, router => router);",
+        "app.guard(child => child.get('/', serve));",
+        "app.group('/v1', first => first, child => child.get('/', serve));",
+        "app.group('/v1', unknown, child => child.get('/', serve));",
+        "app.group(...prefix, child => child.get('/', serve));",
+        "app.guard({}, child => child.get('/', serve), extra);",
+        "app.guard({}, (first, child) => child.get('/', serve));",
+        "app.guard({}, ({child}) => child.get('/', serve));",
+        "app.guard({}, (child: Client) => child.get('/', serve));",
+        "app.guard({}, (child?) => child.get('/', serve));",
+        "app.guard({}, (child = client) => child.get('/', serve));",
+        "app.group('/v1', child => { child = client; return child.get('/', serve); });",
+        "app.group('/v1', async child => child.get('/', serve));",
+        "app.use(child => child.get('/', serve));",
+        "app.register(child => child.get('/', serve));",
+        "app.group(child => child.get('/', serve), first => first);",
+        "app.guard(child => child.get('/', serve), first => first);",
+        "app.group('/v1', {}, child => child.get('/', serve), extra);",
+        "app.group('/v1', child => child.get('/', serve), another);",
+        "import Fastify from 'fastify'; Fastify().guard({}, child => child.get('/', serve));",
+        "function setup(child) { return child.get('/', serve); } app.group('/v1', setup);",
+    ],
+)
+def test_child_receiver_rejects_unproven_bindings(tmp_path: Path, body: str) -> None:
+    engine = _engine(tmp_path, _CHILD_SETUP + body)
+    assert engine.parse_diagnostics() == []
+    assert engine.attack_surface() == []
+    assert all(e["rule"] != "elysia.route" for e in engine.entrypoint_evidence())
 
 
 def test_cycle_is_bounded(tmp_path: Path) -> None:
