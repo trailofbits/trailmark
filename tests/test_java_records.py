@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.parse_work import count_work
 from trailmark.analysis.entrypoints import detect_entrypoints
 from trailmark.models import (
     CodeGraph,
@@ -206,8 +207,7 @@ def test_ordinary_constructor_and_implicit_canonical_overload(tmp_path: Path) ->
 
 
 def test_local_and_member_records_retain_their_own_calls_and_failures(tmp_path: Path) -> None:
-    _parse(
-        tmp_path,
+    source = (
         "class Host {\n"
         "    record Nested(int n) { Nested { ready(); } static void ready() {} }\n"
         "    void enclosing() {\n"
@@ -217,11 +217,14 @@ def test_local_and_member_records_retain_their_own_calls_and_failures(tmp_path: 
         "        }\n"
         "        new Local(1);\n"
         "    }\n"
-        "}\n",
+        "}\n"
     )
+    # Constructor lookup must stop at the method that declares the local record.
+    single, _ = count_work(lambda: _parse(tmp_path, source), max_work=50_000)
     graph = parse_directory(str(tmp_path), language="java", strict=True)
     local = "App:Host.enclosing.Local"
     nested = "App:Host.Nested"
+    assert _calls(single, "App:Host.enclosing") == [local + ".Local"]
     assert not dict(graph.nodes[nested].attributes).get("java_inner")
     assert not dict(graph.nodes[local].attributes).get("java_inner")
     assert _calls(graph, nested + ".Nested") == [nested + ".ready"]

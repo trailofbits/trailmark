@@ -12,6 +12,7 @@ from typing import Any
 
 from pytest_gremlins.instrumentation.transformer import transform_source
 
+from tests.mutation_campaign import MAX_TIMEOUT_RATE
 from tests.mutation_inventory import inventory
 
 
@@ -84,8 +85,8 @@ def load_campaign(directory: Path) -> tuple[dict[str, Any], dict[str, dict[str, 
         ):
             raise ValueError("Inconsistent mutation summary")
         for identifier, row in by_id.items():
-            if row["status"] not in {"zapped", "survived"} or not row["selected_tests"]:
-                raise ValueError("Inconclusive mutation outcome")
+            if row["status"] not in {"zapped", "survived", "timeout"} or not row["selected_tests"]:
+                raise ValueError("Invalid mutation outcome")
             detail = expected[identifier]
             fingerprint = detail["fingerprint"]
             if fingerprint in results:
@@ -151,14 +152,21 @@ def compare(
     ]
     reference_kills = sum(row["status"] == "zapped" for row in full.values())
     lost_kills = sum(row["reference"] == "zapped" for row in differences)
+    reference_timeouts = sum(row["status"] == "timeout" for row in full.values())
+    candidate_timeouts = sum(row["status"] == "timeout" for row in fast.values())
     return {
         "mutants": len(full),
         "reference_kills": reference_kills,
         "candidate_kills": sum(row["status"] == "zapped" for row in fast.values()),
+        "reference_timeouts": reference_timeouts,
+        "candidate_timeouts": candidate_timeouts,
         "lost_kills": lost_kills,
         "lost_kill_percent": 100 * lost_kills / reference_kills if reference_kills else 0.0,
         "max_lost_kill_percent": max_lost_kill_percent,
-        "passed": 100 * lost_kills <= reference_kills * max_lost_kill_percent,
+        "passed": (
+            100 * lost_kills <= reference_kills * max_lost_kill_percent
+            and max(reference_timeouts, candidate_timeouts) <= len(full) * MAX_TIMEOUT_RATE
+        ),
         "differences": differences,
     }
 

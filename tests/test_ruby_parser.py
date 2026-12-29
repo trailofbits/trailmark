@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import os
 import tempfile
+from pathlib import Path
 
 import pytest
 
 from trailmark.models.edges import EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import NodeKind
+from trailmark.parse import parse_file
 from trailmark.parsers.ruby.parser import RubyParser
 
 SAMPLE_CODE = """\
@@ -61,6 +63,21 @@ def process(items)
   total
 end
 """
+
+
+@pytest.mark.mutation_fast
+def test_dynamic_singleton_replacement_invalidates_a_direct_call(tmp_path: Path) -> None:
+    source = tmp_path / "app.rb"
+    for change, expected in (
+        ("", "app:Api.self.run"),
+        ("Api.define_singleton_method(:run) { 42 }", "proxy.unresolved:Api.run"),
+    ):
+        source.write_text(f"class Api; def self.run; end; end\n{change}\ndef entry; Api.run; end\n")
+        graph = parse_file(str(source), "ruby", strict=True)
+        assert not graph.parse_diagnostics
+        assert [(e.source_id, e.target_id) for e in graph.edges if e.kind == EdgeKind.CALLS] == [
+            ("app:entry", expected)
+        ]
 
 
 def _parse_sample() -> tuple[RubyParser, CodeGraph]:

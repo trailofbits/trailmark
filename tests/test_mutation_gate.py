@@ -1,9 +1,10 @@
-"""Mutation quality gates must fail closed on missing or inconclusive results."""
+"""Mutation shards separate invalid evidence from individual results to review."""
 
 from __future__ import annotations
 
 import ast
 import hashlib
+import json
 import sys
 from collections import Counter
 from pathlib import Path
@@ -12,7 +13,8 @@ from typing import Any
 import pytest
 from pytest_gremlins.instrumentation.transformer import transform_source
 
-from tests.mutation_gate import _ast_dump, check, describe
+from tests.mutation_campaign import combine
+from tests.mutation_gate import _ast_dump, check, describe, main
 from tests.run_mutations import RUNNER, VERSION
 
 pytestmark = pytest.mark.mutation_infrastructure
@@ -42,6 +44,9 @@ def campaign(tmp_path: Path) -> tuple[dict[str, Any], dict[str, Any], dict[str, 
         "runner": RUNNER,
         "test_selection": "full",
         "kill_confirmation": "baseline-orders",
+        "baseline_validation": "shared",
+        "inputs": "same inputs",
+        "targets": "target.py",
         "shard": [1, 1],
         "sources": {"target.py": hashlib.sha256(source.encode()).hexdigest()},
     }
@@ -51,6 +56,47 @@ def campaign(tmp_path: Path) -> tuple[dict[str, Any], dict[str, Any], dict[str, 
 
 def test_passes_complete_killed_campaign(tmp_path: Path, campaign: tuple) -> None:
     assert check(tmp_path, *campaign) == []
+
+
+def test_shard_cli_publishes_all_outcomes_and_defers_the_decision(
+    tmp_path: Path, campaign: tuple, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report, run, baseline = campaign
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/mutation_baseline.json").write_text(json.dumps(baseline))
+    rows = report["results"]
+    rows[0]["status"] = "timeout"
+    rows[2]["status"] = "survived"
+    receipts = []
+    output = tmp_path / "campaign.json"
+    for index, count in ((1, 2), (2, 2), (1, 1)):
+        subset = rows[index - 1 :: count]
+        run["shard"] = [index, count]
+        run["wall_seconds"] = index
+        report["results"] = subset
+        report["summary"] = {"total": len(subset), **Counter(r["status"] for r in subset)}
+        (tmp_path / "run.json").write_text(json.dumps(run))
+        (tmp_path / "gremlins.json").write_text(json.dumps(report))
+        monkeypatch.setattr(sys, "argv", ["gate", "--report-dir=.", f"--shard={index}/{count}"])
+        if count == 1:
+            assert main() == 1  # A material drop across the entire local campaign.
+            assert not output.exists()
+        else:
+            assert main() == 0
+            receipts.append(json.loads(output.read_text()))
+    assert combine(receipts, shards=2, scope="reviewed") == Counter(r["status"] for r in rows)
+
+
+def test_gate_checks_the_inventory_even_outside_reviewed_files(
+    tmp_path: Path, campaign: tuple
+) -> None:
+    report, run, baseline = campaign
+    extra = tmp_path / "extra.py"
+    extra.write_text("def extra():\n    return True\n")
+    run["sources"]["extra.py"] = hashlib.sha256(extra.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match="inventory.*extra.py"):
+        check(tmp_path, report, run, baseline)
 
 
 @pytest.mark.parametrize("skipped", [{"other.py": "ValueError: cannot instrument"}, [], None])
@@ -85,29 +131,27 @@ def test_rejects_previous_adapter_reports(
         check(tmp_path, *campaign)
 
 
-@pytest.mark.parametrize("status", ["survived", "timeout", "error", "pardoned"])
-def test_rejects_non_kills(tmp_path: Path, campaign: tuple, status: str) -> None:
+@pytest.mark.parametrize("status", ["survived", "timeout"])
+def test_reports_individual_non_kills(tmp_path: Path, campaign: tuple, status: str) -> None:
     report, run, baseline = campaign
     report["results"][0]["status"] = status
     report["summary"] = {
         "total": len(report["results"]),
         **Counter(r["status"] for r in report["results"]),
     }
-    assert len(check(tmp_path, report, run, baseline)) == 1
+    (finding,) = check(tmp_path, report, run, baseline)
+    assert finding["status"] == status
+    assert finding["gremlin_id"] == report["results"][0]["gremlin_id"]
+    assert finding["path"] == "target.py" and finding["function"] == "bounded"
 
 
-def test_rejects_result_without_tests(tmp_path: Path, campaign: tuple) -> None:
-    campaign[0]["results"][0]["selected_tests"] = []
-    failures = check(tmp_path, *campaign)
-    assert len(failures) == 1 and '"status": "no tests"' in failures[0]
-
-
-@pytest.mark.parametrize("status", ["timeout", "error", "pardoned", "no tests"])
-def test_rejects_inconclusive_results_outside_reviewed_scope(
-    tmp_path: Path, campaign: tuple, status: str
+@pytest.mark.parametrize("scope", ["*", ["another_function"]])
+@pytest.mark.parametrize("status", ["error", "pardoned", "no tests"])
+def test_rejects_invalid_evidence_everywhere(
+    tmp_path: Path, campaign: tuple, status: str, scope: str | list[str]
 ) -> None:
     report, run, baseline = campaign
-    baseline["scope"]["target.py"] = ["another_function"]
+    baseline["scope"]["target.py"] = scope
     if status == "no tests":
         report["results"][0]["selected_tests"] = []
     else:
@@ -116,8 +160,26 @@ def test_rejects_inconclusive_results_outside_reviewed_scope(
         "total": len(report["results"]),
         **Counter(row["status"] for row in report["results"]),
     }
-    failures = check(tmp_path, report, run, baseline)
-    assert len(failures) == 1 and f'"status": "{status}"' in failures[0]
+    with pytest.raises(ValueError, match=status):
+        check(tmp_path, report, run, baseline)
+
+
+def test_timeout_cannot_hide_a_survivor_or_incomplete_inventory(
+    tmp_path: Path, campaign: tuple
+) -> None:
+    report, run, baseline = campaign
+    rows = report["results"]
+    rows[0]["status"] = "timeout"
+    rows[1]["status"] = "survived"
+    report["summary"] = {"total": len(rows), **Counter(r["status"] for r in rows)}
+    assert [f["status"] for f in check(tmp_path, report, run, baseline)] == ["timeout", "survived"]
+    baseline["scope"]["target.py"] = ["another_function"]
+    assert [f["status"] for f in check(tmp_path, report, run, baseline)] == ["timeout"]
+    rows.pop()
+    report["summary"]["total"] -= 1
+    report["summary"]["zapped"] -= 1
+    with pytest.raises(ValueError, match="inventory"):
+        check(tmp_path, report, run, baseline)
 
 
 def test_survivors_outside_reviewed_scope_remain_informational(

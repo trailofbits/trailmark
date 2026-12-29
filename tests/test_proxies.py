@@ -19,7 +19,14 @@ from trailmark.analysis.proxies import (
 )
 from trailmark.models.edges import CodeEdge, EdgeKind
 from trailmark.models.graph import CodeGraph
-from trailmark.models.nodes import CodeUnit, NodeKind, NodeOrigin, SourceLocation, TypeRef
+from trailmark.models.nodes import (
+    CodeUnit,
+    NodeKind,
+    NodeOrigin,
+    SourceLocation,
+    TypeParameter,
+    TypeRef,
+)
 from trailmark.parse import parse_directory
 
 _LOCATION = SourceLocation("app.py", 1, 3)
@@ -183,6 +190,33 @@ def test_same_proxy_identity_reuses_node_and_retains_call_sites() -> None:
     assert graph.nodes["proxy.unresolved:obj.foo"].origin == NodeOrigin.PROXY
     assert len(graph.edges) == 2
     assert {edge.location.start_line for edge in graph.edges if edge.location} == {2, 3}
+
+
+@pytest.mark.mutation_fast
+def test_owner_type_parameter_shadows_a_concrete_type_only_inside_its_methods() -> None:
+    owner = CodeUnit(
+        "m:Box", "Box", NodeKind.CLASS, _LOCATION, type_parameters=(TypeParameter("T"),)
+    )
+    method = CodeUnit(
+        "m:Box.get",
+        "get",
+        NodeKind.METHOD,
+        SourceLocation("app.py", 2, 2),
+        return_type=TypeRef("T"),
+    )
+    free = CodeUnit(
+        "m:get", "get", NodeKind.FUNCTION, SourceLocation("app.py", 4, 4), return_type=TypeRef("T")
+    )
+    graph = CodeGraph(
+        nodes={u.id: u for u in (owner, method, free, _unit("m:T", "T", NodeKind.CLASS))},
+        edges=[CodeEdge(owner.id, method.id, EdgeKind.CONTAINS)],
+    )
+
+    ensure_proxy_nodes(graph)
+
+    assert [(e.source_id, e.target_id) for e in graph.edges if e.kind == EdgeKind.TYPE_USES] == [
+        (free.id, "m:T")
+    ]
 
 
 @pytest.mark.mutation_fast

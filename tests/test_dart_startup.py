@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.parse_work import count_work
 from trailmark.analysis.entrypoints import detect_entrypoints
 from trailmark.parse import parse_file
 from trailmark.query.api import QueryEngine
@@ -95,6 +96,7 @@ def test_dart_ineligible_signatures_are_still_declarations(tmp_path: Path, argum
     [
         ("typedef Args = List<String>;", "Args", True),
         ("typedef Args = int;", "Args", False),
+        ("typedef A = B;\ntypedef B = List<String>;", "A", True),
         ("typedef A = B;\ntypedef B = A;", "A", False),
         ("typedef Args<T> = List<T>;", "Args<String>", True),
         ("typedef Args<T> = List<T>;", "Args<int>", False),
@@ -113,7 +115,9 @@ def test_dart_argument_type_names(
     path.write_text(f"{context}\nvoid main({parameter} args) {{}}\n")
     graph = parse_file(str(path), "dart", strict=True)
     assert "app:main" in graph.nodes
-    assert list(detect_entrypoints(graph, str(tmp_path))) == (["app:main"] if launches else [])
+    # Alias expansion must follow a chain but stop when it revisits a name.
+    entries, _ = count_work(lambda: detect_entrypoints(graph, str(tmp_path)), max_work=10_000)
+    assert list(entries) == (["app:main"] if launches else [])
 
 
 def test_type_parameter_shadows_core_string(tmp_path: Path) -> None:

@@ -1,4 +1,4 @@
-"""Mutation pool comparisons require identical complete, conclusive inventories."""
+"""Mutation pool comparisons require identical complete inventories."""
 
 from __future__ import annotations
 
@@ -140,6 +140,26 @@ def test_comparison_cli_applies_the_loss_budget(
     assert json.loads(capsys.readouterr().out)["lost_kill_percent"] == 1
 
 
+def test_comparison_counts_timeouts_without_crediting_kills(tmp_path: Path) -> None:
+    root, full, fast = _reports(
+        tmp_path, "\n".join(f"def checked_{i}():\n    return True\n" for i in range(500))
+    )
+    for directory, index in ((full, 0), (fast, 1), (fast, 2)):
+        path = directory / "gremlins.json"
+        report = json.loads(path.read_text())
+        report["results"][index]["status"] = "timeout"
+        report["summary"] = {
+            "total": 1000,
+            **Counter(row["status"] for row in report["results"]),
+        }
+        path.write_text(json.dumps(report))
+        result = compare(full, fast, root=root)
+        assert result["reference_timeouts"] == 1 and result["reference_kills"] == 999
+        assert result["candidate_timeouts"] == result["lost_kills"] == index
+        assert result["candidate_kills"] == 1000 - index
+        assert result["passed"] is (index < 2)
+
+
 def test_comparison_records_lost_kills(reports: tuple[Path, Path, Path]) -> None:
     root, full, fast = reports
     assert compare(full, fast, root=root)["lost_kills"] == 0
@@ -172,7 +192,9 @@ def test_comparison_rejects_invalid_evidence(
     elif corruption == "duplicate":
         report["results"].append(report["results"][0])
     elif corruption == "inconclusive":
-        report["results"][0]["status"] = "timeout"
+        report["results"][0]["status"] = "error"
+        report["summary"]["zapped"] -= 1
+        report["summary"]["error"] = 1
     elif corruption == "inputs":
         run["inputs"] = "different inputs"
     elif corruption == "source":

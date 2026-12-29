@@ -136,8 +136,16 @@ jobs:
           if [[ "$MUTATION_REVIEWED" == true ]]; then scope+=(--reviewed); fi
           uv run --locked --extra binary python -m tests.run_mutations "${scope[@]}" --test-group="$MUTATION_TEST_GROUP" --test-selection="$MUTATION_TEST_SELECTION" --test-order="$MUTATION_TEST_ORDER" --workers=4 --shard="$MUTATION_SHARD" --baselines=coverage/gremlins/baselines
 
-      - name: Enforce reviewed mutation baseline
+      - name: Validate mutation evidence
         run: uv run --locked --extra binary python -m tests.mutation_gate --shard="$MUTATION_SHARD"
+
+      - name: Upload validated outcomes for campaign scoring
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: mutation-outcomes-${{ github.sha }}-${{ env.MUTATION_TEST_GROUP }}-shard-${{ matrix.shard }}
+          path: coverage/gremlins/campaign.json
+          overwrite: true
+          if-no-files-found: error
 
       - name: Record revision
         if: always()
@@ -169,3 +177,16 @@ jobs:
           test "$SCOPE_RESULT" = success
           test "$BASELINE_RESULT" = success
           test "$MUTATION_RESULT" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: mutation-outcomes-${{ github.sha }}-${{ env.MUTATION_TEST_GROUP }}-shard-*
+          path: coverage/outcomes
+      - name: Score the complete mutation campaign
+        shell: bash
+        env:
+          MUTATION_SCOPE: ${{ needs.scope.outputs.reviewed == 'true' && 'reviewed' || 'repository' }}
+        run: |
+          python3 -m tests.mutation_campaign coverage/outcomes --shards=32 --scope="$MUTATION_SCOPE" | tee -a "$GITHUB_STEP_SUMMARY"

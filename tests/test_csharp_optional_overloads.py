@@ -68,7 +68,6 @@ def test_positional_count_can_exclude_inapplicable_overloads(
 @pytest.mark.mutation_fast
 @pytest.mark.parametrize("call", ["Add();", 'Add(1, "x");'])
 def test_impossible_arity_cannot_bind_to_local_namesake(tmp_path: Path, call: str) -> None:
-    # Lookup must stop once it has searched the global namespace for ExternalBase.
     (graph, edge), _ = count_work(
         lambda: _parse(tmp_path, "void Add(string x) {}", call, base=": ExternalBase"),
         max_work=100_000,
@@ -372,7 +371,10 @@ def test_generic_base_challenges_only_apparent_recursion(
     (tmp_path / "Bag.cs").write_text(
         f"namespace N {{ class Bag : {base} {{ bool Drop({parameter} key) {{ {body} }} }} }}"
     )
-    graph = parse_directory(str(tmp_path), "c_sharp", strict=True)
+    # Lookup must stop at the nearest declaration or exhaust the global namespace.
+    graph, _ = count_work(
+        lambda: parse_directory(str(tmp_path), "c_sharp", strict=True), max_work=50_000
+    )
     (call,) = [
         e
         for e in graph.edges

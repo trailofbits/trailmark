@@ -1,4 +1,4 @@
-"""Gate reviewed mutation scope using source-and-diff fingerprints, not ordinal IDs."""
+"""Validate each mutation shard and report individual outcomes before scoring."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import copy
 import hashlib
 import json
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -16,10 +16,12 @@ from typing import Any
 from pytest_gremlins.instrumentation.gremlin import Gremlin
 from pytest_gremlins.instrumentation.transformer import transform_source
 
+from tests.mutation_campaign import combine, evaluate
+from tests.mutation_controls import digest
 from tests.mutation_coverage import select_tests as coverage_tests
 from tests.mutation_coverage import validate_plan
 from tests.mutation_order import prioritize_tests
-from tests.run_mutations import RUNNER, VERSION, parse_shard, select_shard
+from tests.run_mutations import RUNNER, VERSION, _source_hashes, parse_shard, select_shard
 
 
 class _RemoveSwitches(ast.NodeTransformer):
@@ -191,48 +193,48 @@ def _reviewed_exceptions(baseline: dict[str, Any]) -> dict[str, Any]:
     return reviewed
 
 
-def _outcome(row: dict[str, Any], detail: dict[str, Any], reviewed: dict[str, Any]) -> str | None:
-    status = row["status"] if row.get("selected_tests") else "no tests"
-    if status == "zapped" or (status == "survived" and detail["fingerprint"] in reviewed):
-        return None
-    return json.dumps({**detail, "status": status}, sort_keys=True)
-
-
-def _scope_failures(
+def _file_findings(
     root: Path,
     path: str,
     scope: str | list[str],
-    run: dict[str, Any],
-    results: list[dict[str, Any]],
+    source_hash: str,
+    rows: list[dict[str, Any]],
     *,
     reviewed: dict[str, Any],
     legacy: dict[tuple[str, str], str],
     shard: tuple[int, int],
-) -> list[str]:
+) -> list[dict[str, Any]]:
     source_path = root / path
-    source = source_path.read_text()
-    if run["sources"].get(path) != hashlib.sha256(source_path.read_bytes()).hexdigest():
+    if (
+        not source_path.resolve().is_relative_to(root.resolve())
+        or hashlib.sha256(source_path.read_bytes()).hexdigest() != source_hash
+    ):
         raise ValueError(f"Missing or stale mutation input: {path}")
-    rows = [r for r in results if Path(r["file_path"]).resolve() == source_path.resolve()]
-    file_path = rows[0]["file_path"] if rows else str(source_path.resolve())
-    mutants, _ = transform_source(source, file_path)
+    source = source_path.read_text()
+    mutants, _ = transform_source(source, str(source_path.resolve()))
     mutants = select_shard(mutants, shard)
     by_id = {r["gremlin_id"]: r for r in rows}
     if len(by_id) != len(rows) or set(by_id) != {g.gremlin_id for g in mutants}:
         raise ValueError(f"Mutation inventory does not match source: {path}")
     tree = ast.parse(source)
     context = tree, list(functions_in(tree))
-    failures = []
+    findings = []
     for mutant in mutants:
+        row = by_id[mutant.gremlin_id]
+        if row["line_number"] != mutant.line_number or row["operator"] != mutant.operator_name:
+            raise ValueError(f"Mutation inventory does not match source: {path}")
+        if row["status"] == "zapped":
+            continue
         detail = describe(mutant, source, path, context)
-        if scope != "*" and detail["function"] not in scope:
-            continue
-        if legacy.get((path, detail["function"])) == detail["source_hash"]:
-            continue
-        failure = _outcome(by_id[mutant.gremlin_id], detail, reviewed)
-        if failure is not None:
-            failures.append(failure)
-    return failures
+        if row["status"] == "survived":
+            if scope != "*" and detail["function"] not in scope:
+                continue
+            if legacy.get((path, detail["function"])) == detail["source_hash"]:
+                continue
+            if detail["fingerprint"] in reviewed:
+                continue
+        findings.append({"gremlin_id": mutant.gremlin_id, **detail, "status": row["status"]})
+    return findings
 
 
 def check(
@@ -243,43 +245,69 @@ def check(
     *,
     shard: tuple[int, int] = (1, 1),
     report_dir: Path | None = None,
-) -> list[str]:
+) -> list[dict[str, Any]]:
+    """Reject invalid evidence and list timeouts and new survivors for review."""
     _validate_versions(run, baseline)
     if run.get("shard") != list(shard):
         raise ValueError("Mutation report shard does not match the requested partition")
     _validate_report(report, baseline, allow_empty=shard[1] > 1)
     _validate_test_selection(root, report, run, report_dir)
-    inconclusive = [
-        {
-            "path": row["file_path"],
-            "gremlin_id": row["gremlin_id"],
-            "status": row["status"] if row.get("selected_tests") else "no tests",
-        }
-        for row in report["results"]
-        if row["status"] in {"timeout", "error", "pardoned"} or not row.get("selected_tests")
-    ]
-    if inconclusive:
-        return [json.dumps(row, sort_keys=True) for row in inconclusive]
+    if baseline["scope"].keys() - run["sources"].keys():
+        raise ValueError("Missing reviewed mutation input")
+    by_file: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in report["results"]:
+        if not row.get("selected_tests"):
+            raise ValueError(f"Mutation {row['gremlin_id']} has no tests")
+        if row["status"] in {"error", "pardoned"}:
+            raise ValueError(f"Invalid mutation outcome: {row['gremlin_id']} {row['status']}")
+        path = Path(row["file_path"]).resolve().relative_to(root.resolve()).as_posix()
+        if path not in run["sources"]:
+            raise ValueError(f"Unexpected mutation source: {path}")
+        by_file[path].append(row)
     reviewed = _reviewed_exceptions(baseline)
     legacy = {
         (entry["path"], entry["function"]): entry["source_hash"]
         for entry in baseline.get("unchanged_legacy_functions", [])
     }
-    failures = []
-    for path, scope in baseline["scope"].items():
-        failures.extend(
-            _scope_failures(
+    findings = []
+    for path, source_hash in run["sources"].items():
+        findings.extend(
+            _file_findings(
                 root,
                 path,
-                scope,
-                run,
-                report["results"],
+                baseline["scope"].get(path, []),
+                source_hash,
+                by_file[path],
                 reviewed=reviewed,
                 legacy=legacy,
                 shard=shard,
             )
         )
-    return failures
+    return findings
+
+
+def _campaign_report(
+    report: dict[str, Any], run: dict[str, Any], baseline: dict[str, Any]
+) -> dict[str, Any]:
+    """Send only the validated outcomes and shared input identity to the final job."""
+    if run["targets"] == "src/trailmark":
+        scope = "repository"
+    elif set(run["targets"].split(",")) == set(baseline["scope"]):
+        scope = "reviewed"
+    else:
+        raise ValueError("Unexpected mutation campaign targets")
+    if run["sources"] != _source_hashes(run["targets"]):
+        raise ValueError("Incomplete mutation source inventory")
+    if not run["inputs"] or run["baseline_validation"] not in {"shared", "local"}:
+        raise ValueError("Missing mutation baseline evidence")
+    context = {k: v for k, v in run.items() if k not in {"shard", "wall_seconds", "timings"}}
+    return {
+        "shard": run["shard"],
+        "scope": scope,
+        "context": digest(context),
+        "total": report["summary"]["total"],
+        "outcomes": {r["gremlin_id"]: r["status"] for r in report["results"]},
+    }
 
 
 def main() -> int:
@@ -288,18 +316,27 @@ def main() -> int:
     parser.add_argument("--report-dir", type=Path, default=Path("coverage/gremlins"))
     args = parser.parse_args()
     root = Path.cwd()
+    destination = args.report_dir / "campaign.json"
     try:
+        destination.unlink(missing_ok=True)
         report = json.loads((args.report_dir / "gremlins.json").read_text())
         run = json.loads((args.report_dir / "run.json").read_text())
         baseline = json.loads((root / "tests/mutation_baseline.json").read_text())
-        failures = check(root, report, run, baseline, shard=args.shard, report_dir=args.report_dir)
+        findings = check(root, report, run, baseline, shard=args.shard, report_dir=args.report_dir)
+        for finding in findings:
+            print(json.dumps(finding, sort_keys=True))
+        receipt = _campaign_report(report, run, baseline)
+        if args.shard[1] > 1:
+            destination.write_text(json.dumps(receipt) + "\n")
+            print(f"Validated shard {args.shard[0]}/{args.shard[1]}. The campaign sets the score.")
+            return 0
+        counts = combine([receipt], shards=1, scope=receipt["scope"])
+        summary, passed = evaluate(counts, receipt["scope"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f"Mutation gate failed: {exc}", file=sys.stderr)
         return 1
-    for failure in failures:
-        print(failure)
-    print(f"Mutation gate: {len(failures)} unreviewed or inconclusive outcomes")
-    return int(bool(failures))
+    print(summary)
+    return int(not passed)
 
 
 if __name__ == "__main__":
