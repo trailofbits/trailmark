@@ -111,14 +111,6 @@ _JS_NEST_DECORATOR = re.compile(
 )
 _JS_NEST_MESSAGE = re.compile(r"^\s*@\s*(MessagePattern|EventPattern)\s*\(")
 
-# PHP — Symfony Route attribute (PHP 8+)
-_PHP_ROUTE_ATTR = re.compile(
-    r"^\s*#\[\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\("
-)
-
-# PHP — Old-style annotation comments: @Route("/path")
-_PHP_ROUTE_ANNOTATION = re.compile(r"^\s*\*\s*@Route\s*\(")
-
 # Cairo/StarkNet attributes
 _CAIRO_CONTRACT_ATTR = re.compile(
     r"^\s*#\[\s*(external|view|l1_handler|constructor)\b",
@@ -859,23 +851,6 @@ def _detect_java(
             description="HttpServlet method",
             asset_value=AssetValue.HIGH,
         )
-    return None
-
-
-def _detect_php(
-    cache: _SourceCache,
-    unit: CodeUnit,
-    path: str,
-) -> EntrypointTag | None:
-    decorators = cache.declarations.decorators(unit)
-    for line in decorators:
-        if _PHP_ROUTE_ATTR.match(line) or _PHP_ROUTE_ANNOTATION.match(line):
-            return EntrypointTag(
-                kind=EntrypointKind.API,
-                trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-                description="Symfony Route attribute",
-                asset_value=AssetValue.HIGH,
-            )
     return None
 
 
@@ -1764,7 +1739,6 @@ _SOURCE_DETECTORS = {
         ((".rs",), _detect_rust),
         ((".sol",), _detect_solidity),
         ((".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"), _detect_js_ts),
-        ((".php", ".phtml"), _detect_php),
         ((".cairo",), _detect_cairo),
         ((".circom",), _detect_circom),
         ((".masm",), _detect_masm),

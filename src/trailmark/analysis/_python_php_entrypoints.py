@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +23,7 @@ from trailmark.analysis._callable_references import (
     _Target,
 )
 from trailmark.analysis._entrypoint_declarations import DeclarationCache
+from trailmark.analysis._framework_attributes import api_tag
 from trailmark.analysis._python_decorators import (
     _SKIPPED,
     DecoratorFact,
@@ -93,6 +95,7 @@ def detect_python_php_entrypoints(
     index = None
     python = None
     php = None
+    symfony: set[str] = set()
     for unit in graph.nodes.values():
         if unit.kind != NodeKind.MODULE:
             continue
@@ -148,9 +151,13 @@ def detect_python_php_entrypoints(
                 continue
             index = index or _GraphIndex(graph)
             php = php or PhpDeclarations(graph, index.container)
-            routes = _php_registrations(_PhpFile(index, php, unit.id, path, root))
+            file = _PhpFile(index, php, unit.id, path, root)
+            symfony.update(_symfony_methods(file, declarations))
+            routes = _php_registrations(file)
         for route in routes:
             _record(graph, path, route, result)
+    for owner in sorted(symfony):
+        result[owner] = api_tag("Symfony Route attribute")
     if python is not None:
         _imported_view_bases(python, bases)
     return result
@@ -503,6 +510,38 @@ def _python_argument(call: Node, position: int, keyword: str) -> Node | None:
         else:
             position -= 1
     return None
+
+
+# DeclarationCache splits grouped attributes and normalizes owned PHPDoc lines.
+_PHP_ATTRIBUTE = re.compile(r"^#\[\s*([^\s(/\]#]+)")
+_PHP_ANNOTATION = re.compile(r"^\*\s*@([\\\w]+)\s*\(")
+_SYMFONY_ROUTES = {
+    "symfony.component.routing.attribute.route",
+    "symfony.component.routing.annotation.route",
+}
+
+
+def _symfony_methods(module: _PhpFile, declarations: DeclarationCache) -> Iterator[str]:
+    """Resolve route markers with the class imports visible at each method."""
+    for method in syntax_nodes(module.root, frozenset({"method_declaration"})):
+        owner = module.index.unit_at(module.path, method)
+        if owner is None:
+            continue
+        for marker in declarations.decorators(module.index.graph.nodes[owner]):
+            match = _PHP_ATTRIBUTE.match(marker) or _PHP_ANNOTATION.match(marker)
+            if not match:
+                continue
+            name = match[1]
+            target = php_key(module.names.class_name(name, method))
+            # Keep the global shorthand for snippets without an import or local type.
+            if target in _SYMFONY_ROUTES or (
+                name == "Route"
+                and target == "route"
+                and not module.names.at(method).name
+                and "route" not in module.symbols.classes
+            ):
+                yield owner
+                break
 
 
 def _php_arguments(call: Node) -> list[Node]:

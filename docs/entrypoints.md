@@ -247,7 +247,9 @@ whether a route is mounted or a server starts.
   gRPC methods on generated servicer bases need an uppercase initial and
   two arguments after `self`, with `context`, `_context`, `unused_context`
   or `ctx` last.
-- **PHP.** Laravel facade calls can register a controller callback or closure.
+- **PHP.** [Symfony route markers](entrypoint-patterns.md#symfony) use the class
+  imports visible at the method, including aliases and grouped imports.
+  Laravel facade calls can register a controller callback or closure.
   Trailmark resolves [literal controller actions](entrypoint-patterns.md#laravel)
   through nested `Route::group` namespaces. Bare `Route` also works in
   `routes/web.php` and `routes/api.php`. WordPress
