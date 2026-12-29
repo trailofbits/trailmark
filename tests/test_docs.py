@@ -1768,6 +1768,13 @@ def test_cpp_h_directory_discovery_contract() -> None:
     assert "`.h` alone does not trigger automatic detection" in text
 
 
+def test_objc_free_function_scope_contract() -> None:
+    text = _flat("docs/languages.md")
+    assert "Calls through pointer variables or captured parameters keep uncertain sites" in text
+    assert "A `static` function in a separate source file cannot satisfy" in text
+    assert "checks quoted `#import` and `#include` paths" in text
+
+
 def test_objc_conditional_implementation_contract() -> None:
     guide = _flat("docs/languages.md")
     assert "Objective-C parser retains recognized method definitions inside conditional" in guide

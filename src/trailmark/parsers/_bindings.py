@@ -48,6 +48,7 @@ _SCOPES = frozenset(
     }
 )
 _SCOPE_POLICIES = {
+    "objc": _SCOPES | {"translation_unit", "method_definition", "block_literal", "for_statement"},
     "python": frozenset({"function_definition", "lambda"}),
     "solidity": _SCOPES
     | {
@@ -237,6 +238,8 @@ def _bound_call(
     source: CodeUnit | None,
     graph: CodeGraph,
 ) -> CodeEdge:
+    if graph.language == "objc" and _objc_parameter(graph, source, declaration, name):
+        return _blocked(edge, name)
     if declaration is None:
         return _blocked(edge, name) if call_parameter(source, name) else edge
     local = _local_callable(graph, declaration, name, source)
@@ -257,17 +260,66 @@ def _bound_call(
     return _declared_edge(edge, declaration, local, name)
 
 
+def _objc_parameter(
+    graph: CodeGraph, source: CodeUnit | None, declaration: Node | None, name: str
+) -> bool:
+    """A block captures its enclosing parameters, even across a file-scope prototype."""
+    while source is not None:
+        start = (source.location.start_line - 1, source.location.start_col or 0)
+        if declaration is not None and declaration.start_point > start:
+            # A nearer declaration, including a block-scope extern, takes precedence.
+            return False
+        if call_parameter(source, name):
+            return True
+        owner, block, _ = source.id.rpartition(".$block@")
+        source = graph.nodes.get(owner) if block else None
+    return False
+
+
+def objc_static_prototype(occurrence: Node, name: str) -> bool:
+    """A prior static prototype gives a later function definition internal linkage."""
+    index = scope_index(occurrence, _SCOPE_POLICIES["objc"], _DECLARATIONS["objc"])
+    while (declaration := index.declaration(occurrence, name, ordered=True)) is not None:
+        if declaration.start_byte >= occurrence.start_byte or not _objc_prototype(declaration):
+            break
+        if _static_prototype(declaration):
+            return True
+        # A later extern redeclaration preserves the previous linkage.
+        occurrence = declaration
+    return False
+
+
+def _objc_prototype(declarator: Node) -> bool:
+    """The innermost operator distinguishes a function returning a pointer from a variable."""
+    operator = ""
+    current: Node | None = declarator
+    while current is not None and current.type != "identifier":
+        if current.type == "parenthesized_declarator":
+            current = next((c for c in current.named_children if not c.is_extra), None)
+        else:
+            operator = current.type
+            current = current.child_by_field_name("declarator")
+    return current is not None and operator == "function_declarator"
+
+
+def _static_prototype(declaration: Node) -> bool:
+    parent = declaration.parent
+    return parent is not None and any(
+        c.type == "storage_class_specifier" and c.text == b"static" for c in parent.named_children
+    )
+
+
 def _prototype_edge(
     edge: CodeEdge, declaration: Node | None, language: str, name: str
 ) -> CodeEdge | None:
-    if language not in {"c", "cpp"} or declaration is None:
+    if language not in {"c", "cpp", "objc"} or declaration is None:
         return None
-    if not function_prototype_name(declaration, cpp_block=language == "cpp"):
+    if language == "objc":
+        if not _objc_prototype(declaration):
+            return None
+    elif not function_prototype_name(declaration, cpp_block=language == "cpp"):
         return None
-    parent = declaration.parent
-    if parent is not None and any(
-        c.type == "storage_class_specifier" and c.text == b"static" for c in parent.named_children
-    ):
+    if _static_prototype(declaration):
         blocked = _blocked(edge, name)
         return replace(blocked, attributes=(*blocked.attributes, ("static_prototype", name)))
     return replace(edge, attributes=(*edge.attributes, ("external_prototype", True)))

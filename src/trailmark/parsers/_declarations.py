@@ -65,7 +65,7 @@ def callable_scope(graph: CodeGraph) -> Generator[None]:
 
 def _repair_static_prototypes(graph: CodeGraph) -> None:
     """Recover swallowed prototypes when their same-file definition is known."""
-    if graph.language not in {"c", "cpp"}:
+    if graph.language not in {"c", "cpp", "objc"}:
         return
     for index, edge in enumerate(graph.edges):
         name = dict(edge.attributes).get("static_prototype")

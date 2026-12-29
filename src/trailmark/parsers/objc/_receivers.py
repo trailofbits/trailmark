@@ -11,6 +11,7 @@ from trailmark.models.nodes import NodeKind
 from trailmark.parsers._binding_index import lexical_declaration
 from trailmark.parsers._c_signature_macros import shadows_parameter
 from trailmark.parsers._common import first_child_by_type, link_cross_file_calls, node_text
+from trailmark.parsers.objc._functions import header_sources
 
 _RECEIVER_SCOPES = frozenset(
     {
@@ -378,4 +379,5 @@ def bind_ivar_messages(graph: CodeGraph) -> None:
 
 def link_calls(graph: CodeGraph) -> None:
     bind_ivar_messages(graph)
-    link_cross_file_calls(graph)
+    headers = header_sources(graph.root_path)
+    link_cross_file_calls(graph, included_files=headers.included_files)
