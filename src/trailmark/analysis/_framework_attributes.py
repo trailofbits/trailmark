@@ -347,58 +347,42 @@ def _dotnet_names(
     return names
 
 
-def _mvc_attribute_action(cache: DeclarationCache, method: Node, *, vb: bool) -> bool:
-    """Apply the controller and action exclusions before accepting an HTTP attribute."""
-    modifiers = _modifiers(method)
-    if modifiers & {"private", "protected", "internal", "friend", "static", "shared"}:
+def _vb_mvc_action(cache: DeclarationCache, method: Node) -> bool:
+    """VB class methods default to Public. A class marker can precede the declaration."""
+    if _modifiers(method) & {"private", "protected", "friend", "shared"}:
         return False
-    if first_child_type(method, {"type_parameter_list", "type_parameters"}):
+    if first_child_type(method, {"type_parameters"}):
         return False
-
     owner = method.parent
-    if owner and owner.type == "declaration_list":
-        owner = owner.parent
-    if not owner or owner.type not in {"class_declaration", "class_block", "record_declaration"}:
+    if not owner or owner.type != "class_block" or first_child_type(owner, {"type_parameters"}):
+        return False
+    access = _modifiers(owner)
+    if access & {"mustinherit", "friend"}:
         return False
     declaration = (
         owner.parent if owner.parent and owner.parent.type == "type_declaration" else owner
     )
-    markers = _owned_attributes(owner)
-    if vb:
-        # VB attaches the class attributes just before the type declaration.
-        previous = declaration.prev_named_sibling
-        while previous and previous.type in {"attribute_block", "comment", "blank_line"}:
-            if previous.type == "attribute_block":
-                markers.extend(_attribute_texts(previous))
-            previous = previous.prev_named_sibling
-    names = _dotnet_names(cache, method, markers, vb=vb)
-    if "NonController" in names:
-        return False
-    if first_child_type(owner, {"type_parameter_list", "type_parameters"}):
-        return False
-    access = _modifiers(owner)
-    if access & {"abstract", "mustinherit", "internal", "friend", "file"}:
-        return False
     container = declaration.parent
-    if container and container.type == "declaration_list":
-        container = container.parent
     if container and container.type in {
         "class_block",
-        "class_declaration",
-        "record_declaration",
-        "struct_declaration",
-        "interface_declaration",
         "structure_block",
+        "interface_block",
         "module_block",
     }:
         return False
-
-    # Retain the standalone attribute heuristic for snippets without a controller.
+    markers = _owned_attributes(owner)
+    previous = declaration.prev_named_sibling
+    while previous and previous.type in {"attribute_block", "comment", "blank_line"}:
+        if previous.type == "attribute_block":
+            markers.extend(_attribute_texts(previous))
+        previous = previous.prev_named_sibling
+    names = _dotnet_names(cache, method, markers, vb=True)
+    if "NonController" in names:
+        return False
     name = child_text(owner, {"identifier"})
     if not name.casefold().endswith("controller") and not names & _CONTROLLERS:
         return True
-    # A VB class method defaults to Public. A C# class method defaults to private.
-    return ("public" in access or "partial" in access) and (vb or "public" in modifiers)
+    return "public" in access or "partial" in access
 
 
 def dotnet_handler(cache: DeclarationCache, unit: CodeUnit, *, vb: bool) -> EntrypointTag | None:
@@ -406,11 +390,12 @@ def dotnet_handler(cache: DeclarationCache, unit: CodeUnit, *, vb: bool) -> Entr
     if unit.kind != NodeKind.METHOD:
         return None
     method = cache.declaration(unit)
-    if method is None:
+    if method is None or (not vb and not first_child_type(method, {"attribute_list"})):
         return None
     names = _dotnet_names(cache, method, cache.decorators(unit), vb=vb)
     if names & _FUNCTIONS:
         return api_tag("Azure Function")
-    if "NonAction" not in names and names & _HTTP and _mvc_attribute_action(cache, method, vb=vb):
+    # C# MVC checks inherited attributes and convention candidates together.
+    if vb and "NonAction" not in names and names & _HTTP and _vb_mvc_action(cache, method):
         return api_tag("ASP.NET Core HTTP handler")
     return None

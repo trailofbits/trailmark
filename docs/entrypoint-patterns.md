@@ -957,24 +957,32 @@ Functions of shape `long my_ioctl(struct file *, unsigned int cmd, unsigned long
 For an HTTP attribute, Trailmark checks the declaring class and method
 in C# and VB.NET. A [`NonController` class](https://learn.microsoft.com/en-us/dotnet/api/microsoft.aspnetcore.mvc.noncontrollerattribute)
 and a [`NonAction` method](https://learn.microsoft.com/en-us/dotnet/api/microsoft.aspnetcore.mvc.nonactionattribute)
-are excluded. The detector also skips nested, abstract, explicitly internal
-and open generic classes, generic methods and explicitly nonpublic or
-static methods.
+are excluded. The detector skips nested, explicitly internal and open
+generic controllers, generic methods and explicitly nonpublic or static
+methods. An abstract class cannot serve as the concrete controller.
 
 For a class whose name ends in `Controller` or that has a `Controller` or
 `ApiController` attribute, the class and action must be public. A C# class
 method defaults to private. A VB.NET class method defaults to public.
 A partial class can declare its visibility in a different file. Standalone
 HTTP attributes in snippets without a controller name or marker retain
-their heuristic tags when visibility is omitted. Inherited actions, custom
-controller discovery and deployed routes still require separate checks.
+their heuristic tags when visibility is omitted.
+
+In C#, a concrete controller can inherit a public HTTP action from an
+inspected base class. The tag stays on the declaring method unless a
+matching override supplies the action. Trailmark compares the method
+name, written parameter types and passing modes. If `UsersController`
+inherits `List` from an abstract `CrudController`, look for the tag on
+`CrudController.List`. Several controllers can expose the same source
+method, which gets one tag. Ambiguous or generic base classes, custom
+controller discovery and deployed routes require separate checks.
 
 A public instance method returning `IActionResult` can match by convention.
 The file must import `Microsoft.AspNetCore.Mvc`. The enclosing public
 top-level class must end in `Controller` and its first base must be
-`ControllerBase` or have a controller class name. Abstract and generic
-declarations, `NonController` classes and `NonAction` methods do not
-qualify for this rule. Trailmark does not infer a route from the name.
+`ControllerBase` or have a controller class name. A concrete controller
+can inherit this method too. Both C# action checks honor aliases for `NonAction`
+and `NonController`. Trailmark does not infer a route from the name.
 
 `[ApiController]` + `[Route(...)]` on classes; `[HttpGet]`, `[HttpPost]`, `[HttpPut]`, `[HttpDelete]`, `[HttpPatch]`, `[Route]` on methods.
 

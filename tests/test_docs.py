@@ -2022,6 +2022,9 @@ def test_mvc_http_attribute_contract() -> None:
     assert "A C# class method defaults to private" in guide
     assert "A VB.NET class method defaults to public" in guide
     assert "snippets without a controller name or marker" in guide
+    assert "a concrete controller can inherit a public HTTP action" in guide
+    assert "written parameter types and passing modes" in guide
+    assert "Both C# action checks honor aliases for `NonAction` and `NonController`" in guide
 
 
 def test_csharp_constructor_site_contract() -> None:

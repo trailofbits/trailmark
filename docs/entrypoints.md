@@ -316,7 +316,9 @@ whether a route is mounted or a server starts.
   suffix. ASP.NET also checks `NonAction`. The HTTP attribute rule checks
   the method and its enclosing class. `NonController` excludes the class.
   See [controller eligibility](entrypoint-patterns.md#aspnet-core-controllers)
-  for visibility and generic declarations. C# can recognize a conventional
+  for visibility and generic declarations. In C#, a concrete controller
+  can expose a public HTTP action declared on an inspected base class.
+  C# can also recognize a conventional
   [MVC action](entrypoint-patterns.md#aspnet-core-controllers) without
   inferring a route. Minimal API detection follows local builders, route
   groups, `WebApplication` fields and typed endpoint parameters
