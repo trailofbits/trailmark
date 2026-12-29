@@ -170,6 +170,8 @@ Profiles do not resolve runtime dispatch: calls that still target proxies remain
 unknown. Receivers remain separate from the declared formal slots.
 
 Python methods and decorated functions still need explicit mapping assumptions.
+A decorator can reorder arguments even for parameters before `/`. For those
+parameters, `identity_parameter_value` alone cannot establish a mapping.
 Unmodeled formals revoke the entire profile, including unnamed C or Solidity
 parameters, Java varargs, Rust `self` or destructuring, and JavaScript/TypeScript
 destructuring or rest parameters. PHP method profiles require public visibility;

@@ -654,6 +654,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
         "incoming route's predicate, accepted claims, gaps and proposed `unblock` assumptions.",
     ),
     ("docs/constraints.md", "Mapping proposals require particular care with receivers"),
+    ("docs/constraints.md", "A decorator can reorder arguments even for parameters before `/`."),
     ("docs/python-api.md", "`unblock` proposes explicit assumptions for review and reuse"),
     ("docs/graph-model.md", "immutable `SiteContribution` records"),
     ("docs/skills-compatibility.md", "review its proposed `unblock` assumptions"),
