@@ -45,7 +45,6 @@ from trailmark.parsers._c_conditional_recovery import (
 from trailmark.parsers._c_signature_macros import (
     _expander,
     recover_signature_macros,
-    signature_attributes,
     signature_for,
     signature_scope,
 )
@@ -68,8 +67,9 @@ from trailmark.parsers._declarations import add_type, callable_scope
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._nesting import bounded_nesting
 from trailmark.parsers._walk import walk_owned
-from trailmark.parsers.c.parser import visit_c_declaration
+from trailmark.parsers.c.parser import _extract_parameters, visit_c_declaration
 from trailmark.parsers.objc._enum_macros import EnumMacro, point, recover_enum_macros
+from trailmark.parsers.objc._functions import block_parameters, function_attributes
 from trailmark.parsers.objc._implementation_macros import recover_implementation_macros
 from trailmark.parsers.objc._nullability import parse_nullability_regions
 from trailmark.parsers.objc._receivers import (
@@ -252,7 +252,7 @@ def _extract_c_function(
     if not func_name:
         return
     func_id = f"{module_id}:{func_name}"
-    params = signature.parameters if signature is not None else _extract_c_parameters(node)
+    params = signature.parameters if signature is not None else _extract_parameters(node)
     return_type = signature.return_type if signature is not None else _extract_c_return_type(node)
     body = node.child_by_field_name("body")
 
@@ -269,7 +269,7 @@ def _extract_c_function(
         exception_types=tuple(exception_types),
         cyclomatic_complexity=complexity,
         branches=tuple(branches),
-        attributes=signature_attributes(node),
+        attributes=function_attributes(node, func_name),
     )
     graph.nodes[func_id] = unit
     add_contains_edge(graph, module_id, func_id)
@@ -498,45 +498,6 @@ def _type_from_method_type(node: Node) -> TypeRef | None:
     return None
 
 
-def _extract_c_parameters(node: Node) -> list[Parameter]:
-    """Extract parameters from a C-style function_definition."""
-    declarator = node.child_by_field_name("declarator")
-    if declarator is None:
-        return []
-    plist = first_child_by_type(declarator, "parameter_list")
-    if plist is None:
-        # Could be wrapped one level deeper (function_declarator).
-        for child in declarator.children:
-            nested = first_child_by_type(child, "parameter_list")
-            if nested is not None:
-                plist = nested
-                break
-    if plist is None:
-        return []
-    params: list[Parameter] = []
-    for child in plist.children:
-        if child.type == "parameter_declaration":
-            _extract_c_param(child, params)
-    return params
-
-
-def _extract_c_param(decl: Node, params: list[Parameter]) -> None:
-    """Extract one C-style parameter."""
-    type_ref: TypeRef | None = None
-    name = ""
-    for child in decl.children:
-        if child.type in {"primitive_type", "type_identifier", "sized_type_specifier"}:
-            type_ref = TypeRef(name=node_text(child))
-        elif child.type == "identifier":
-            name = node_text(child)
-        elif child.type == "pointer_declarator":
-            inner = _find_function_identifier(child)
-            if inner:
-                name = inner
-    if name:
-        params.append(Parameter(name=name, type_ref=type_ref))
-
-
 def _extract_c_return_type(node: Node) -> TypeRef | None:
     """The type siblings before the declarator form the return type."""
     for child in node.children:
@@ -663,12 +624,6 @@ def _add_blocks(body: Node | None, file_path: str, owner: str, graph: CodeGraph)
             continue
         name = f"$block@{block.start_point.row + 1}_{block.start_point.column}"
         ident = f"{owner}.{name}"
-        params = []
-        parameter_list = first_child_by_type(block, "parameter_list")
-        if parameter_list is not None:
-            for parameter in parameter_list.named_children:
-                if parameter.type == "parameter_declaration":
-                    _extract_c_param(parameter, params)
         nested_body = first_child_by_type(block, "compound_statement")
         branches, exceptions, calls = _collect_func_body(nested_body, file_path)
         graph.nodes[ident] = CodeUnit(
@@ -676,7 +631,7 @@ def _add_blocks(body: Node | None, file_path: str, owner: str, graph: CodeGraph)
             name=name,
             kind=NodeKind.FUNCTION,
             location=make_location(block, file_path),
-            parameters=tuple(params),
+            parameters=block_parameters(block),
             branches=tuple(branches),
             exception_types=tuple(exceptions),
             cyclomatic_complexity=compute_complexity(branches),

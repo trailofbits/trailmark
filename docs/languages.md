@@ -573,6 +573,15 @@ Recovery retains potentially active C23 `#elifdef` and `#elifndef` arms and nati
 `__try`/`__finally` blocks.
 C functions returning function pointers keep their own parameters and callback shadows.
 
+In Objective-C and Objective-C++, a function pointer parameter such as
+`int (*read)(int)` hides a free function named `read`. Calls through pointer
+variables or captured parameters keep uncertain sites in the calling function,
+method or block. Trailmark does not infer which value a pointer holds.
+A `static` function in a separate source file cannot satisfy an unrelated
+external declaration. For static helpers in headers, the Objective-C frontend
+checks quoted `#import` and `#include` paths using the
+[C-family visibility rules](parser-coverage.md#callable-ownership-and-binding).
+
 The C and C++ parsers recover functions inside preprocessor conditional blocks
 and tree-sitter error nodes, so code that does not parse cleanly as a whole
 still yields its functions.
