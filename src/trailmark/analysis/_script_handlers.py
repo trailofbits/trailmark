@@ -10,6 +10,7 @@ from tree_sitter import Node
 
 from trailmark._paths import lower_suffix
 from trailmark.analysis._entrypoint_declarations import DeclarationCache
+from trailmark.analysis._julia_http import julia_handlers
 from trailmark.models.annotations import AssetValue, EntrypointKind, EntrypointTag
 from trailmark.models.edges import EdgeKind
 from trailmark.models.entrypoints import EntrypointEvidence
@@ -17,7 +18,6 @@ from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import NodeKind
 from trailmark.parsers._binding_index import syntax_nodes
 from trailmark.parsers._common import make_location, node_text
-from trailmark.parsers.julia.parser import _definition as julia_definition
 
 _PLUMBER = re.compile(r"^#[*']\s*@(get|post|put|patch|delete|head|options)\s+/\S*")
 _SHINY = {"shinyApp", "shinyServer", "runGadget"}
@@ -121,83 +121,6 @@ def _shiny_handlers(call: Node, imported: set[str], bindings: dict[str, Node]) -
         if _field(app, "name") not in {"", "app"} or not nested or nested.type != "call":
             return
         call = nested
-
-
-def _http_blocks(scope: Node) -> _Handlers:
-    """A Julia do block supplies the first positional argument of its call."""
-    pending = [scope]
-    found = []
-    while pending:
-        node = pending.pop()
-        if node.type in {
-            "module_definition",
-            "quote_expression",
-            "quote_statement",
-            "macro_definition",
-        }:
-            continue
-        if (
-            node.type == "assignment"
-            and node.named_children
-            and node_text(node.named_children[0]) == "HTTP"
-        ):
-            return
-        if (definition := julia_definition(node)) and "HTTP" in definition.binding_names:
-            continue
-        if (
-            node.type == "call_expression"
-            and node.named_children
-            and node_text(node.named_children[0])
-            in {
-                "HTTP.listen",
-                "HTTP.listen!",
-                "HTTP.serve",
-                "HTTP.serve!",
-            }
-        ):
-            for child in node.named_children:
-                if child.type == "do_clause":
-                    found.append((child, node, "HTTP.jl"))
-        pending.extend(reversed(node.named_children))
-    yield from found
-
-
-def _julia_handlers(root: Node) -> _Handlers:
-    """Resolve unique local methods at module-level HTTP.jl server calls."""
-    modules = [root]
-    while modules:
-        functions: dict[str, Node | None] = {}
-        imported = False
-        for item in modules.pop().named_children:
-            if item.type == "module_definition":
-                modules.extend(c for c in item.named_children if c.type == "block")
-            if item.type in {"using_statement", "import_statement"}:
-                imported |= any(
-                    c.type == "identifier" and node_text(c) == "HTTP" for c in item.named_children
-                )
-            if item.type == "const_statement" and item.named_child_count:
-                item = item.named_child(0)
-            if imported and "HTTP" not in functions:
-                yield from _http_blocks(item)
-            if definition := julia_definition(item):
-                name = definition.name
-                functions[name] = item if name not in functions else None
-                continue
-            if item.type == "assignment" and item.named_child_count >= 2:
-                functions[node_text(item.named_child(0))] = None
-                item = item.named_children[-1]
-            if not imported or "HTTP" in functions or item.type != "call_expression":
-                continue
-            parts = [c for c in item.named_children if not c.is_extra]
-            if len(parts) != 2 or node_text(parts[0]) not in {"HTTP.serve", "HTTP.serve!"}:
-                continue
-            args = [c for c in parts[1].named_children if not c.is_extra]
-            if (
-                args
-                and args[0].type == "identifier"
-                and (target := functions.get(node_text(args[0])))
-            ):
-                yield target, item, "HTTP.jl"
 
 
 def _mojo_base(item: Node) -> str:
@@ -492,7 +415,7 @@ def _powershell_handlers(root: Node) -> _Handlers:
 
 _HANDLERS = {
     ".r": _r_handlers,
-    ".jl": _julia_handlers,
+    ".jl": julia_handlers,
     ".pl": _perl_handlers,
     ".pm": _perl_handlers,
     ".ps1": _powershell_handlers,

@@ -260,8 +260,12 @@ branches. Calls to conditional definitions remain uncertain. Other macro calls w
 that expansion was skipped and disable local inference; their bodies and macro
 definitions are not expanded. Generated methods, implicit constructors, compiler
 entrypoints, and operator desugaring are not invented. A missing edge is not proof
-of dead code. Trailmark recognizes `main`, a Julia shebang, module-level HTTP.jl registrations
-and listener `do` blocks within functions. See [entrypoints](entrypoints.md#framework-coverage). Syntax errors warn that the graph may be incomplete.
+of dead code. Trailmark recognizes `main`, a Julia shebang, module-level HTTP.jl
+registrations and listener `do` blocks within functions. For example, after
+`import HTTP as H`, `H.listen!(respond, 8080)` can supply `script.handler`
+evidence for a preceding `respond(stream)` definition. The registration
+creates no direct call to `respond`. See [entrypoints](entrypoints.md#framework-coverage).
+Syntax errors warn that the graph may be incomplete.
 
 ## Dart constructors
 
