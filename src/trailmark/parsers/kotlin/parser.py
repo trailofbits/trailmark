@@ -54,9 +54,9 @@ from trailmark.parsers._declarations import (
     callable_scope,
 )
 from trailmark.parsers._evidence import collect_source_evidence
-from trailmark.parsers._jvm import QualifiedCalls
 from trailmark.parsers._nesting import bounded_nesting
 from trailmark.parsers._walk import walk_owned
+from trailmark.parsers.kotlin._dispatch import KotlinCalls
 from trailmark.parsers.kotlin._overloads import (
     argument_count,
     positional_arity,
@@ -104,13 +104,13 @@ class KotlinParser:
 
     def parse_file(self, file_path: str) -> CodeGraph:
         """Parse a single Kotlin file into a CodeGraph."""
-        calls = QualifiedCalls()
+        calls = KotlinCalls()
         graph = self._parse_file(calls, file_path)
         calls.link(graph)
         return graph
 
     @binding_scope
-    def _parse_file(self, calls: QualifiedCalls, file_path: str) -> CodeGraph:
+    def _parse_file(self, calls: KotlinCalls, file_path: str) -> CodeGraph:
         source = Path(file_path).read_bytes()
         tree = self._parser.parse(source)
         graph = CodeGraph(language="kotlin", root_path=file_path)
@@ -127,7 +127,7 @@ class KotlinParser:
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
         """Parse all Kotlin source files under dir_path."""
-        calls = QualifiedCalls()
+        calls = KotlinCalls()
 
         def link(graph: CodeGraph) -> None:
             link_cross_file_calls(graph)

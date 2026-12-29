@@ -522,6 +522,9 @@ spread arguments, trailing lambdas and equal-arity overloads remain conservative
 member families with explicit supertypes, enum or data-class declarations, or
 implicit `Any` method names also remain conservative because inherited or generated
 candidates are incomplete. Compiler type-based overload resolution is not performed.
+For direct constructions, see [Kotlin calls on a new instance](call-resolution.md#kotlin-calls-on-a-new-instance).
+Reads of [Kotlin delegated properties](call-resolution.md#kotlin-delegated-properties)
+can retain a possible getter as a source reference.
 Recursive type and callable extraction in JavaScript, TypeScript, C++, C#, Dart,
 Java, Objective-C, PHP,
 Python, Kotlin and Swift, and Ruby containers and blocks, is limited to 48 extraction

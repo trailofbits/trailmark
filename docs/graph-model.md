@@ -191,6 +191,11 @@ specification, then a proxy. An exact ID always takes precedence.
 Reachability queries (`ancestors_of`, `reachable_from`, path queries) follow
 only `calls` edges unless a method takes an `edge_kinds` argument.
 
+For a [Kotlin delegated property](call-resolution.md#kotlin-delegated-properties),
+a `references` edge can connect the reading method to a candidate getter.
+Each edge has `uncertain` confidence, the read's source location,
+`reference_context="kotlin_delegated_read"` and the `property` name.
+
 Lean emits `references` for uniquely resolved explicit symbol uses in signatures
 and term bodies, including fields of explicitly typed receivers. These edges
 represent syntactic dependencies, without claiming runtime execution or complete

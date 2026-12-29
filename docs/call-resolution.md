@@ -164,6 +164,35 @@ accepts one positional argument. These links have `inferred` confidence.
 Local values, competing overloads of the same arity, computed receivers and
 wildcard imports alone cannot establish this binding.
 
+### Kotlin calls on a new instance
+
+For `Box().work()`, Trailmark can infer a call to the member `Box.work` even
+when a top-level extension has the same signature. The extension keeps its own
+declaration. The inner `Box()` keeps its separate call site and can remain
+unresolved.
+
+This rule requires a unique top-level class in the current package or an
+explicit import. The class must have a single accessible primary constructor
+(possibly implicit) and a unique accessible member of the right arity. Both
+calls must use fixed positional parameters. Trailmark accepts empty argument
+lists and matching `String`, `Char`, `Boolean` and decimal `Int` literals.
+Factories with the class name, shadowed names, explicit supertypes, companion
+objects and competing overloads of the same arity can block inference.
+
+### Kotlin delegated properties
+
+Given `val label by D()`, a method that reads `label` or `this.label` can
+contribute an uncertain `references` edge to `D.getValue`. The class must
+have a single visible `operator fun getValue` with an `Any` or `Any?` owner
+and a `KProperty<*>` parameter. Trailmark checks the direct construction of
+`D` under the same restrictions as above. It skips indirect and lazy
+delegates, custom accessors, simple assignments, shadowed reads and possible
+`provideDelegate` redirection.
+
+Inspect `caller_inventory()` for the reading method, the property name and
+the location of each read. An implicit read adds no call site or default
+execution path. A written `getValue(...)` invocation remains a call.
+
 ## Dart explicit receivers
 
 An explicit `this.method(...)` call can navigate to a unique method in its
