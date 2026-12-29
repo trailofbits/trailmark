@@ -39,7 +39,7 @@ from trailmark.parsers._contracts import order_contracts
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._signature_types import link_signature_types
 from trailmark.parsers.rust._contracts import RustContracts
-from trailmark.parsers.rust._scopes import resolve_calls, verus_aliases
+from trailmark.parsers.rust._scopes import VerusScope, resolve_calls, verus_scope
 from trailmark.parsers.rust._templates import extract_templates, finalize_templates
 from trailmark.parsers.rust._verus import (
     PROOF_NODES,
@@ -110,7 +110,7 @@ class RustParser:
         self._parser = Parser(_rust_grammar())
         self._verus_parser: Parser | None = None
         self._verus_load_failed = False
-        self._verus_aliases: dict[Node, frozenset[str]] = {}
+        self._verus_scopes: dict[Node, VerusScope] = {}
         self._uses: list[tuple[str, Node]] = []
         self._declarations: dict[str, Node] = {}
 
@@ -123,7 +123,7 @@ class RustParser:
         module_id = module_id_from_path(file_path)
         self._uses = []
         self._declarations = {}
-        self._verus_aliases.clear()
+        self._verus_scopes.clear()
         add_module_node(tree.root_node, file_path, module_id, graph)
         self._visit_scope(tree.root_node, source, file_path, module_id, graph)
         templates = extract_templates(
@@ -211,25 +211,40 @@ class RustParser:
         name = _macro_name(node)
         if name is not None:
             spelling = node_text(name)
+            if self._visible_verus(node, name, spelling):
+                keyword = name if spelling == "verus" else None
+                return self._parse_verus_block(source, node, file_path, graph, keyword=keyword)
             if spelling == "verus":
-                return self._parse_verus_block(source, node, file_path, graph, keyword=name)
-            if b"verus" in source and spelling in self._visible_verus_aliases(node, name):
-                return self._parse_verus_block(source, node, file_path, graph, keyword=None)
+                # A local macro consumed these tokens. No Verus block was skipped.
+                return None
         _warn_hidden_verus(node, file_path, "inside an opaque macro", graph)
         return None
 
-    def _visible_verus_aliases(self, node: Node, name: Node) -> frozenset[str]:
-        """Only an unqualified invocation can use aliases from the surrounding module."""
-        if name.type != "identifier" or name != node.child_by_field_name("macro"):
-            return frozenset()
+    def _visible_verus(self, node: Node, name: Node, spelling: str) -> bool:
+        """Only unqualified macro names consult textual scope before path-based lookup."""
+        if name != node.child_by_field_name("macro"):
+            return spelling == "verus"
         scope = node.parent
         if scope is not None and scope.type == "expression_statement":
             scope = scope.parent
-        if scope is None or scope.type not in {"source_file", "declaration_list"}:
-            return frozenset()
-        if scope not in self._verus_aliases:
-            self._verus_aliases[scope] = verus_aliases(scope)
-        return self._verus_aliases[scope]
+        module_item = scope is not None and scope.type in {"source_file", "declaration_list"}
+        scopes = []
+        while scope is not None:
+            if scope.type in {"block", "source_file", "declaration_list"}:
+                if scope not in self._verus_scopes:
+                    self._verus_scopes[scope] = verus_scope(scope)
+                scopes.append(self._verus_scopes[scope])
+            scope = scope.parent
+        # Every Rust and Verus tree has a source_file root.
+        local = scopes[0]
+        # A bare import takes the binding visible at the import. A later
+        # macro_rules definition can hide the alias itself at the invocation.
+        imported = local.renames.get(spelling)
+        return (spelling == "verus" or (module_item and spelling in local.aliases)) and not any(
+            bindings.hides(spelling, node.start_byte)
+            or (imported is not None and bindings.hides(*imported))
+            for bindings in scopes
+        )
 
     def _load_verus_parser(self) -> Parser | None:
         if self._verus_parser is None and not self._verus_load_failed:
@@ -314,6 +329,8 @@ def parse_syntax_roots(source: bytes, file_path: str) -> list[Node]:
     parser = RustParser()
     root = parser._parser.parse(source).root_node
     roots = [root]
+    if b"verus" not in source:
+        return roots
     pending = [root]
     while pending:
         node = pending.pop()

@@ -264,8 +264,19 @@ The Rust parser extracts ordinary, `spec`, and `proof` functions with bodies
 from `verus! { ... }` blocks, including qualified invocations such as
 `vstd::prelude::verus!`. An explicit import such as `use verus as checked;`
 or `use vstd::prelude::verus as checked;` also admits `checked! { ... }`
-in the same module. Competing imports, attributes on the import and a
-same-name local macro definition prevent alias resolution.
+in the same module. Competing imports and attributes on the import prevent
+alias resolution.
+
+For unqualified calls, a local `macro_rules!` definition hides the same
+macro name from its declaration through the rest of the module, including
+later inline child modules. An earlier invocation keeps its binding.
+A bare import such as `use skip as verus;` can also bind a local macro.
+Trailmark leaves those invocations opaque. A qualified
+`vstd::prelude::verus!` bypasses textual shadowing. Trailmark also checks
+each path in a grouped import separately. For example, the absolute path
+in Rust 2015's `use {::verus as checked};` bypasses a local `verus` macro.
+This check uses the inspected file and does not expand macros or evaluate
+`cfg`.
 
 - Explicit `requires` and `ensures` clauses retain their text and locations
   as [source contracts](python-api.md#source-contracts). A function with a

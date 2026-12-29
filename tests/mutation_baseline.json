@@ -181,17 +181,6 @@
       "reason": "Equivalent in the parser workflow: this helper only recurses into itself or supplies _extract_import. A no-match result is propagated unchanged through recursion and tested for truthiness before appending a dependency. Both an empty string and None suppress that append. Nonempty identifier returns and import deduplication have behavioral regressions and are not exempted."
     },
     {
-      "fingerprint": "857b239d4e0d1fdaf55a4e3a77473d767452b907132e4f85a118a1711578ae50",
-      "function": "<module>",
-      "line": 88,
-      "mutated": "False",
-      "operator": "boolean",
-      "original": "True",
-      "path": "src/trailmark/parsers/rust/_scopes.py",
-      "source_hash": "ade527f2c75c7ff9a5d97248ac7a2bb9784af41363edf0e0092b997b5b17fc26",
-      "reason": "The private _Resolution record is initialized once. Callers read its fields, update the referenced graph or build a replacement with dataclasses.replace. No caller rebinds a field, hashes or compares the record, or exposes it outside the resolver. Linking Verus proof references uses the same read-only lookup and appends edges to the graph. Changing the frozen flag therefore has no observable effect on parsing. The fingerprint includes the entire module."
-    },
-    {
       "fingerprint": "a2bb79f1ae7b3acfd41c8887936f84d55e6596d958cdcaafb9535cbea4271fc6",
       "function": "_visible",
       "line": 81,
