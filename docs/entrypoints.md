@@ -279,8 +279,12 @@ whether a route is mounted or a server starts.
   [controller action](entrypoint-patterns.md#mojolicious-routers) such as
   `->to('home#index')` needs a unique controller in the same package tree.
 - **Swift.** With `import SwiftUI`, `swiftui.open_url` binds an
-  `.onOpenURL` closure or a unique same-type method taking a URL in the
-  body of a view, scene, app or view modifier. With `import Vapor`,
+  `.onOpenURL` callback in the body of a view, scene, app or view modifier.
+  Use a trailing closure or pass a closure or a unique same-type method
+  taking a URL to `perform:`. Grouping parentheses preserve the callback.
+  Trailmark skips a direct call on a newly constructed local type that defines
+  its own `onOpenURL` in the same file and declares no SwiftUI conformance.
+  With `import Vapor`,
   `vapor.route` checks typed router parameters and direct immutable
   `.grouped` bindings. It accepts a trailing closure or a `handler:`
   reference to a unique method taking a request in the same type.

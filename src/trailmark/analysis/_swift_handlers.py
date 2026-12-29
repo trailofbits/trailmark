@@ -37,15 +37,49 @@ def _takes_one(method: Node, types: set[str]) -> bool:
     )
 
 
-def _view_callbacks(owner: Node) -> Iterator[tuple[Node, Node]]:
-    """Resolve an unambiguous URL method bound by a SwiftUI view's body."""
-    body = owner.child_by_field_name("body")
-    if body is None or not any(
+def _view_owner(owner: Node) -> bool:
+    return any(
         _field(c, "inherits_from").removeprefix("SwiftUI.")
         in {"View", "App", "Scene", "ViewModifier"}
         for c in owner.named_children
         if c.type == "inheritance_specifier"
-    ):
+    )
+
+
+def _custom_url_receiver(nav: Node, owner: Node) -> bool:
+    """Reject direct constructions of a local non-view with its own onOpenURL."""
+    receiver = nav.child_by_field_name("target")
+    if receiver is None or receiver.type != "call_expression":
+        return False
+    callee = first_child_type(receiver, {"simple_identifier"})
+    root = owner.parent
+    if callee is None or root is None:
+        return False
+    name = node_text(callee)
+    return any(
+        sibling.type == "class_declaration"
+        and _field(sibling, "name") == name
+        and not _view_owner(sibling)
+        and (body := sibling.child_by_field_name("body")) is not None
+        and "onOpenURL" in _methods(body)
+        for sibling in root.named_children
+    )
+
+
+def _perform_value(arg: Node) -> Node | None:
+    """Unwrap grouping parentheses, keeping tuples and computed values opaque."""
+    value = arg.child_by_field_name("value")
+    while value is not None and value.type == "tuple_expression":
+        if value.has_error or len([c for c in value.children if not c.is_extra]) != 3:
+            return None
+        value = value.child_by_field_name("value")
+    return value
+
+
+def _view_callbacks(owner: Node) -> Iterator[tuple[Node, Node]]:
+    """Resolve an unambiguous URL method bound by a SwiftUI view's body."""
+    body = owner.child_by_field_name("body")
+    if body is None or not _view_owner(owner):
         return
     methods = _methods(body)
     for member in body.named_children:
@@ -64,7 +98,12 @@ def _view_callbacks(owner: Node) -> Iterator[tuple[Node, Node]]:
                 continue
             nav = first_child_type(item, {"navigation_expression"})
             suffix = first_child_type(item, {"call_suffix"})
-            if not nav or not suffix or _field(nav, "suffix") != ".onOpenURL":
+            if (
+                not nav
+                or not suffix
+                or _field(nav, "suffix") != ".onOpenURL"
+                or _custom_url_receiver(nav, owner)
+            ):
                 continue
             closure = first_child_type(suffix, {"lambda_literal"})
             if closure:
@@ -76,7 +115,13 @@ def _view_callbacks(owner: Node) -> Iterator[tuple[Node, Node]]:
             arg = args.named_children[0]
             if _field(arg, "name") != "perform":
                 continue
-            target = _field(arg, "value")
+            value = _perform_value(arg)
+            if value is None:
+                continue
+            if value.type == "lambda_literal":
+                yield value, suffix
+                continue
+            target = node_text(value)
             if target in shadowed:
                 continue
             method = methods.get(target.removeprefix("self."))
