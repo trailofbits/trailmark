@@ -85,26 +85,104 @@ def _view_callbacks(owner: Node) -> Iterator[tuple[Node, Node]]:
                 yield method, suffix
 
 
-def _vapor_routes(fn: Node, methods: dict[str, Node | None]) -> Iterator[tuple[Node, Node]]:
+def _local_types(scope: Node) -> set[str]:
+    """Local Swift type declarations take precedence over imported names."""
+    return {
+        _field(item, "name")
+        for item in scope.named_children
+        if item.type in {"class_declaration", "protocol_declaration", "typealias_declaration"}
+        and not any(c.type == "extension" for c in item.children)
+    }
+
+
+def _vapor_types(names: set[str], hidden: set[str]) -> set[str]:
+    available = names - hidden
+    if "Vapor" not in hidden:
+        available.update("Vapor." + name for name in names)
+    return available
+
+
+def _generic_bounds(scope: Node) -> dict[str, str]:
+    """Include unconstrained names since they also shadow imported types."""
+    generics = {}
+    params = first_child_type(scope, {"type_parameters"})
+    if params:
+        for param in params.named_children:
+            identifier = first_child_type(param, {"type_identifier"})
+            if identifier:
+                generics[node_text(identifier)] = _field(param, "name")
+    return generics
+
+
+def _callback_value(arg: Node) -> Node | None:
+    """Unwrap grouping parentheses, keeping tuples and computed values opaque."""
+    value = arg.child_by_field_name("value")
+    while value is not None and value.type == "tuple_expression":
+        if value.has_error or len([c for c in value.children if not c.is_extra]) != 3:
+            return None
+        value = value.child_by_field_name("value")
+    return value
+
+
+def _closure_arity_matches(value: Node, arity: int) -> bool:
+    """Shorthand closure arguments leave the parameter list implicit."""
+    signature = value.child_by_field_name("type")
+    if signature is None:
+        return True
+    params = first_child_type(signature, {"lambda_function_type_parameters"})
+    return (
+        params is not None
+        and sum(p.type == "lambda_parameter" for p in params.named_children) == arity
+    )
+
+
+def _takes_upgrade(method: Node, requests: set[str], sockets: set[str]) -> bool:
+    """An onUpgrade method accepts (Request, WebSocket) and returns Void."""
+    params = [p for p in method.named_children if p.type == "parameter"]
+    if len(params) != 2 or any(
+        c.type in {"type_parameters", "throws", "rethrows"} for c in method.children
+    ):
+        return False
+    for param, expected in zip(params, (requests, sockets), strict=True):
+        if any(c.type in {"parameter_modifiers", "..."} for c in param.children):
+            return False
+        typ = first_child_type(param, {"user_type"})
+        if typ is None or node_text(typ) not in expected:
+            return False
+    # Swift also assigns the name field to an explicit return type.
+    return all(
+        node_text(t) in {"Void", "Swift.Void", "()"}
+        for t in method.children_by_field_name("name")[1:]
+    )
+
+
+type _VaporMethods = dict[tuple[str, str], Node]
+
+
+def _vapor_routes(
+    fn: Node, methods: _VaporMethods, hidden: set[str], owner_bounds: dict[str, str]
+) -> Iterator[tuple[Node, Node]]:
     """Track typed parameters and direct immutable groups in one function body."""
     body = fn.child_by_field_name("body")
     statements = first_child_type(body, {"statements"}) if body else None
     if not statements:
         return
-    types = {"Application", "RoutesBuilder", "RouteBuilder", "Router", "Droplet"}
-    params = first_child_type(fn, {"type_parameters"})
-    if params:
-        for param in params.named_children:
-            if _field(param, "name").removeprefix("Vapor.") in {"RouteBuilder", "RoutesBuilder"}:
-                identifier = first_child_type(param, {"type_identifier"})
-                if identifier:
-                    types.add(node_text(identifier))
+    generics = owner_bounds | _generic_bounds(fn)
+    hidden = hidden | generics.keys()
+    builders = _vapor_types({"RouteBuilder", "RoutesBuilder"}, hidden)
+    types = builders | _vapor_types({"Application", "Routes", "Router", "Droplet"}, hidden)
+    types.update(name for name, bound in generics.items() if bound in builders)
     routers = {
         _field(p, "name")
         for p in fn.named_children
         if p.type == "parameter"
         and any(
-            t.type == "user_type" and node_text(t).removeprefix("Vapor.") in types
+            (t.type == "user_type" and node_text(t) in types)
+            or (
+                t.type in {"existential_type", "opaque_type"}
+                and (base := first_child_type(t, {"user_type"}))
+                and node_text(base) in builders
+            )
             for t in p.named_children
         )
     }
@@ -115,19 +193,26 @@ def _vapor_routes(fn: Node, methods: dict[str, Node | None]) -> Iterator[tuple[N
 
 
 def _route_statements(
-    statements: Node, routers: set[str], local_names: set[str], methods: dict[str, Node | None]
+    statements: Node, routers: set[str], local_names: set[str], methods: _VaporMethods
 ) -> Iterator[tuple[Node, Node]]:
     """A do block can group routes and shadow names without changing the outer scope."""
+    # A local function can be referenced before its declaration.
+    functions = {
+        _field(item, "name")
+        for item in statements.named_children
+        if item.type == "function_declaration"
+    }
+    local_names.update(functions)
+    routers.difference_update(functions)
     for item in statements.named_children:
         if item.type == "do_statement":
             nested = first_child_type(item, {"statements"})
             if nested:
                 yield from _route_statements(nested, routers.copy(), local_names.copy(), methods)
             continue
-        if item.type in {"property_declaration", "function_declaration"}:
+        if item.type == "property_declaration":
             name = _field(item, "name")
             local_names.add(name)
-            routers.discard(name)
             binding = first_child_type(item, {"value_binding_pattern"})
             value = item.child_by_field_name("value")
             if (
@@ -139,6 +224,8 @@ def _route_statements(
                 nav = first_child_type(value, {"navigation_expression"})
                 if nav and _field(nav, "target") in routers and _field(nav, "suffix") == ".grouped":
                     routers.add(name)
+                    continue
+            routers.discard(name)
             continue
         if item.type != "call_expression":
             continue
@@ -146,7 +233,8 @@ def _route_statements(
         suffix = first_child_type(item, {"call_suffix"})
         if not nav or not suffix or _field(nav, "target") not in routers:
             continue
-        if _field(nav, "suffix") not in {
+        verb = _field(nav, "suffix")
+        if verb not in {
             ".get",
             ".post",
             ".put",
@@ -160,25 +248,60 @@ def _route_statements(
         if closure:
             yield closure, item
             continue
-        args = first_child_type(suffix, {"value_arguments"})
-        if args and args.named_child_count:
-            arg = args.named_children[-1]
-            name = _field(arg, "value")
-            if _field(arg, "name") != "handler" or name in local_names:
+        arguments = first_child_type(suffix, {"value_arguments"})
+        if not arguments:
+            continue
+        args = [arg for arg in arguments.named_children if arg.type == "value_argument"]
+        if not args:
+            continue
+        arg = args[-1]
+        label = _field(arg, "name")
+        if label == "use":
+            # WebSocket upgrades receive two arguments. HTTP on() starts with an
+            # unlabeled method, even when the route has no path components.
+            if verb == ".webSocket" or (verb == ".on" and _field(args[0], "name")):
                 continue
-            handler = methods.get(name.removeprefix("self."))
-            if handler is not None and _takes_one(handler, {"Request", "Vapor.Request"}):
-                yield handler, item
+        elif label == "onUpgrade":
+            if verb != ".webSocket":
+                continue
+        elif label != "handler":
+            continue
+        value = _callback_value(arg)
+        if value is None:
+            continue
+        if value.type == "lambda_literal":
+            arity = 2 if label == "onUpgrade" else 1
+            if label != "handler" and _closure_arity_matches(value, arity):
+                yield value, item
+            continue
+        name = node_text(value)
+        role = "use" if label == "handler" else label
+        if name not in local_names and (handler := methods.get((role, name.removeprefix("self.")))):
+            yield handler, item
 
 
-def _vapor_handlers(owner: Node) -> Iterator[tuple[Node, Node]]:
-    if owner.type == "function_declaration":
-        yield from _vapor_routes(owner, {})
-    elif owner.type == "class_declaration" and (body := owner.child_by_field_name("body")):
-        methods = _methods(body)
+def _vapor_handlers(root: Node) -> Iterator[tuple[Node, Node]]:
+    local = _local_types(root)
+    for owner in root.named_children:
+        if owner.type == "function_declaration":
+            yield from _vapor_routes(owner, {}, local, {})
+        if owner.type != "class_declaration" or not (body := owner.child_by_field_name("body")):
+            continue
+        bounds = _generic_bounds(owner)
+        hidden = local | _local_types(body) | bounds.keys()
+        requests = _vapor_types({"Request"}, hidden)
+        sockets = _vapor_types({"WebSocket"}, hidden)
+        methods: _VaporMethods = {}
+        for name, method in _methods(body).items():
+            if method is None:
+                continue
+            if _takes_one(method, requests):
+                methods["use", name] = method
+            elif _takes_upgrade(method, requests, sockets):
+                methods["onUpgrade", name] = method
         for fn in body.named_children:
             if fn.type == "function_declaration":
-                yield from _vapor_routes(fn, methods)
+                yield from _vapor_routes(fn, methods, hidden, bounds)
 
 
 def _app_shadows(roots: dict[str, Node]) -> dict[Path, set[str]]:
@@ -311,11 +434,12 @@ def detect_swift_handlers(
         imports = {node_text(c) for c in root.named_children if c.type == "import_declaration"}
         rules = []
         if "import SwiftUI" in imports:
-            rules.append((_view_callbacks, "swiftui.open_url", "SwiftUI URL callback"))
+            callbacks = (pair for owner in root.named_children for pair in _view_callbacks(owner))
+            rules.append((callbacks, "swiftui.open_url", "SwiftUI URL callback"))
         if "import Vapor" in imports:
-            rules.append((_vapor_handlers, "vapor.route", "Vapor route handler"))
-        for detector, rule, description in rules:
-            for method, site in (pair for owner in root.named_children for pair in detector(owner)):
+            rules.append((_vapor_handlers(root), "vapor.route", "Vapor route handler"))
+        for handlers, rule, description in rules:
+            for method, site in handlers:
                 target = targets.get((method.start_point.row + 1, method.start_point.column))
                 if target is not None:
                     result[target] = api_tag(description)
