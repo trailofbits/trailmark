@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from dataclasses import replace
+from typing import NamedTuple
 
 from tree_sitter import Node
 
@@ -28,30 +29,40 @@ def _path_parts(node: Node | None) -> tuple[str, ...]:
     return tuple(parts)
 
 
-def _use_paths(node: Node, prefix: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], str]]:
-    stack = [(node, prefix)]
+def _use_bindings(node: Node) -> Iterator[tuple[tuple[str, ...], str, bool]]:
+    """Keep qualification per leaf, including `use {::name as a, name as b}`."""
+    stack: list[tuple[Node, tuple[str, ...], bool]] = [(node, (), True)]
     while stack:
-        node, prefix = stack.pop()
+        node, prefix, bare = stack.pop()
         if node.type == "scoped_use_list":
             prefix += _path_parts(node.child_by_field_name("path"))
             children = node.child_by_field_name("list")
             if children is not None:
-                stack.append((children, prefix))
+                stack.append((children, prefix, False))
         elif node.type == "use_list":
-            stack.extend((child, prefix) for child in node.named_children)
-        elif node.type == "use_as_clause":
-            path = prefix + _path_parts(node.child_by_field_name("path"))
-            alias = node.child_by_field_name("alias")
-            if alias is not None:
-                yield path, node_text(alias)
+            stack.extend((child, prefix, bare) for child in node.named_children)
         else:
-            path = prefix + _path_parts(node)
-            alias = "*" if node.type == "use_wildcard" else path[-1]
-            yield path, alias
+            target = node
+            if node.type == "use_as_clause":
+                name = node.child_by_field_name("alias")
+                if name is None:
+                    continue
+                target = node.child_by_field_name("path")
+                if target is None:
+                    continue
+                alias = node_text(name)
+            else:
+                alias = "*" if node.type == "use_wildcard" else None
+            path = prefix + _path_parts(target)
+            yield path, alias or path[-1], bare and target.type == "identifier"
 
 
-@dataclass(frozen=True)
-class VerusScope:
+def _use_paths(node: Node) -> Iterator[tuple[tuple[str, ...], str]]:
+    for path, alias, _ in _use_bindings(node):
+        yield path, alias
+
+
+class VerusScope(NamedTuple):
     """Module imports have item scope. Local macro_rules definitions have textual scope."""
 
     aliases: frozenset[str]
@@ -59,8 +70,9 @@ class VerusScope:
     renames: dict[str, tuple[str, int]]
 
     def hides(self, name: str, position: int) -> bool:
-        start = self.definitions.get(name)
-        return start is not None and start < position
+        # The next invocation can start immediately after the closing brace.
+        end = self.definitions.get(name)
+        return end is not None and end <= position
 
 
 def verus_scope(scope: Node) -> VerusScope:
@@ -72,17 +84,16 @@ def verus_scope(scope: Node) -> VerusScope:
     for item in scope.named_children:
         if item.type == "macro_definition":
             if name := item.child_by_field_name("name"):
-                definitions.setdefault(node_text(name).removeprefix("r#"), item.start_byte)
+                definitions.setdefault(node_text(name).removeprefix("r#"), item.end_byte)
         elif item.type == "use_declaration" and (arg := item.child_by_field_name("argument")):
             prev = item.prev_named_sibling
             while prev is not None and prev.is_extra:
                 prev = prev.prev_named_sibling
             attributed = prev is not None and prev.type == "attribute_item"
-            absolute = (arg.text or b"").startswith(b"::")
-            for path, alias in _use_paths(arg):
+            for path, alias, bare in _use_bindings(arg):
                 if alias not in {"*", "_"}:
                     imports.setdefault(alias, []).append(path)
-                    if len(path) == 1 and not absolute:
+                    if bare:
                         renames[alias] = (path[0].removeprefix("r#"), item.start_byte)
                     if item.has_error or attributed:
                         blocked.add(alias)
@@ -104,8 +115,7 @@ def _lexical_scopes(source: str) -> Iterator[str]:
     yield module
 
 
-@dataclass(frozen=True)
-class _Resolution:
+class _Resolution(NamedTuple):
     graph: CodeGraph
     imports: dict[str, list[tuple[str, str, Node]]]
     locals: dict[tuple[str, str], list[str]]
@@ -351,7 +361,7 @@ def _resolve_impl_owners(context: _Resolution) -> _Resolution:
         else edge
         for edge in context.graph.edges
     ]
-    return replace(context, locals=_scope_members(context.graph, context.declarations))
+    return context._replace(locals=_scope_members(context.graph, context.declarations))
 
 
 def resolve_calls(
@@ -377,7 +387,7 @@ def resolve_calls(
             )
             if target is not None:
                 imports.setdefault(scope, []).append((alias, target, node))
-    context = replace(context, imports=imports)
+    context = context._replace(imports=imports)
     context = _resolve_impl_owners(context)
     graph.edges = [_resolve_edge(edge, context) for edge in graph.edges]
     for owner, node in functions.items():

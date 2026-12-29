@@ -130,6 +130,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/languages.md", "use verus as checked;"),
     ("docs/languages.md", "An earlier invocation keeps its binding"),
     ("docs/languages.md", "`vstd::prelude::verus!` bypasses textual shadowing"),
+    ("docs/languages.md", "`use {::verus as checked};` bypasses a local `verus` macro"),
     ("docs/languages.md", "`signature`, `axiom` or `assume_specification`"),
     ("docs/languages.md", "Trailmark omits bodyless signatures that lack recognized clauses"),
     ("docs/graph-model.md", "A `specification` node owns source clauses"),

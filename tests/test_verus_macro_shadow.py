@@ -20,6 +20,8 @@ _VISIBLE = "verus! { pub fn keep() -> i32 requires true, { 7 } }\n"
     "invocation",
     [
         _LOCAL + _HIDDEN,
+        _LOCAL.rstrip() + _HIDDEN,
+        _SKIP.rstrip() + "use skip as verus;\n" + _HIDDEN,
         _LOCAL.replace("! verus", "! r#verus") + _HIDDEN,
         _SKIP + "use skip as verus;\n" + _HIDDEN,
         _SKIP + _HIDDEN + "use skip as verus;\n",
@@ -56,6 +58,9 @@ def test_discarded_macro_tokens_leave_the_real_rust_call(tmp_path: Path, invocat
         + _VISIBLE.replace("verus!", "v!")
         + _HIDDEN,
         _LOCAL + "use vstd::prelude::verus as v;\n" + _VISIBLE.replace("verus!", "v!") + _HIDDEN,
+        _LOCAL.replace("! verus", "! vstd")
+        + "use vstd::prelude::{verus as v};\n"
+        + _VISIBLE.replace("verus!", "v!"),
         "use std::mem::drop as verus;\nuse vstd::prelude::*;\n" + _VISIBLE,
     ],
 )
@@ -66,6 +71,38 @@ def test_macro_order_preserves_real_verus_clauses(tmp_path: Path, source: str) -
     assert clauses(graph, "ordered:keep") == [("precondition", None, "requires true,")]
     assert {"ordered:run", "ordered:ghost"}.isdisjoint(graph.nodes)
     assert len(parse_syntax_roots(path.read_bytes(), str(path))) == 2
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "::verus as checked",
+        "{::verus as checked}",
+        "::{verus as checked}",
+        "{::{verus as checked}}",
+    ],
+)
+def test_absolute_import_skips_the_local_macro(tmp_path: Path, path: str) -> None:
+    source = (
+        "use vstd::prelude::verus;\nmod item {\n"
+        + _LOCAL
+        + f"use {path};\n"
+        + _VISIBLE.replace("verus!", "checked!")
+        + _HIDDEN
+        + "}\n"
+    )
+    file = tmp_path / "app.rs"
+    graph = parse_clauses(file, source)
+    assert set(graph.annotations) == {"app.item:keep"}
+    assert clauses(graph, "app.item:keep") == [("precondition", None, "requires true,")]
+    assert not any(n.name in {"run", "ghost"} for n in graph.nodes.values())
+    assert len(parse_syntax_roots(file.read_bytes(), str(file))) == 2
+
+
+def test_constant_block_shadowing_ends_at_the_closing_brace() -> None:
+    source = ("const _: () = { " + _LOCAL + _HIDDEN + " };\n" + _VISIBLE).encode()
+    roots = parse_syntax_roots(source, "constants.rs")
+    assert [root.start_byte for root in roots[1:]] == [source.index(b"verus! { pub")]
 
 
 def test_verus_textual_scope_reaches_children_but_ends_at_module_boundary(tmp_path: Path) -> None:

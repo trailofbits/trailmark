@@ -218,11 +218,6 @@ class RustParser:
         _warn_hidden_verus(node, file_path, "inside an opaque macro", graph)
         return None
 
-    def _verus_scope(self, scope: Node) -> VerusScope:
-        if scope not in self._verus_scopes:
-            self._verus_scopes[scope] = verus_scope(scope)
-        return self._verus_scopes[scope]
-
     def _visible_verus(self, node: Node, name: Node, spelling: str) -> bool:
         """Only unqualified macro names consult textual scope before path-based lookup."""
         if name != node.child_by_field_name("macro"):
@@ -230,23 +225,24 @@ class RustParser:
         scope = node.parent
         if scope is not None and scope.type == "expression_statement":
             scope = scope.parent
-        if scope is None or scope.type not in {"source_file", "declaration_list"}:
-            return spelling == "verus"
-        local = self._verus_scope(scope)
-        if spelling != "verus" and spelling not in local.aliases:
-            return False
+        module_item = scope is not None and scope.type in {"source_file", "declaration_list"}
+        scopes = []
+        while scope is not None:
+            if scope.type in {"block", "source_file", "declaration_list"}:
+                if scope not in self._verus_scopes:
+                    self._verus_scopes[scope] = verus_scope(scope)
+                scopes.append(self._verus_scopes[scope])
+            scope = scope.parent
+        # Every Rust and Verus tree has a source_file root.
+        local = scopes[0]
         # A bare import takes the binding visible at the import. A later
         # macro_rules definition can hide the alias itself at the invocation.
         imported = local.renames.get(spelling)
-        while scope is not None:
-            if scope.type in {"source_file", "declaration_list"}:
-                bindings = self._verus_scope(scope)
-                if bindings.hides(spelling, node.start_byte) or (
-                    imported is not None and bindings.hides(*imported)
-                ):
-                    return False
-            scope = scope.parent
-        return True
+        return (spelling == "verus" or (module_item and spelling in local.aliases)) and not any(
+            bindings.hides(spelling, node.start_byte)
+            or (imported is not None and bindings.hides(*imported))
+            for bindings in scopes
+        )
 
     def _load_verus_parser(self) -> Parser | None:
         if self._verus_parser is None and not self._verus_load_failed:
