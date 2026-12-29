@@ -155,10 +155,17 @@ def is_main(unit: CodeUnit, declarations: DeclarationCache) -> bool:
             and not attributes.get("lean_private")
         )
     if extension in {".c", ".cc", ".cpp", ".cxx", ".m", ".mm"}:
-        return unit.kind == NodeKind.FUNCTION and (
-            unit.name in {"main", "wmain"}
-            or (unit.name in {"WinMain", "wWinMain"} and len(unit.parameters) == 4)
-        )
+        if unit.kind != NodeKind.FUNCTION:
+            return False
+        if unit.name not in {"WinMain", "wWinMain"}:
+            return unit.name in {"main", "wmain"}
+        if extension == ".c":
+            from trailmark.parsers.c.parser import fixed_parameter_count as c_parameter_count
+
+            node = declarations.declaration(unit)
+            if node is not None:
+                return c_parameter_count(node, len(unit.parameters)) == 4
+        return len(unit.parameters) == 4
     if extension in {".ps1", ".psm1"}:
         return unit.kind == NodeKind.FUNCTION and unit.name.casefold() == "main"
     if unit.name != "main":
