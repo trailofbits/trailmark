@@ -510,6 +510,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/parser-coverage.md", "VB.NET uses a bundled grammar with source-preserving corrections"),
     ("docs/parser-coverage.md", "Blank lines and comments can precede or separate `Option`"),
     ("docs/parser-coverage.md", "File headers can contain nested `#Region` blocks of comments"),
+    ("docs/languages.md", "attribute belongs to `value` and cannot mark `Run` as an entrypoint"),
     ("docs/installation.md", "VB.NET also uses a bundled grammar"),
     ("docs/parser-coverage.md", "arrows inherit lexical `this`"),
     ("docs/parser-coverage.md", "`{owner}.{name}@ambiguous`"),

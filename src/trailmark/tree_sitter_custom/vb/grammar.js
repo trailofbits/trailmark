@@ -215,13 +215,13 @@ module.exports = grammar({
       kw('New')  // type must have a public parameterless constructor
     ),
 
-    // Attributes: <...> blocks attached to declarations
-    attribute_block: $ => seq(
+    // A method or parameter can immediately follow its attribute list.
+    attribute_block: $ => prec.right(seq(
       '<',
       commaSep1($.attribute),
       '>',
-      $._terminator
-    ),
+      optional($._newline)
+    )),
     // attribute: $ => seq(
     //   optional(seq(field('target', $.identifier), ':')),  // e.g., Assembly: or Module: target
     //   field('name', $.identifier),
