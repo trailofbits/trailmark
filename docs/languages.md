@@ -605,6 +605,18 @@ branches and imports. IDs include containers (`file:Demo.App.Main`); overloads
 are distinct nodes with source-position suffixes. Lambdas own their bodies and
 have byte-offset IDs.
 
+Classes, structures, interfaces and enums nested in a type keep their full
+container path. The same applies to types declared inside a standard module.
+For example, `Class Item` inside `Module App` in `tools.vb` has ID
+`tools:App.Item`. Simple signature types and heritage references use the
+nearest visible declaration, ignoring case. Public module members can also
+be visible by their short name in the containing namespace. A nested class
+outside a module normally needs its container name from another scope.
+Private types remain local to their owner. Conflicting declarations, generic
+parameters and incomplete syntax can prevent a link. This lookup does not
+expand imports, infer type arguments or model inherited nested members.
+`New Outer.Item(42)` keeps one constructor site and its original argument.
+
 Unique same-container calls and explicit calls through known local modules or
 Shared methods resolve case-insensitively as `inferred`. Parameter/local shadows,
 overloads, unknown receivers, delegates, aliases, inheritance and cross-file

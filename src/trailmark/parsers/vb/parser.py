@@ -24,6 +24,7 @@ from trailmark.parsers._common import (
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._simple import first_child_type
 from trailmark.parsers._walk import walk_owned
+from trailmark.parsers.vb._nested import NestedTypes
 from trailmark.tree_sitter_custom._native import bundled_language
 
 _LOG = logging.getLogger(__name__)
@@ -117,15 +118,28 @@ class VisualBasicParser:
         self._parser = Parser(Language(bundled_language("vb")))
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
+        nested = NestedTypes()
+
+        def link(graph: CodeGraph) -> None:
+            nested.link(graph)
+            _bind_constructions(graph, nested)
+
         return parse_directory(
-            self.parse_file, "vb", dir_path, (".vb",), link_calls=_bind_constructions
+            lambda path: self._parse_file(path, nested), "vb", dir_path, (".vb",), link_calls=link
         )
 
     def parse_file(self, file_path: str) -> CodeGraph:
+        nested = NestedTypes()
+        graph = self._parse_file(file_path, nested)
+        nested.link(graph)
+        return graph
+
+    def _parse_file(self, file_path: str, nested: NestedTypes) -> CodeGraph:
         root = self._parser.parse(Path(file_path).read_bytes()).root_node
+        module = module_id_from_path(file_path)
         if root.has_error:
             _LOG.warning("VB.NET syntax errors in %s; graph may be incomplete", file_path)
-        module = module_id_from_path(file_path)
+            nested.damaged.add(module)
         graph = CodeGraph(language=self.language, root_path=file_path)
         add_module_node(root, file_path, module, graph)
         declarations: list[tuple[Node, str, str, Node | None]] = []
@@ -156,10 +170,13 @@ class VisualBasicParser:
                     attributes=(("vb_module", node.type == "module_block"),),
                 )
                 add_contains_edge(graph, owner, ident)
+                nested.declare(node, ident, owner, name)
                 for clause in node.named_children:
                     if clause.type in {"inherits_clause", "implements_clause"}:
                         for base in clause.named_children:
                             if base.type == "type":
+                                location = make_location(base, file_path)
+                                nested.heritage[location] = node_text(base)
                                 graph.edges.append(
                                     CodeEdge(
                                         ident,
@@ -168,7 +185,7 @@ class VisualBasicParser:
                                         if clause.type == "inherits_clause"
                                         else EdgeKind.IMPLEMENTS,
                                         EdgeConfidence.INFERRED,
-                                        make_location(base, file_path),
+                                        location,
                                     )
                                 )
                 if node.type != "namespace_block":
@@ -358,6 +375,7 @@ class VisualBasicParser:
             if kind == NodeKind.FUNCTION:
                 lambda_container = callable_owners.get(owner, owner)
             callable_owners[ident] = owner if kind == NodeKind.METHOD else lambda_container
+            nested.scope(node, ident, owner)
             graph.nodes[ident] = CodeUnit(
                 id=ident,
                 name=name,
@@ -408,11 +426,13 @@ class VisualBasicParser:
                 receiver = callee.child_by_field_name("object")
                 member = callee.child_by_field_name("member")
                 receiver_name = node_text(receiver).casefold() if receiver is not None else ""
-                owners = (
-                    containers.get(receiver_name, set())
-                    if receiver_name.split(".", 1)[0] not in shadows
-                    else set()
-                )
+                if receiver_name.split(".", 1)[0] in shadows:
+                    owners = set()
+                elif nested.affects(receiver_name):
+                    target_owner = nested.resolve(caller, receiver_name)
+                    owners = {target_owner} if target_owner else set()
+                else:
+                    owners = containers.get(receiver_name, set())
                 if member is not None and len(owners) == 1:
                     candidates = [
                         ident
@@ -470,12 +490,12 @@ class VisualBasicParser:
                     ),
                 )
             )
-        _bind_constructions(graph)
+        _bind_constructions(graph, nested)
         collect_source_evidence(root, file_path, graph)
         return graph
 
 
-def _bind_constructions(graph: CodeGraph) -> None:
+def _bind_constructions(graph: CodeGraph, nested: NestedTypes) -> None:
     """Link a retained construction site only to one inspected type/constructor."""
     owners = {e.target_id: e.source_id for e in graph.edges if e.kind == EdgeKind.CONTAINS}
     types: dict[str, list[str]] = defaultdict(list)
@@ -503,14 +523,22 @@ def _bind_constructions(graph: CodeGraph) -> None:
             and not attributes.get("constructor_shadowed")
             and graph.nodes[edge.source_id].location.file_path not in recovery_files
         ):
-            scope = owners.get(edge.source_id, "")
             candidates = []
-            while scope:
-                prefix = scope.split(":", 1)[-1] if ":" in scope else ""
-                candidates = types.get(f"{prefix}.{raw}".lstrip(".").casefold(), [])
-                if candidates:
-                    break
-                scope = owners.get(scope, "")
+            if nested.affects(raw):
+                target = nested.resolve(edge.source_id, raw)
+                if target in graph.nodes and graph.nodes[target].kind in {
+                    NodeKind.CLASS,
+                    NodeKind.STRUCT,
+                }:
+                    candidates = [target]
+            else:
+                scope = owners.get(edge.source_id, "")
+                while scope:
+                    prefix = scope.split(":", 1)[-1] if ":" in scope else ""
+                    candidates = types.get(f"{prefix}.{raw}".lstrip(".").casefold(), [])
+                    if candidates:
+                        break
+                    scope = owners.get(scope, "")
             if len(candidates) == 1:
                 targets = constructors.get(candidates[0], [])
                 if len(targets) <= 1:
