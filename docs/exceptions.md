@@ -61,6 +61,11 @@ reaches the builtin, or that an exception escapes its function.
 JSON retains nonempty node `exception_events` and top-level `exception_support`.
 Structural diffs compare event kind, syntax, operand, type hints, confidence and
 presence of a protected region. Relocating source alone does not change events.
+For shared declarations, `changes.error_evidence` also compares failure
+operations and their handler coverage. For example, moving a call outside
+a `try` block changes the region's membership even if the call and the
+handler retain the same syntax. See the [diff fields](python-api.md#diff-and-export)
+for the comparison rules and limits.
 Missing node queries return an empty list; unknown frontend profiles are unverified.
 
 ## Tracing errors through callers
