@@ -199,9 +199,13 @@ module.exports = grammar({
     // Implements clause (for classes or structures implementing interfaces)
     implements_clause: $ => seq(kw('Implements'), commaSep1($.type)),
 
+    // Match the full keyword at identifier precedence. A longer name like
+    // "offset" begins a value parameter or argument even next to '('.
+    _of: $ => token(ci('Of')),
+
     // Generic type parameter definitions: e.g., (Of T As {Constraint})
     type_parameters: $ => seq(
-      '(', kw('Of'),
+      '(', $._of,
       commaSep1($.type_parameter), ')'
     ),
     type_parameter: $ => seq(
@@ -315,7 +319,7 @@ module.exports = grammar({
       kw('Char'), kw('String'),
       kw('Object'), kw('Date')
     )),
-    type_argument_list: $ => seq('(', kw('Of'), commaSep1($.type), ')'),
+    type_argument_list: $ => seq('(', $._of, commaSep1($.type), ')'),
 
     // Method (Sub/Function) declaration inside a class/module or as a procedure in a module
     method_declaration: $ => seq(
@@ -437,7 +441,7 @@ module.exports = grammar({
     ),
 
     // Parameter list for methods/delegates (Parentheses with comma-separated parameters)
-    parameter_list: $ => seq('(', optional(commaSep($.parameter)), ')'),
+    parameter_list: $ => parenList($, $.parameter),
     // parameter: $ => seq(
     //   optional(choice(kw('ByVal'), kw('ByRef'), kw('ParamArray'))),
     //   field('name', $.identifier),
@@ -492,8 +496,13 @@ module.exports = grammar({
       commaSep1(seq(
         field('name', $.identifier),
         optional($.array_bounds),
-        optional($.as_clause),
-        optional(seq('=', field('initializer', $.expression)))
+        choice(
+          seq(kw('As'), field('initializer', $.new_expression)),
+          seq(
+            optional($.as_clause),
+            optional(seq('=', optional($._newline), field('initializer', $.expression)))
+          )
+        )
       )),
       $._terminator
     ),
@@ -503,16 +512,20 @@ module.exports = grammar({
     compound_assignment_statement: $ => seq(
       field('left', $.left_hand_side),
       field('operator', choice('+=', '-=', '*=', '/=', '\\=', '^=', '&=', '<<=', '>>=')),
+      optional($._newline),
       field('right', $.expression),
       $._terminator
     ),
 
-    assignment_statement: $ => seq(
+    // At statement level "x = y" assigns even though the same tokens
+    // also parse as an equality expression in a condition.
+    assignment_statement: $ => prec.dynamic(1, seq(
       field('left', $.left_hand_side),
       '=',
+      optional($._newline),
       field('right', $.expression),
       $._terminator
-    ),
+    )),
     left_hand_side: $ => choice(
       $.identifier,
       $.member_access,
@@ -777,17 +790,14 @@ module.exports = grammar({
     
     invocation: $ => prec.left(1, seq(
       field('target', choice($.member_access, $.identifier)),
+      optional($.type_argument_list),
       field('arguments', $.argument_list)
     )),
 
-    argument_list: $ => seq(
-      '(',
-      optional(commaSep($.argument)),
-      ')'
-    ),
+    argument_list: $ => parenList($, $.argument),
     argument: $ => choice(
       $.expression,
-      seq(field('name', $.identifier), ':', '=', $.expression)  // named argument (Name:=Expr)
+      seq(field('name', $.identifier), ':', '=', optional($._newline), $.expression)
     ),
 
     // Member access (object.member) possibly spanning lines after the dot
@@ -818,7 +828,8 @@ module.exports = grammar({
     //   optional($.object_initializers)
     // ),
     new_expression: $ => seq(
-      kw('New'),
+      // After As, a longer identifier such as Newton names a type.
+      token(ci('New')),
       field('type', alias($._constructed_type, $.type)),
       optional($.argument_list),
       optional(choice(
@@ -870,7 +881,7 @@ module.exports = grammar({
         [7, choice('^')],                              // exponentiation (right-associative in VB)
         [6, choice('*', '/', '\\', kw('Mod'))],        // multiplication, division, integer division, modulo
         [5, choice('+', '-')],                         // addition and subtraction
-        [4, kw('&')],                                  // string concatenation
+        [4, '&'],                                      // let the longer &= token win
         [3, choice('<<', '>>')],                       // bit shifts
         [2, choice('=', '<>', '<', '>', '<=', '>=', kw('Is'), kw('IsNot'), kw('Like'))],  
         [1, choice(kw('TypeOf'))],                     // TypeOf ... Is ... (treated separately if needed)
@@ -879,7 +890,10 @@ module.exports = grammar({
       ];
       // Build binary expression rules for each operator with correct precedence and associativity
       return choice(...table.map(([precedence, operator]) =>
-        prec.left(precedence, seq(field('left', $.expression), field('operator', operator), field('right', $.expression)))
+        prec.left(precedence, seq(
+          field('left', $.expression), field('operator', operator),
+          optional($._newline), field('right', $.expression)
+        ))
       ));
     },
 
@@ -994,6 +1008,16 @@ module.exports = grammar({
     _terminator: $ => choice($._newline, ':')
   }
 });
+
+// Implicit continuation inside a parameter or argument list does not
+// consume the statement terminator after the closing parenthesis.
+function parenList($, item) {
+  return seq(
+    '(', optional($._newline),
+    optional(seq(item, repeat(seq(',', optional($._newline), item)), optional($._newline))),
+    ')'
+  );
+}
 
 // Helper: comma-separated list (zero or more)
 function commaSep(rule) {

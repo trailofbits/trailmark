@@ -13,6 +13,10 @@ Trailmark retains the upstream grammar and corrects these source forms:
 - Class inheritance and implementation clauses follow the header terminator.
 - Generic type argument lists include their `(Of ...)` parentheses.
 - Generic type parameter declarations also include their `(Of ...)` parentheses.
+- Calls distinguish `(Of ...)` from value arguments and identifiers such as `offset`.
+- Parameter and argument lists allow implicit line breaks inside parentheses.
+- Local assignments, named arguments and binary expressions allow a line break after the operator.
+- Local `Dim name As New Type(...)` declarations retain the constructor expression.
 - Import statements retain explicit type or namespace aliases.
 - Blank and comment lines can precede and separate file-level options and imports.
 - Balanced comment-only regions can nest in file headers.

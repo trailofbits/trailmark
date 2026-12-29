@@ -727,12 +727,20 @@ Classes and structures own their `Operator` methods. For example,
 Overloads keep separate source-position suffixes. Trailmark does not choose
 which operator implements `a = b` or `CType(a, Integer)`.
 
+Local declarations such as `Dim x As New Box(Value())` retain both the
+constructor and the call to `Value`. In `Read(Of Integer)(offset)`, only
+`offset` is a value argument. Parameter and argument lists can break after
+the opening parenthesis, after a comma or before the closing parenthesis.
+Expressions can continue after a binary operator, a local assignment or
+the `:=` in a named argument. In `Show(value:= x &` followed on the next
+line by `Part())`, the complete concatenation is one argument to `Show`.
+
 Explicit Main methods are CLI entrypoints when they belong to a Module or are
 Shared, accept no parameters or one String() parameter, and return nothing or
 Integer. Instance Main methods are excluded, including lowercase `main`.
-Generated application-framework entrypoints require overrides. The packaged
-grammar has gaps, including generic method syntax; syntax errors produce an
-incomplete-graph warning even for some valid VB.NET programs.
+Generated application-framework entrypoints require overrides. The grammar
+can still report syntax errors on valid VB.NET programs. Check the
+incomplete-graph warning before relying on recovered calls.
 
 ## Schema frontends and FunC/Sway declarations
 
