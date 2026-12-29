@@ -129,3 +129,121 @@ def test_static_main_keeps_independent_startup(tmp_path: Path) -> None:
     q = QueryEngine.from_directory(str(tmp_path), language="swift")
     assert q.parse_diagnostics() == []
     assert [s["node_id"] for s in q.attack_surface()] == ["App:Launch.main"]
+
+
+@pytest.mark.parametrize(
+    ("protocol", "qualified", "signature"),
+    [
+        (
+            "NSApplicationDelegate",
+            "Foundation.Notification",
+            "applicationDidFinishLaunching(_ event: TYPE) {}",
+        ),
+        (
+            "NSApplicationDelegate",
+            "AppKit.NSApplication",
+            "application(_ app: TYPE, openFiles files: [String]) {}",
+        ),
+        (
+            "UIApplicationDelegate",
+            "UIKit.UIApplication",
+            "application(_ app: TYPE, open url: URL, "
+            "options: [UIApplication.OpenURLOptionsKey: Any]) -> Bool { true }",
+        ),
+        (
+            "UISceneDelegate",
+            "UIKit.UIScene",
+            "scene(_ scene: TYPE, openURLContexts contexts: Set<UIOpenURLContext>) {}",
+        ),
+        (
+            "UIApplicationDelegate",
+            "UIKit.UIApplication",
+            "application(_ app: TYPE, willFinishLaunchingWithOptions "
+            "options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool { true }",
+        ),
+        (
+            "UIApplicationDelegate",
+            "UIKit.UIApplication",
+            "application(_ app: TYPE, performFetchWithCompletionHandler "
+            "handler: @escaping (UIBackgroundFetchResult) -> Void) {}",
+        ),
+    ],
+)
+def test_sdk_qualification_preserves_the_instance_callback(
+    tmp_path: Path, protocol: str, qualified: str, signature: str
+) -> None:
+    framework = "AppKit" if protocol.startswith("NS") else "UIKit"
+    _, _, bare = qualified.rpartition(".")
+    wrong = signature.replace("TYPE", "Other." + bare)
+    for spelling in (bare, qualified):
+        callback = "func " + signature.replace("TYPE", spelling)
+        wrong_label = callback.replace("(_ ", "(other ", 1)
+        source = f"""import {framework}
+class WrongType: NSObject, {protocol} {{
+    func {wrong}
+}}
+class WrongLabel: NSObject, {protocol} {{
+    {wrong_label}
+}}
+class WrongDispatch: NSObject, {protocol} {{
+    static {callback}
+}}
+class Delegate: NSObject, {protocol} {{
+    {callback}
+}}
+"""
+        if protocol == "NSApplicationDelegate":
+            source += f"class OtherOwner: NSObject {{ {callback} }}\n"
+        _check(
+            tmp_path,
+            "swift",
+            "App.swift",
+            source,
+            "App:Delegate." + signature.partition("(")[0],
+            callback,
+            12,
+        )
+
+
+@pytest.mark.parametrize(
+    ("selector", "signature"),
+    [
+        (
+            "application:willFinishLaunchingWithOptions:",
+            "(BOOL)application:(UIApplication *)app willFinishLaunchingWithOptions:"
+            "(NSDictionary *)options { return YES; }",
+        ),
+        (
+            "application:didRegisterForRemoteNotificationsWithDeviceToken:",
+            "(void)application:(UIApplication *)app "
+            "didRegisterForRemoteNotificationsWithDeviceToken:"
+            "(NSData *)token {}",
+        ),
+        (
+            "application:didFailToRegisterForRemoteNotificationsWithError:",
+            "(void)application:(UIApplication *)app "
+            "didFailToRegisterForRemoteNotificationsWithError:"
+            "(NSError *)error {}",
+        ),
+        (
+            "application:configurationForConnectingSceneSession:options:",
+            "(UISceneConfiguration *)application:(UIApplication *)app "
+            "configurationForConnectingSceneSession:(UISceneSession *)session "
+            "options:(UISceneConnectionOptions *)options { return session.configuration; }",
+        ),
+    ],
+)
+def test_objc_lifecycle_callbacks_require_the_full_instance_selector(
+    tmp_path: Path, selector: str, signature: str
+) -> None:
+    label = selector.split(":")[1]
+    method = "- " + signature
+    source = f"""@implementation Other
++ {signature}
+{method.replace(label, "unrelated")}
+@end
+@implementation Delegate
+{method}
+@end
+"""
+    _check(tmp_path, "objc", "App.m", source, rf"App\.m:Delegate.{selector}", method, 6)

@@ -343,6 +343,11 @@ It does not prove protocol conformance.
 Apple delegate callbacks require instance methods. Objective-C class
 methods and Swift `static`, `class` and `@nonobjc` methods do not qualify.
 Swift `@objc` and `@MainActor` can appear on a matching instance method.
+Swift accepts the first parameter types `Foundation.Notification`,
+`AppKit.NSApplication`, `UIKit.UIApplication` and `UIKit.UIScene` with or
+without the module name. Both languages recognize UIKit callbacks for
+launch preparation and completion, background fetch, remote notification
+registration or failure, and scene configuration.
 
 See [entrypoint patterns](entrypoint-patterns.md) for example syntax and
 proposed extensions. Use the override file for project-specific conventions.

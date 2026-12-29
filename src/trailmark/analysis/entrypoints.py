@@ -124,7 +124,11 @@ _YESOD_HANDLER = re.compile(r"(?:get|post|put|patch|delete|head|options)[A-Z]\w*
 # Objective-C — AppDelegate lifecycle selectors on UIApplicationDelegate
 _OBJC_APP_DELEGATE_SELECTORS = frozenset(
     {
+        "application:willFinishLaunchingWithOptions:",
         "application:didFinishLaunchingWithOptions:",
+        "application:didRegisterForRemoteNotificationsWithDeviceToken:",
+        "application:didFailToRegisterForRemoteNotificationsWithError:",
+        "application:configurationForConnectingSceneSession:options:",
         "application:openURL:options:",
         "application:continueUserActivity:restorationHandler:",
         "application:performFetchWithCompletionHandler:",
@@ -998,12 +1002,12 @@ def _detect_swift(
             and (
                 (
                     unit.name in {"applicationDidFinishLaunching", "applicationWillFinishLaunching"}
-                    and first.name == "Notification"
+                    and first.name in {"Notification", "Foundation.Notification"}
                     and cache.declarations.swift_delegate_labels(unit) == ("_",)
                 )
                 or (
                     unit.name == "application"
-                    and first.name == "NSApplication"
+                    and first.name in {"NSApplication", "AppKit.NSApplication"}
                     and cache.declarations.swift_delegate_labels(unit)
                     in {("_", "openFile"), ("_", "openFiles"), ("_", "open")}
                 )
@@ -1014,11 +1018,13 @@ def _detect_swift(
         if (
             first
             and unit.name == "application"
-            and first.name == "UIApplication"
+            and first.name in {"UIApplication", "UIKit.UIApplication"}
             and cache.declarations.swift_delegate_labels(unit)
             in {
                 ("_", "open", "options"),
+                ("_", "willFinishLaunchingWithOptions"),
                 ("_", "didFinishLaunchingWithOptions"),
+                ("_", "performFetchWithCompletionHandler"),
                 ("_", "didRegisterForRemoteNotificationsWithDeviceToken"),
                 ("_", "didFailToRegisterForRemoteNotificationsWithError"),
                 ("_", "configurationForConnecting", "options"),
@@ -1032,7 +1038,7 @@ def _detect_swift(
         if (
             first
             and unit.name == "scene"
-            and first.name == "UIScene"
+            and first.name in {"UIScene", "UIKit.UIScene"}
             and cache.declarations.swift_delegate_labels(unit)
             in {
                 ("_", "openURLContexts"),

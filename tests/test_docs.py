@@ -183,6 +183,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/entrypoint-patterns.md", "returning `IActionResult` can match by convention"),
     ("docs/entrypoint-patterns.md", "A field typed `WebApplication` needs a file-level"),
     ("docs/entrypoints.md", "Apple delegate callbacks require instance methods"),
+    ("docs/entrypoints.md", "`AppKit.NSApplication`, `UIKit.UIApplication` and `UIKit.UIScene`"),
+    ("docs/entrypoints.md", "launch preparation and completion, background fetch"),
     ("docs/entrypoints.md", "Swift `static`, `class` and `@nonobjc` methods do not qualify"),
     ("docs/entrypoints.md", "tests/fixtures/entrypoints/README.md"),
     ("docs/entrypoints.md", "`vapor.route` checks typed router parameters"),
