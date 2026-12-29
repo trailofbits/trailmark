@@ -153,6 +153,31 @@ class TestNewLanguageEntrypoints:
         assert "wallet:Wallet.receive" in ids
 
     @pytest.mark.mutation_fast
+    @pytest.mark.parametrize("suffix", ["fc", "func"])
+    @pytest.mark.parametrize("receiver", ["main", "recv_internal"])
+    def test_func_internal_message_receiver_is_not_a_cli(
+        self, tmp_path: Path, suffix: str, receiver: str
+    ) -> None:
+        (tmp_path / f"wallet.{suffix}").write_text(
+            "() main_helper() impure { }\n"
+            f"() {receiver}(int value, cell msg, slice body) impure {{ main_helper(); }}\n"
+        )
+        engine = QueryEngine.from_directory(str(tmp_path), language="auto")
+        assert not engine.parse_diagnostics()
+        (entry,) = engine.attack_surface()
+        assert entry["node_id"] == f"wallet:{receiver}"
+        assert (entry["kind"], entry["trust_level"], entry["asset_value"]) == (
+            "api",
+            "untrusted_external",
+            "high",
+        )
+        (evidence,) = engine.entrypoint_evidence()
+        assert evidence["reported"]
+        assert evidence["rule"] == "source_pattern"
+        assert evidence["node_id"] == entry["node_id"]
+        assert evidence["location"]["start_line"] == 2
+
+    @pytest.mark.mutation_fast
     def test_func_receivers_and_getters_detected(self, tmp_path: Path) -> None:
         (tmp_path / "wallet.fc").write_text(
             "() recv_internal() impure { }\nint get_balance() method_id { return 1; }\n"

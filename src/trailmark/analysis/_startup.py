@@ -31,6 +31,8 @@ _NO_CLI = frozenset(
         ".tact",
         ".masm",
         ".erl",
+        ".fc",
+        ".func",
     }
 )
 
