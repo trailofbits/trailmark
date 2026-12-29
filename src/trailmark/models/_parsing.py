@@ -7,6 +7,7 @@ from itertools import count
 
 from trailmark.models.constraints import CallSite
 from trailmark.models.edges import CodeEdge
+from trailmark.models.nodes import SourceLocation
 
 _REFERENCE_IDS = count()
 
@@ -35,6 +36,18 @@ class PendingReference:
     bound_application: bool = False
     position: int | None = None
     enclosing: str | None = None
+
+
+@dataclass(frozen=True)
+class NativeInitializer:
+    """One explicit startup marker, keyed by the full span of its implementation."""
+
+    language: str
+    name: str
+    location: SourceLocation
+    conditional: bool
+    attribute: str | None = None
+    category: str | None = None
 
 
 @dataclass(frozen=True)
@@ -80,6 +93,7 @@ class ParseState:
     arguments: dict[str, dict[str, ArgumentScope]] = field(default_factory=dict)
     resolved_type_files: set[str] = field(default_factory=set)
     call_sites: dict[str, CallSite] = field(default_factory=dict)
+    native_initializers: dict[SourceLocation, list[NativeInitializer]] = field(default_factory=dict)
     c_declarations: dict[str, CDeclarationIndex] = field(default_factory=dict)
     c_headers: dict[str, CHeaderFacts] = field(default_factory=dict)
     swift_implicit_initializers: set[str] = field(default_factory=set)
@@ -99,6 +113,7 @@ class ParseState:
             self.arguments.setdefault(owner, {}).update(scopes)
         self.resolved_type_files.update(other.resolved_type_files)
         self.call_sites.update(other.call_sites)
+        self.native_initializers.update(other.native_initializers)
         self.c_declarations.update(other.c_declarations)
         self.c_headers.update(other.c_headers)
         self.swift_implicit_initializers.update(other.swift_implicit_initializers)

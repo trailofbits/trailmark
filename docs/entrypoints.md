@@ -91,6 +91,29 @@ be ordinary data; reviewing their consumer semantics is required.
 XML numeric references accept leading zeroes but reject invalid code points
 before converting oversized significant digits to integers.
 
+### Native startup candidates
+
+- The `c.constructor` and `cpp.constructor` rules record an explicit
+  [GCC or Clang constructor attribute](https://clang.llvm.org/docs/AttributeReference.html#constructor-destructor)
+  on a free function or an inline static member definition. For example,
+  `__attribute__((constructor)) static void boot(void) {}` makes `boot`
+  a candidate. The evidence points to `constructor`. Trailmark also accepts
+  `[[gnu::constructor]]` before the declaration or after its name. A prior
+  prototype requires a single matching `void` definition with no arguments
+  in the same file and lexical scope. Macros, templates and cross-file
+  redeclarations can hide a hook.
+- In Objective-C and Objective-C++, `objc.load` points to the selector
+  in an implemented [`+load` class method](https://developer.apple.com/documentation/objectivec/nsobject-swift.class/load%28%29).
+  A category implementation retains its category name. Trailmark skips
+  declarations, instance methods, `+initialize` and multiple implementations
+  that share one graph node.
+
+These native hooks leave `runtime_activation` unresolved. Markers in headers
+or conditional branches also leave `build_configuration` unresolved. They
+add no call edges or entrypoint tags. Check `entrypoint_evidence()` for hooks
+already tagged by another rule, such as an exported symbol. Trailmark does
+not determine link inclusion, target support for priorities or startup order.
+
 ## Detection layers
 
 Detection runs four layers. When two layers tag the same function, the later
