@@ -26,6 +26,7 @@ from typing import Any
 
 from trailmark._path_glob import compile_path_glob
 from trailmark._paths import lower_suffix
+from trailmark.analysis._dart_pragmas import DartPragmas
 from trailmark.analysis._ecmascript_routes import detect_ecmascript_routes
 from trailmark.analysis._entrypoint_declarations import HTTP_EXPORT_NAMES, DeclarationCache
 from trailmark.analysis._framework_attributes import (
@@ -132,13 +133,6 @@ _OBJC_APP_DELEGATE_SELECTORS = frozenset(
         "application:didReceiveRemoteNotification:fetchCompletionHandler:",
         "application:performActionForShortcutItem:completionHandler:",
     }
-)
-
-# Dart — `@pragma('vm:entry-point')` marks native-callable functions,
-# often FFI or platform-channel callback targets. These are attacker-
-# reachable from the host platform.
-_DART_VM_ENTRY_POINT = re.compile(
-    r"^\s*@\s*pragma\s*\(\s*['\"]vm:entry-point['\"]\s*(?!,\s*false\b)(?=[,)])",
 )
 
 # C / C++ — explicit library export markers on the signature line.
@@ -453,6 +447,8 @@ def _detect_for_unit(
         )
     if extension == ".h" and unit.kind == NodeKind.METHOD:
         return _detect_objc(unit)
+    if extension == ".dart":
+        return _detect_dart(cache, unit, path) or cache.dart_pragmas.callback(graph, unit)
     if extension == ".zig" and dict(unit.attributes).get("zig_export"):
         return api_tag("Zig exported function")
     if (
@@ -1118,16 +1114,7 @@ def _detect_dart(
     unit: CodeUnit,
     path: str,
 ) -> EntrypointTag | None:
-    """Detect Dart entrypoints.
-
-    Today covers ``@pragma('vm:entry-point')``, the explicit Dart marker
-    for functions invoked from native code (FFI callbacks, platform-
-    channel handlers, deferred loading targets). Flutter lifecycle
-    methods on ``StatefulWidget`` / ``StatelessWidget`` (``build``,
-    ``initState``, ``dispose``) are not flagged here because they
-    execute in-process and aren't directly attacker-reachable —
-    add them via the override file if you want them surfaced.
-    """
+    """Detect Dart Frog routes. Flutter lifecycle methods need independent evidence."""
     if (
         unit.kind == NodeKind.FUNCTION
         and unit.name == "onRequest"
@@ -1137,15 +1124,6 @@ def _detect_dart(
         and unit.parameters[0].type_ref.name == "RequestContext"
     ):
         return api_tag("Dart Frog request handler")
-    decorators = cache.declarations.decorators(unit)
-    for line in decorators:
-        if _DART_VM_ENTRY_POINT.match(line):
-            return EntrypointTag(
-                kind=EntrypointKind.API,
-                trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-                description="Dart @pragma('vm:entry-point') native callback",
-                asset_value=AssetValue.HIGH,
-            )
     return None
 
 
@@ -1327,6 +1305,7 @@ class _SourceCache:
         self._behaviours: dict[str, set[str]] = {}
         self._python_decorators: dict[str, list[DecoratorFact]] = {}
         self.declarations = DeclarationCache(language, prepared)
+        self.dart_pragmas = DartPragmas(self.declarations)
 
     def python_decorators(self, path: str) -> list[DecoratorFact]:
         if path not in self._python_decorators:
@@ -1750,7 +1729,6 @@ _SOURCE_DETECTORS = {
         ((".hs",), _detect_haskell),
         ((".erl",), _detect_erlang),
         ((".swift",), _detect_swift),
-        ((".dart",), _detect_dart),
         ((".move",), _detect_move),
         ((".sw",), _detect_sway),
         ((".proto",), _detect_proto),

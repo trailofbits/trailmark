@@ -497,6 +497,42 @@ export default {
 
 ---
 
+## Dart
+
+### VM entry pragmas
+
+An enabled [Dart VM entry pragma](https://github.com/dart-lang/sdk/blob/main/runtime/docs/compiler/aot/entry_point_pragma.md)
+marks the function or method it annotates as an external API callback.
+Trailmark preserves `runtime_activation` uncertainty. Retention in an AOT
+snapshot alone cannot establish that a host invokes the callback.
+
+```dart
+@pragma('vm:entry-point', /* disabled */ false)
+void disabled() {}
+
+@pragma('vm:entry-point', const bool.fromEnvironment('ENABLE'))
+void conditional() {}
+```
+
+For ordinary procedures, omitting the second argument or supplying `null`,
+`true`, `'get'` or `'call'` enables the marker. A literal `false` disables it.
+Trailmark accepts raw and adjacent plain strings, comments, parentheses,
+Boolean negation and simple `&&` or `||` expressions. A top-level function
+can also use a file-local constant with a literal value. Explicit
+`dart:core` prefixes, `show`, `hide` and local types can change which
+`pragma` a name denotes.
+
+When the marker name is known but the option depends on a build flag
+or an unsupported expression, the annotation produces a
+`dart.vm_entry_point` candidate with `build_condition` or
+`unsupported_expression`. The candidate identifies the declaration.
+Imported constant evaluation, interpolation, class-member constants
+and full library resolution remain outside this check. Flutter lifecycle
+methods such as `build`, `initState` and `dispose` need independent entry
+evidence or an explicit override.
+
+---
+
 ## PHP
 
 ### Laravel
