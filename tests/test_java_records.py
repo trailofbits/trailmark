@@ -354,6 +354,30 @@ def test_compact_syntax_requires_the_correct_record_owner(tmp_path: Path) -> Non
     assert not graph.parameter_bindings
 
 
+def test_compact_binding_requires_an_intact_record_header(tmp_path: Path) -> None:
+    path = tmp_path / "App.java"
+    source = (
+        "interface Tag {}\n"
+        "record Good(String label) { Good {} }\n"
+        "record Route(String item) implements Tag { Route {} }\n"
+    )
+    intact = _parse(tmp_path, source)
+    assert intact.parameter_bindings["App:Route.Route"] == (
+        ParameterBinding("item", "positional_only", True),
+    )
+
+    # Both the component list and the constructor still parse in isolation.
+    path.write_text(source.replace("implements Tag", "implements"))
+    recovered = parse_file(str(path))
+    assert [(d.kind, d.location.start_line) for d in recovered.parse_diagnostics] == [
+        ("syntax_error", 3)
+    ]
+    assert recovered.nodes["App:Route.Route"].parameters == (Parameter("item", TypeRef("String")),)
+    assert recovered.parameter_bindings == {
+        "App:Good.Good": (ParameterBinding("label", "positional_only", True),)
+    }
+
+
 def test_import_selects_only_a_visible_record_and_interface(tmp_path: Path) -> None:
     (tmp_path / "Item.java").write_text(
         "package api; public record Item(String label) { public Item {} }"
