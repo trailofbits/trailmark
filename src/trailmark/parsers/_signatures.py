@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from trailmark.models.constraints import ParameterBinding
 from trailmark.models.nodes import CodeUnit, NodeKind, Parameter
 from trailmark.parsers._common import node_text
+from trailmark.parsers._go_types import go_value_types
 
 if TYPE_CHECKING:
     from tree_sitter import Node
@@ -147,28 +148,12 @@ def _formal_names(node: Node, rules: BindingRules, language: str) -> tuple[str, 
     return (node_text(name),)
 
 
-def _preserving(parameter: Parameter, language: str) -> bool:
+def _preserving(parameter: Parameter, language: str, go_types: frozenset[str]) -> bool:
     name = parameter.type_ref.name if parameter.type_ref is not None else ""
     if language in {"javascript", "typescript"}:
         return parameter.default is None
     if language == "go":
-        return name in {
-            "bool",
-            "string",
-            "byte",
-            "rune",
-            "int",
-            "int8",
-            "int16",
-            "int32",
-            "int64",
-            "uint",
-            "uint8",
-            "uint16",
-            "uint32",
-            "uint64",
-            "uintptr",
-        }
+        return name in go_types
     if language == "rust":
         return name in {
             "bool",
@@ -228,7 +213,10 @@ def binding_profile(
         names.extend(parsed)
     if tuple(names) != tuple(parameter.name for parameter in unit.parameters):
         return None
+    go_types = go_value_types(node) if language == "go" else frozenset()
     return tuple(
-        ParameterBinding(parameter.name, "positional_only", _preserving(parameter, language))
+        ParameterBinding(
+            parameter.name, "positional_only", _preserving(parameter, language, go_types)
+        )
         for parameter in unit.parameters
     )
