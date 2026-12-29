@@ -190,6 +190,10 @@ including each changed edge's confidence and both snapshots' per-language
 [diff comparison scope](python-api.md#diff-and-export) for the full field list
 and limits. Both sides must inspect source files unless `--allow-empty` is set.
 
+An `error_evidence` change on a modified node can reveal a discarded error
+return, a dropped `await`, or a call that moved outside a handler. Use
+`--json` to inspect the earlier and later evidence.
+
 ```bash
 trailmark diff before/ after/
 trailmark diff --repo . main HEAD

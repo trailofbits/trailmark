@@ -545,6 +545,24 @@ annotations. Subgraph changes include membership and creation or deletion of
 empty named subgraphs. Call-site changes include operands, receiver, execution,
 gaps, target bindings, confidence and edge attributes.
 
+For a shared node, `changes.error_evidence` compares the recorded failure
+operations. The `before` and `after` objects contain the language, execution
+mode, gaps, signals, error returns, result uses, handler exits, diagnostics,
+awaited calls, protected callbacks and lexical regions. A side with no
+recorded error evidence appears as `null`. Call and callback links use the
+same portable occurrence identities as the evidence sections. A missing
+link target appears as `{"missing": true}`.
+
+Region references use one-based positions within each side's lists.
+`protected_by` and `handler_bodies` refer to exception events. The
+`protected_exits` and `exit_bodies` fields refer to handler exits.
+Each region lists only its direct members. Calls carry their identities,
+while `signals`, `returns`, `diagnostics` and `events` refer to their
+respective lists. A nested region's `parent` points to its enclosing
+region. Thus a call can change handler coverage without changing its
+syntax or destination. The comparison omits namespace and import lookup
+tables and does not run error traces or determine runtime handler matches.
+
 Diffs compare extracted evidence and do not establish semantic equivalence. Comparison ignores
 source bodies, docstrings, branch conditions, absolute positions (except node line
 span), and attributes or locations of edges without call-site evidence. Missing

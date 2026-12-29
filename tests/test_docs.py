@@ -1066,7 +1066,14 @@ def test_exception_evidence_contract_is_documented() -> None:
     assert "error_trace(name, *, max_depth=8, max_paths=100)" in _flat("docs/python-api.md")
     assert "--error-trace NAME" in _flat("docs/cli.md")
     assert "CodeGraph.error_evidence" in guide
+    assert "Compare failure evidence with `trailmark diff`" in _flat("README.md")
+    assert "An `error_evidence` change on a modified node" in _flat("docs/cli.md")
+    api = _flat("docs/python-api.md")
+    assert "`changes.error_evidence` compares the recorded failure operations" in api
+    assert "Region references use one-based positions" in api
+    assert "Each region lists only its direct members" in api
     trace = _flat("docs/exceptions.md")
+    assert "operations and their handler coverage" in trace
     assert "All built-in frontends" in _flat("README.md")
     for term in (
         "graph_boundary",

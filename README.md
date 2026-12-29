@@ -108,6 +108,8 @@ print(engine.module_cycles())
   Query throws, handlers, and cleanup with source locations.
   Trace exceptions, error returns, diagnostics and termination through callers
   with `error_trace(name)` or `trailmark analyze --error-trace NAME PATH`.
+  Compare failure evidence with `trailmark diff` to see which calls moved
+  into or out of a handler's protected region.
   All built-in frontends report the evidence they can establish. Schema contracts
   and proof obligations have separate outcomes.
 - [**Connect external evidence**](https://github.com/trailofbits/trailmark/blob/main/docs/links.md).

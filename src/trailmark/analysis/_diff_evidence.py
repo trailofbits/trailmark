@@ -110,7 +110,7 @@ def _proxy_identity(unit: CodeUnit) -> dict[str, Any]:
     }
 
 
-class _Context:
+class EvidenceContext:
     def __init__(self, graph: CodeGraph) -> None:
         self.graph = graph
         self._source_paths = SourcePathIndex(graph)
@@ -393,7 +393,7 @@ def _multiset(before: list[_Record], after: list[_Record]) -> dict[str, Any]:
     }
 
 
-def _subgraphs(before: _Context, after: _Context) -> dict[str, Any]:
+def _subgraphs(before: EvidenceContext, after: EvidenceContext) -> dict[str, Any]:
     results = {}
     for name in sorted(before.graph.subgraphs.keys() | after.graph.subgraphs.keys()):
         old, new = before.graph.subgraphs.get(name), after.graph.subgraphs.get(name)
@@ -408,7 +408,11 @@ def _subgraphs(before: _Context, after: _Context) -> dict[str, Any]:
 
 def diff_evidence(before: CodeGraph, after: CodeGraph) -> dict[str, Any]:
     """Return semantic multiset changes with canonical occurrence references."""
-    old, new = _Context(before), _Context(after)
+    return compare_evidence(EvidenceContext(before), EvidenceContext(after))
+
+
+def compare_evidence(old: EvidenceContext, new: EvidenceContext) -> dict[str, Any]:
+    """Reuse the canonical identities already indexed for the node diff."""
     old_records, new_records = old.records(), new.records()
     return {
         **{name: _multiset(records, new_records[name]) for name, records in old_records.items()},

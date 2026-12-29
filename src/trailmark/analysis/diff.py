@@ -19,7 +19,8 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from trailmark.analysis._diff_evidence import diff_evidence
+from trailmark.analysis._diff_errors import ErrorIndex
+from trailmark.analysis._diff_evidence import EvidenceContext, compare_evidence
 from trailmark.models.annotations import EntrypointTag
 from trailmark.models.edges import CodeEdge
 from trailmark.models.graph import CodeGraph
@@ -42,16 +43,17 @@ def compute_diff(before: CodeGraph, after: CodeGraph) -> dict[str, Any]:
           ``entrypoint_evidence``: portable semantic multiset changes.
         - ``subgraphs``: membership changes and named-set creation/deletion.
     """
+    earlier, later = EvidenceContext(before), EvidenceContext(after)
     return {
         "source_coverage": {
             "before": dict(before.source_file_counts),
             "after": dict(after.source_file_counts),
         },
         "summary_delta": _diff_summary(before, after),
-        "nodes": _diff_nodes(before, after),
+        "nodes": _diff_nodes(earlier, later),
         "edges": _diff_edges(before, after),
         "entrypoints": _diff_entrypoints(before, after),
-        **diff_evidence(before, after),
+        **compare_evidence(earlier, later),
     }
 
 
@@ -68,7 +70,9 @@ def _diff_summary(before: CodeGraph, after: CodeGraph) -> dict[str, Any]:
     return delta
 
 
-def _diff_nodes(before: CodeGraph, after: CodeGraph) -> dict[str, Any]:
+def _diff_nodes(earlier: EvidenceContext, later: EvidenceContext) -> dict[str, Any]:
+    before, after = earlier.graph, later.graph
+    left, right = ErrorIndex(earlier), ErrorIndex(later)
     before_ids = set(before.nodes.keys())
     after_ids = set(after.nodes.keys())
 
@@ -76,16 +80,19 @@ def _diff_nodes(before: CodeGraph, after: CodeGraph) -> dict[str, Any]:
     removed_ids = sorted(before_ids - after_ids)
     shared_ids = before_ids & after_ids
 
-    modified: list[dict[str, Any]] = []
+    modified: dict[str, dict[str, Any]] = {}
     for nid in sorted(shared_ids):
         changes = _compare_units(before.nodes[nid], after.nodes[nid])
         if changes:
-            modified.append({"id": nid, "changes": changes})
+            modified[nid] = changes
+        previous, current = left.summary(nid), right.summary(nid)
+        if previous != current:
+            modified.setdefault(nid, {})["error_evidence"] = {"before": previous, "after": current}
 
     return {
         "added": [_unit_summary(after.nodes[n]) for n in added_ids],
         "removed": [_unit_summary(before.nodes[n]) for n in removed_ids],
-        "modified": modified,
+        "modified": [{"id": nid, "changes": changes} for nid, changes in modified.items()],
     }
 
 
