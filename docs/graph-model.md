@@ -76,6 +76,12 @@ classDiagram
 Nodes and edges also carry an `attributes` tuple of parser-specific key/value
 pairs, such as Solidity visibility or the raw text of an unresolved call.
 
+`type_parameters` lists the generic parameters declared by that source item.
+For example, in a TypeScript `class Box<T>` with a method `select<U>`, the
+class declares `T` and the method declares `U`. A use such as `Box<number>`
+or a string containing `template<Ghost>` introduces no parameters. A
+declaration can record written bounds and defaults without resolving them.
+
 ## Exception evidence
 
 `CodeUnit.exception_events` retains immutable source occurrences. Each event has
