@@ -38,7 +38,7 @@ header handling, and cross-file linking are in [Graph model](graph-model.md).
 | TLA+ | `.tla` | `tlaplus` | modules, state variables, operators, assumptions, theorems and specification references |
 | Tamarin | `.spthy` | `tamarin` | rules, function and fact symbols, macros, predicates, includes, conditionals and specification references |
 | ProVerif | `.pv`, `.pvl` | `proverif` | typed pi-calculus functions, events, processes, queries and symbolic references |
-| Julia | `.jl` | `julia` | modules, types, long/short functions, closures, signatures, branches, imports, conservative local calls |
+| Julia | `.jl` | `julia` | modules, types, direct supertypes, long/short functions, closures, signatures, branches, imports, conservative local calls |
 | Erlang | `.erl` | `erlang` | functions, records, behaviours, modules |
 | Miden Assembly | `.masm` | `masm` | procedures, entrypoints, constants, invocations |
 | Swift | `.swift` | `swift` | functions, classes, structs, enums, protocols, extensions |
