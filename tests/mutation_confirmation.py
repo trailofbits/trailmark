@@ -9,6 +9,7 @@ import time
 from collections import defaultdict
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from pytest_gremlins import plugin
 from pytest_gremlins.instrumentation.gremlin import Gremlin
 from pytest_gremlins.node_id_file import command_with_node_ids_file
 from pytest_gremlins.parallel.exit_codes import COLLECTION_KILLING_TEST
+from pytest_gremlins.reporting.results import GremlinResultStatus
 
 from tests.mutation_bootstrap import baseline_environment, test_command
 
@@ -136,7 +138,7 @@ class FailurePrefixControls:
         groups = dict(longest.values())
         command = test_command(directory, session)
 
-        def confirm(key: _ControlKey) -> _ControlKey:
+        def confirm(key: _ControlKey) -> None:
             selected, prefix = key
             identifier = hashlib.sha256(json.dumps(key).encode()).hexdigest()
             report = directory / f"prefix-{identifier}.json"
@@ -148,7 +150,7 @@ class FailurePrefixControls:
                 env=env,
                 capture_output=True,
                 text=True,
-                timeout=240,
+                timeout=session.mutant_timeout / 2,
                 check=False,
             )
             try:
@@ -167,31 +169,57 @@ class FailurePrefixControls:
                     + control.stdout[-2000:]
                     + control.stderr[-2000:]
                 )
-            return key
 
         print(
             f"Confirming {len(groups)} actual failure prefixes for {len(self.pending)} kills",
             flush=True,
         )
+        timed_out = 0
+        unconfirmed = 0
+        confirmed_tests = 0
         pool = ThreadPoolExecutor(max_workers=self.workers)
         try:
             futures = {pool.submit(confirm, key): key for key in groups}
             for completed, future in enumerate(as_completed(futures), 1):
-                key = future.result()
-                for row in groups[key]:
-                    record(*row)
+                key = futures[future]
+                try:
+                    future.result()
+                except subprocess.TimeoutExpired as exc:
+                    # The same control can cover several shorter prefixes. None
+                    # of those failures proves a kill without a passing control.
+                    timed_out += 1
+                    unconfirmed += len(groups[key])
+                    message = (
+                        f"Unmutated failure prefix timed out after {exc.timeout:g}s "
+                        f"({len(key[1])} of {len(key[0])} tests, {len(groups[key])} mutants)"
+                    )
+                    print(message, flush=True)
+                    for gremlin, selected, result, owner in groups[key]:
+                        self.witnesses.pop(gremlin.gremlin_id, None)
+                        outcome = replace(
+                            result,
+                            status=GremlinResultStatus.TIMEOUT,
+                            killing_test=None,
+                            error_output=message,
+                        )
+                        record(gremlin, selected, outcome, owner)
+                else:
+                    confirmed_tests += len(key[1])
+                    for row in groups[key]:
+                        record(*row)
                 if completed % 25 == 0 or completed == len(futures):
-                    print(f"Confirmed failure prefixes: {completed}/{len(futures)}", flush=True)
+                    print(f"Checked failure prefixes: {completed}/{len(futures)}", flush=True)
         finally:
             pool.shutdown(wait=True, cancel_futures=True)
         summary = {
             "recorded_mutants": len(executions),
             "actual_mutant_test_executions": sum(len(e["tests"]) for e in executions.values()),
-            "kills": len(self.pending),
+            "kills": len(self.pending) - unconfirmed,
+            "timed_out_prefixes": timed_out,
             "baseline_reused_kills": baseline_reused,
             "distinct_prefix_controls": len(groups),
             "prefixes_before_reuse": original_prefixes,
-            "executed_neutral_tests": sum(len(key[1]) for key in groups),
+            "executed_neutral_tests": confirmed_tests,
             "full_subset_neutral_tests": sum(len(key[0]) for key in groups),
             "wall_seconds": time.perf_counter() - started_at,
         }

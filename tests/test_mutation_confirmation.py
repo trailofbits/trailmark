@@ -69,6 +69,47 @@ def test_longest_failure_prefix_covers_shorter_failures(tmp_path: Path) -> None:
     assert controls["full_subset_neutral_tests"] == 3
 
 
+def test_prefix_timeout_withholds_only_the_kills_that_need_that_control(tmp_path: Path) -> None:
+    result = _campaign(
+        tmp_path,
+        {
+            "test_target.py": (
+                "from target import checked, other\n"
+                "def test_negative():\n    assert checked(-1) is False\n"
+                "def test_zero():\n    assert checked(0) is True\n"
+                "def test_other():\n    assert other() is True\n"
+            ),
+            # Simulate expiry of the longer shared control, without sleeping or
+            # imposing a wall-clock assertion on pytest.
+            "conftest.py": (
+                "import subprocess\n"
+                "original = subprocess.run\n"
+                "def run(command, **kwargs):\n"
+                "    if (kwargs.get('env') or {}).get('TRAILMARK_PREFIX_LIMIT') == '2':\n"
+                "        raise subprocess.TimeoutExpired(command, kwargs['timeout'])\n"
+                "    return original(command, **kwargs)\n"
+                "subprocess.run = run\n"
+            ),
+        },
+        "def checked(value):\n    return value >= 0\n\ndef other():\n    return True\n",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    reports = tmp_path / "coverage/gremlins"
+    report = json.loads((reports / "gremlins.json").read_text())
+    assert report["summary"]["timeout"] == 5
+    assert report["summary"]["zapped"] == 2
+    for row in report["results"]:
+        if row["line_number"] == 2:
+            assert row["status"] == "timeout" and not row.get("killing_test")
+            assert "failure prefix" in row["error_output"]
+        else:
+            assert row["status"] == "zapped" and row["killing_test"].endswith("::test_other")
+    controls = json.loads((reports / "prefix-summary.json").read_text())
+    assert controls["kills"] == 2
+    assert controls["timed_out_prefixes"] == 1
+    assert controls["executed_neutral_tests"] == 1
+
+
 def test_failure_prefix_keeps_the_entire_selected_collection(tmp_path: Path) -> None:
     result = _campaign(
         tmp_path,
