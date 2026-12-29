@@ -83,6 +83,15 @@
       "kind": "calls",
       "source": "taxonomy:process",
       "target": "taxonomy:helper"
+    },
+    {
+      "attributes": {
+        "type_name": "Server"
+      },
+      "confidence": "certain",
+      "kind": "type_uses",
+      "source": "taxonomy:Server.handle",
+      "target": "taxonomy:Server"
     }
   ],
   "exception_support": [

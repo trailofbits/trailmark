@@ -25,9 +25,16 @@ def test_local_class_evaluation_keeps_calls(tmp_path: Path, extension: str) -> N
         and e.source_id == "app:run"
         and not dict(e.attributes).get("deferred")
     ]
-    assert len(calls) == 5
-    assert sum(e.target_id == "app:helper" for e in calls) == 4
+    assert len(calls) == 4
+    assert sum(e.target_id == "app:helper" for e in calls) == 3
     assert sum(e.target_id == "app:Mixin" for e in calls) == 1
+    (field,) = (
+        edge
+        for edge in graph.edges
+        if edge.kind == EdgeKind.CALLS and edge.source_id == "app:run.K"
+    )
+    assert field.target_id == "app:helper"
+    assert field.location is not None and field.location.start_col == 3
 
 
 @pytest.mark.parametrize("extension", ["js", "ts"])
@@ -37,7 +44,7 @@ def test_mixin_class_field_evaluation_keeps_calls(tmp_path: Path, extension: str
     graph = parse_file(str(path))
     calls = [e for e in graph.edges if e.kind == EdgeKind.CALLS]
     assert len(calls) == 1 and calls[0].target_id == "app:helper"
-    assert calls[0].source_id == "app:Mix"
+    assert calls[0].source_id == "app:Mix.$class@1_35"
 
 
 @pytest.mark.mutation_fast

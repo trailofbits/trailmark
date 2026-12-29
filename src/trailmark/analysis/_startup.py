@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from pathlib import Path
 
+import rustworkx as rx
+
 from trailmark._paths import lower_suffix
+from trailmark.analysis._dart_startup import dart_main
 from trailmark.analysis._entrypoint_declarations import DeclarationCache
 from trailmark.analysis._java_startup import java_mains
+from trailmark.models.edges import EdgeKind
 from trailmark.models.graph import CodeGraph, source_manifests
-from trailmark.models.nodes import CodeUnit, NodeKind
+from trailmark.models.nodes import CodeUnit, NodeKind, NodeOrigin
 
 # These frontends have specific declaration roles. A field, private helper or
 # policy named "main" does not become a CLI just because of its spelling.
@@ -27,6 +32,8 @@ _NO_CLI = frozenset(
         ".tact",
         ".masm",
         ".erl",
+        ".fc",
+        ".func",
     }
 )
 
@@ -100,9 +107,60 @@ def _csharp_programs(graph: CodeGraph, files: set[str]) -> dict[str, Path]:
     return programs
 
 
+def _dafny_mains(graph: CodeGraph) -> set[str]:
+    """Select before validating. An invalid explicit method still blocks the default."""
+    files: dict[str, list[CodeUnit]] = defaultdict(list)
+    modules: dict[str, str] = {}
+    for unit in graph.nodes.values():
+        if lower_suffix(unit.location.file_path) != ".dfy":
+            continue
+        # Unresolved includes use a proxy located at the include site. Treating
+        # that location as a file can hide a root or join independent programs.
+        if unit.kind == NodeKind.MODULE and unit.origin == NodeOrigin.SOURCE:
+            modules[unit.id] = unit.location.file_path
+            continue
+        attrs = dict(unit.attributes)
+        if attrs.get("declaration_role") == "method" and attrs.get(
+            "dafny_main", unit.name == "Main"
+        ):
+            files[unit.location.file_path].append(unit)
+
+    includes: rx.PyDiGraph[str, None] = rx.PyDiGraph()
+    paths = {path: includes.add_node(path) for path in files.keys() | modules.values()}
+    for edge in graph.edges:
+        if edge.kind != EdgeKind.IMPORTS or not dict(edge.attributes).get("import_path"):
+            continue
+        source = modules.get(edge.source_id)
+        target = modules.get(edge.target_id)
+        if source is not None and target is not None:
+            includes.add_edge(paths[source], paths[target], None)
+
+    # Mutual includes are legal. Starting from any member of a cycle reaches
+    # the same files. Each group contributes its methods once per root,
+    # even when several include paths reach it.
+    groups = rx.digraph_condensation(includes)
+    selected: set[str] = set()
+    for root in groups.node_indices():
+        if groups.in_degree(root):
+            continue
+        methods = []
+        for group in {root, *rx.descendants(groups, root)}:
+            for path in groups[group]:
+                methods.extend(files.get(path, ()))
+        winners = [m for m in methods if dict(m.attributes).get("dafny_main")] or methods
+        if len(winners) == 1:
+            selected.add(winners[0].id)
+    return selected
+
+
 def selected_mains(graph: CodeGraph, declarations: DeclarationCache) -> list[CodeUnit]:
     """Apply startup precedence after checking individual declarations."""
     candidates = [unit for unit in graph.nodes.values() if is_main(unit, declarations)]
+    if any(lower_suffix(u.location.file_path) == ".dfy" for u in candidates):
+        dafny = _dafny_mains(graph)
+        candidates = [
+            u for u in candidates if lower_suffix(u.location.file_path) != ".dfy" or u.id in dafny
+        ]
     java = [u for u in candidates if lower_suffix(u.location.file_path) == ".java"]
     if java:
         selected = java_mains(graph, declarations, java)
@@ -110,6 +168,16 @@ def selected_mains(graph: CodeGraph, declarations: DeclarationCache) -> list[Cod
             u
             for u in candidates
             if lower_suffix(u.location.file_path) != ".java" or u.id in selected
+        ]
+    kotlin = [u for u in candidates if lower_suffix(u.location.file_path) in {".kt", ".kts"}]
+    if kotlin:
+        from trailmark.analysis._kotlin_startup import kotlin_mains
+
+        selected = kotlin_mains(declarations, kotlin)
+        candidates = [
+            u
+            for u in candidates
+            if lower_suffix(u.location.file_path) not in {".kt", ".kts"} or u.id in selected
         ]
     top_level = {u.location.file_path for u in candidates if u.name == "<top-level>"}
     if top_level:
@@ -145,8 +213,10 @@ def is_main(unit: CodeUnit, declarations: DeclarationCache) -> bool:
     if extension == ".cs":
         return attributes.get("csharp_main") is True
     if extension == ".dfy":
-        return attributes.get("declaration_role") == "method" and bool(
-            attributes.get("dafny_main", unit.name == "Main")
+        return (
+            attributes.get("declaration_role") == "method"
+            and not attributes.get("dafny_invalid_main")
+            and bool(attributes.get("dafny_main", unit.name == "Main"))
         )
     if extension == ".lean":
         return (
@@ -154,11 +224,30 @@ def is_main(unit: CodeUnit, declarations: DeclarationCache) -> bool:
             and attributes.get("lean_declaration") in {"def", "opaque", "abbrev"}
             and not attributes.get("lean_private")
         )
+    if extension in {".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}:
+        # Namespace functions have qualified IDs. Alternative definitions
+        # under preprocessor guards also carry a source-position suffix.
+        local_id = unit.id.rpartition(":")[2].partition("@")[0]
+        if local_id != unit.name:
+            return False
     if extension in {".c", ".cc", ".cpp", ".cxx", ".m", ".mm"}:
-        return unit.kind == NodeKind.FUNCTION and (
-            unit.name in {"main", "wmain"}
-            or (unit.name in {"WinMain", "wWinMain"} and len(unit.parameters) == 4)
-        )
+        if unit.kind != NodeKind.FUNCTION:
+            return False
+        if unit.name not in {"WinMain", "wWinMain"}:
+            return unit.name in {"main", "wmain"}
+        if extension == ".c":
+            from trailmark.parsers.c.parser import fixed_parameter_count as c_parameter_count
+
+            node = declarations.declaration(unit)
+            if node is not None:
+                return c_parameter_count(node, len(unit.parameters)) == 4
+        if extension in {".cc", ".cpp", ".cxx"}:
+            from trailmark.parsers.cpp.parser import fixed_parameter_count
+
+            node = declarations.declaration(unit)
+            if node is not None:
+                return fixed_parameter_count(node) == 4
+        return len(unit.parameters) == 4
     if extension in {".ps1", ".psm1"}:
         return unit.kind == NodeKind.FUNCTION and unit.name.casefold() == "main"
     if unit.name != "main":
@@ -183,6 +272,12 @@ def is_main(unit: CodeUnit, declarations: DeclarationCache) -> bool:
         return unit.kind == NodeKind.FUNCTION and (
             node is None or node.parent == declarations.syntax_root(unit.location.file_path)
         )
-    if extension in {".dart", ".hs"}:
+    if extension == ".dart":
+        return (
+            unit.kind == NodeKind.FUNCTION
+            and unit.id.endswith(":main")
+            and dart_main(declarations.declaration(unit))
+        )
+    if extension == ".hs":
         return unit.kind == NodeKind.FUNCTION and unit.id.endswith(":main")
     return True

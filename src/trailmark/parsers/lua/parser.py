@@ -160,13 +160,15 @@ def _receiver_root(node: Node) -> Node:
     return node
 
 
-def _loader_write(node: Node, top_level: bool) -> bool:
-    """Recognize replacements of require or the module cache/search machinery."""
+def _loader_write(node: Node, top_level: bool, loader: str) -> bool:
+    """Recognize loader replacements and changes to the require search machinery."""
     while (table := node.child_by_field_name("table")) is not None:
         table = _unparenthesized(table)
         if table.type == "identifier":
             root = node_text(table)
             if root not in {"package", "_G", "_ENV"}:
+                return False
+            if root == "package" and loader != "require":
                 return False
             field = node.child_by_field_name("field") or node.child_by_field_name("method")
             if node.type == "bracket_index_expression" or field is None:
@@ -175,7 +177,7 @@ def _loader_write(node: Node, top_level: bool) -> bool:
                 return node_text(field) in {"loaded", "preload", "loaders", "searchers"} or (
                     top_level and node_text(field) == "path"
                 )
-            return node_text(field) == "require"
+            return node_text(field) == loader
         node = table
     return False
 
@@ -342,6 +344,7 @@ class _Extractor:
         self.import_tables: dict[int, _Table] = {}
         self.import_targets: dict[int, str] = {}
         self.loader_changed = False
+        self.dofile_changed = False
 
     def child_id(self, owner: str, name: str, node: Node) -> str:
         ident = f"{owner}:{name}" if owner == self.module else f"{owner}.{name}"
@@ -418,8 +421,10 @@ class _Extractor:
             target = self._identifier_target(raw, scope, call.start_byte)
             if target is not None:
                 return target
-            if raw == "require" and self._uses_loader(scope, call.start_byte):
+            if raw == "require" and self._uses_loader(raw, scope, call.start_byte):
                 self.import_node(call)
+            if raw == "dofile" and self._uses_loader(raw, scope, call.start_byte):
+                self._dofile(call)
         elif callee.type in {"dot_index_expression", "method_index_expression"}:
             member = self.table_member(raw, scope, call.start_byte)
             if member is not None:
@@ -446,19 +451,47 @@ class _Extractor:
             return targets[0], EdgeConfidence.INFERRED
         return None
 
-    def _uses_loader(self, scope: _Scope, position: int) -> bool:
-        binding = scope.lookup("require", position)
+    def _uses_loader(self, name: str, scope: _Scope, position: int) -> bool:
+        binding = scope.lookup(name, position)
         if binding is None:
-            return self.unshadowed("require", scope, position)
+            return self.unshadowed(name, scope, position)
         # A local copy of the original loader is common in Lua modules.
         value = binding.initializer
         return (
             not binding.reassigned
             and value is not None
             and value.type == "identifier"
-            and node_text(value) == "require"
-            and self.unshadowed("require", scope, value.start_byte)
+            and node_text(value) == name
+            and self.unshadowed(name, scope, value.start_byte)
         )
+
+    def _dofile(self, call: Node) -> None:
+        """Capture a plain path and any selected file under the source root."""
+        if self.dofile_changed or call.has_error:
+            return
+        args = call.child_by_field_name("arguments")
+        if not args:
+            return
+        values = [n for n in args.named_children if not n.is_extra]
+        if len(values) != 1 or values[0].type != "string":
+            return
+        content = values[0].child_by_field_name("content")
+        if not content:
+            return
+        raw = node_text(content)
+        if (
+            not raw.lower().endswith(".lua")
+            or raw.startswith("/")
+            or any(c in raw for c in "\\\r\n\0:")
+            or ".." in raw.split("/")
+        ):
+            return
+        path = None
+        if (root := planned_root()) is not None:
+            candidate = str(root / raw)
+            if (entry := planned_source(candidate)) and entry[1] == "lua":
+                path = candidate
+        self.graph._parse_state.lua_loads[make_location(call, self.path)] = raw, path
 
     def _method_target(self, owner: str, call: Node, table: _Table, name: str) -> str | None:
         if table.require_id is not None:
@@ -532,6 +565,14 @@ class _Extractor:
             # A permitted __call metatable may mutate the receiver when used.
             callable_binding.table.escaped = True
         raw = node_text(callee)
+        if raw == "setfenv" or (
+            raw in {"rawset", "setmetatable"}
+            and any(
+                node_text(_unparenthesized(arg)) in {"_G", "_ENV"}
+                for arg in arguments.named_children
+            )
+        ):
+            self.dofile_changed = True
         member = self.table_member(raw, scope, position)
         for index, argument in enumerate(arguments.named_children):
             argument = _unparenthesized(argument)
@@ -814,8 +855,8 @@ class _Extractor:
         if node.type == "function_declaration":
             local = any(c.type == "local" for c in node.children)
             name = node.child_by_field_name("name")
-            if name is not None and _loader_write(name, owner == self.module):
-                self.loader_changed = True
+            if name is not None:
+                self._loader_writes(name, owner)
             return self.function(node, scope, owner, local=local)
         if node.type == "function_definition":
             return self.function(node, scope, owner)
@@ -844,11 +885,16 @@ class _Extractor:
             table = self.import_tables[value.id] = _Table(require_id=value.id)
         return _Binding(available, table=table, initializer=value)
 
+    def _loader_writes(self, name: Node, owner: str) -> None:
+        if _loader_write(name, owner == self.module, "require"):
+            self.loader_changed = True
+        if _loader_write(name, owner == self.module, "dofile"):
+            self.dofile_changed = True
+
     def _record_write(
         self, name: Node, scope: _Scope, owner: str, position: int, *, is_function: bool
     ) -> None:
-        if _loader_write(name, owner == self.module):
-            self.loader_changed = True
+        self._loader_writes(name, owner)
         raw = node_text(name)
         if name.type == "identifier":
             self.writes.append((raw, position, scope))

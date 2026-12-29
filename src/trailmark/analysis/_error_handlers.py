@@ -7,12 +7,13 @@ from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
+from trailmark._erlang_atoms import erlang_atom, erlang_callee
 from trailmark.analysis._python_exceptions import _BUILTIN_EXCEPTIONS
 from trailmark.models.edges import EdgeConfidence, EdgeKind
 from trailmark.models.error_trace import ErrorEvidence, ErrorStep
 from trailmark.models.exceptions import ExceptionEvent, ExceptionEventKind
 from trailmark.models.graph import CodeGraph
-from trailmark.models.nodes import SourceLocation
+from trailmark.models.nodes import NodeKind, SourceLocation
 
 _JAVA = {
     "Error": "Throwable",
@@ -157,22 +158,25 @@ def _contains(outer: SourceLocation, inner: SourceLocation) -> bool:
     )
 
 
-def _name(facts: ErrorEvidence, name: str) -> str:
+def exception_name(facts: ErrorEvidence, name: str, imports: dict[str, str] | None = None) -> str:
+    """Resolve the spelling used in a throw or handler in the owner's scope."""
+    if imports is None:
+        imports = dict(facts.imports)
     if facts.language == "php":
         if name.startswith("\\"):
             return name[1:]
         first, sep, rest = name.partition("\\")
-        alias = dict(facts.imports).get(first.lower())
+        alias = imports.get(first.lower())
         if alias:
             return alias + sep + rest
         return facts.namespace + "\\" + name if facts.namespace else name
-    return dict(facts.imports).get(name, name)
+    return imports.get(name, name)
 
 
 def thrown_type(facts: ErrorEvidence, event: ExceptionEvent) -> str | None:
     expression = event.expression or ""
     if facts.language == "erlang":
-        return expression.partition("(")[0].strip().removeprefix("erlang:") or None
+        return erlang_callee(expression.partition("(")[0]).removeprefix("erlang:") or None
     if facts.language == "ruby":
         operand = re.match(r"(?:Kernel\.)?(?:raise|fail)(?:\s*\(\s*|\s+)(.*)", expression)
         if operand:
@@ -182,7 +186,7 @@ def thrown_type(facts: ErrorEvidence, event: ExceptionEvent) -> str | None:
             constant = re.match(r"([A-Z]\w*(?:::[A-Z]\w*)*)(?:\.new\b|\s*[,)]|$)", value)
             if constant:
                 return constant[1]
-    return _name(facts, event.types[0].name) if len(event.types) == 1 else None
+    return exception_name(facts, event.types[0].name) if len(event.types) == 1 else None
 
 
 def _key(name: str, language: str) -> str:
@@ -196,7 +200,7 @@ def _key(name: str, language: str) -> str:
     if language == "vb":
         return name.lower().removeprefix("system.")
     if language == "erlang":
-        return name.rstrip(":")
+        return erlang_atom(name.rstrip(":").rstrip())
     if language == "kotlin":
         name = name.removeprefix("kotlin.")
     prefix, _, simple = name.rpartition(".")
@@ -215,6 +219,17 @@ class Handlers:
         self.language = language
         self.bases: dict[str, set[str]] = defaultdict(set)
         self.builtins, self.root = _HIERARCHIES.get(language, ({}, None))
+        self.csharp_classes: set[str] = set()
+        if language == "c_sharp":
+            for key, facts in graph.error_evidence.items():
+                unit = graph.nodes[key]
+                if facts.language != language or unit.kind != NodeKind.CLASS:
+                    continue
+                path = key.rsplit(":", 1)[-1]
+                self.csharp_classes.add(path)
+                base = dict(unit.attributes).get("csharp_exception_base")
+                if base:
+                    self.bases[self._type_key(path)].add(_key(str(base), language))
         for edge in graph.edges:
             if edge.kind != EdgeKind.INHERITS or edge.source_id not in graph.error_evidence:
                 continue
@@ -223,16 +238,22 @@ class Handlers:
             source = edge.source_id.rsplit(":", 1)[-1]
             base = edge.target_id.rsplit(":", 1)[-1]
             if language == "java":
-                base = _name(graph.error_evidence[edge.source_id], base)
-            self.bases[_key(source, language)].add(_key(base, language))
+                base = exception_name(graph.error_evidence[edge.source_id], base)
+            self.bases[self._type_key(source)].add(self._type_key(base))
+
+    def _type_key(self, name: str) -> str:
+        # System.X and X can refer to different types if the source declares X.
+        if name in self.csharp_classes:
+            return "global::" + name
+        return _key(name, self.language)
 
     def _match(self, actual: str | None, expected: str) -> bool | None:
-        wanted = _key(expected, self.language)
+        wanted = self._type_key(expected)
         if wanted == self.root:
             return True
         if not actual:
             return None
-        current = _key(actual, self.language)
+        current = self._type_key(actual)
         if self.language == "erlang":
             return current == wanted if wanted in {"throw", "exit", "error"} else None
         seen = set()
@@ -301,7 +322,7 @@ class Handlers:
         for clause in clauses:
             end = next((e for e in facts.exits if e.block == clause.location), None)
             mode = end.match if end else "typed"
-            names = [_name(facts, t.name) for t in clause.types]
+            names = [exception_name(facts, t.name) for t in clause.types]
             if not names and self.language == "ruby":
                 names = ["StandardError"]
             if not names and self.language == "erlang":
@@ -326,6 +347,26 @@ class Handlers:
             )
         yield flow
 
+    def _suppressed_closes(
+        self, owner: str, header: SourceLocation, failure: SourceLocation
+    ) -> tuple[ErrorStep, ...]:
+        """After an initializer or close fails, only earlier resources can close."""
+        return tuple(
+            ErrorStep(
+                owner,
+                signal.location,
+                "possible_suppressed_close",
+                EdgeConfidence.UNCERTAIN,
+                expression=signal.expression,
+                error_type=signal.error_type,
+            )
+            for signal in self.graph.error_evidence[owner].signals
+            if signal.action == "resource_close"
+            and _contains(header, signal.location)
+            and (signal.location.end_line, signal.location.end_col or 0)
+            <= (failure.start_line, failure.start_col or 0)
+        )
+
     def unwind(self, owner: str, location: SourceLocation, flow: Flow) -> Iterator[Flow]:
         """Use a stack of lazy iterators so the path limit also bounds ambiguous matches."""
         if self.language in {"sql", "fstar", "whyml"}:
@@ -348,9 +389,20 @@ class Handlers:
         frames = []
         for region, events in groups.items():
             catches = [e for e in events if e.kind == ExceptionEventKind.HANDLER]
-            cleanup = next((e for e in events if e.kind == ExceptionEventKind.CLEANUP), None)
-            if _contains(region, location):
-                frames.append((region, catches, cleanup))
+            header = (
+                next((e for e in events if e.syntax == "resource_specification"), None)
+                if self.language == "java"
+                else None
+            )
+            cleanup = next(
+                (e for e in events if e.kind == ExceptionEventKind.CLEANUP and e is not header),
+                None,
+            )
+            if _contains(region, location) or (header and _contains(header.location, location)):
+                secondary = (
+                    self._suppressed_closes(owner, header.location, location) if header else ()
+                )
+                frames.append((region, catches, cleanup, secondary))
             elif cleanup and (
                 any(_contains(e.location, location) for e in catches)
                 or any(
@@ -358,7 +410,7 @@ class Handlers:
                     for e in events
                 )
             ):
-                frames.append((region, [], cleanup))
+                frames.append((region, [], cleanup, ()))
         frames.sort(key=lambda item: (item[0].start_line, item[0].start_col or 0), reverse=True)
         stack = [iter((flow,))]
         while stack:
@@ -383,7 +435,10 @@ class Handlers:
             }:
                 yield current
                 continue
-            catches = frames[index][1]
+            _, catches, _, secondary = frames[index]
+            if not current.outcome and secondary:
+                # The primary failure still selects the catch.
+                current = replace(current, steps=(*current.steps, *secondary))
             stack.append(
                 iter((current,)) if current.outcome else self._dispatch(owner, current, catches)
             )

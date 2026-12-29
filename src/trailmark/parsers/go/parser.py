@@ -19,6 +19,7 @@ from trailmark.models.nodes import (
 )
 from trailmark.parsers._binding_index import binding_scope, scope_index, syntax_nodes
 from trailmark.parsers._bindings import _blocked, guard_call
+from trailmark.parsers._callable_syntax import callable_parent, unwrap_callable
 from trailmark.parsers._common import (
     _collect_body_node,
     add_contains_edge,
@@ -33,6 +34,8 @@ from trailmark.parsers._common import (
 )
 from trailmark.parsers._declarations import add_callable, add_type, callable_scope
 from trailmark.parsers._evidence import collect_source_evidence
+from trailmark.parsers._go_types import record_package_types, restrict_go_values
+from trailmark.parsers._signature_types import link_signature_types
 from trailmark.parsers._walk import walk_owned
 
 _BRANCH_NODE_TYPES = frozenset(
@@ -98,9 +101,11 @@ class GoParser:
             _visit_module(tree.root_node, file_path, module_id, graph)
         package = next(
             (
-                node_text(c).removeprefix("package").strip()
-                for c in tree.root_node.named_children
-                if c.type == "package_clause"
+                node_text(name)
+                for clause in tree.root_node.named_children
+                if clause.type == "package_clause"
+                for name in clause.named_children
+                if name.type == "package_identifier"
             ),
             "",
         )
@@ -109,7 +114,10 @@ class GoParser:
                 unit, attributes=(*unit.attributes, ("go_package", package))
             )
         _link_receiver_owners(graph)
+        link_signature_types(tree.root_node, module_id, graph)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
+        record_package_types(graph, tree.root_node, file_path, package)
+        restrict_go_values(graph)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
@@ -136,9 +144,15 @@ def _link_receiver_owners(graph: CodeGraph) -> None:
             )
             owners.setdefault(key, []).append(unit.id)
     for index, edge in enumerate(graph.edges):
+        if edge.kind != EdgeKind.CONTAINS:
+            continue
+        # The module walk emits parents before callbacks, including nested ones.
+        if edge.source_id in method_owners:
+            method_owners[edge.target_id] = method_owners[edge.source_id]
+            continue
         method = graph.nodes.get(edge.target_id)
         receiver = dict(method.attributes).get("go_receiver") if method else None
-        if edge.kind != EdgeKind.CONTAINS or method is None or not isinstance(receiver, str):
+        if method is None or not isinstance(receiver, str):
             continue
         key = (
             str(Path(method.location.file_path).parent),
@@ -181,6 +195,7 @@ def _link_receiver_owners(graph: CodeGraph) -> None:
 
 
 def _link_go_calls(graph: CodeGraph) -> None:
+    restrict_go_values(graph)
     _link_receiver_owners(graph)
     link_cross_file_calls(graph)
 
@@ -217,17 +232,27 @@ def _visit_module(
 
 
 def _callback(node: Node) -> bool:
-    """Recognize direct returns, selector call arguments and keyed composite fields."""
-    parent = node.parent
+    """Keep stored and registered literal bodies separate from their creation."""
+    parent = callable_parent(node)
     if parent is None or parent.parent is None:
         return False
-    if parent.type == "expression_list" and parent.parent.type == "return_statement":
-        return parent.named_child_count == 1
-    if parent.type == "literal_element" and parent.parent.type == "keyed_element":
-        return parent.parent.child_by_field_name("value") == parent
-    if parent.type == "argument_list" and parent.parent.type == "call_expression":
-        function = parent.parent.child_by_field_name("function")
-        return function is not None and function.type == "selector_expression"
+    container = parent.parent
+    if parent.type == "expression_list":
+        if container.type == "return_statement":
+            return parent.named_child_count == 1
+        return container.type in {"var_spec", "short_var_declaration", "assignment_statement"}
+    if parent.type == "literal_element":
+        return container.type == "literal_value" or (
+            container.type == "keyed_element" and container.child_by_field_name("value") == parent
+        )
+    if parent.type == "argument_list" and container.type == "call_expression":
+        function = container.child_by_field_name("function")
+        if function is None:
+            return False
+        callee = unwrap_callable(function)
+        return callee.type == "selector_expression" or (
+            callee.type == "identifier" and callee.text == b"append"
+        )
     return False
 
 
@@ -359,14 +384,7 @@ def _extract_function(
     func_id = _add_callable(graph, unit)
     add_contains_edge(graph, owner, func_id)
 
-    _add_call_edges(
-        calls,
-        func_id,
-        module_id,
-        None,
-        file_path,
-        graph,
-    )
+    _add_call_edges(calls, func_id, module_id, file_path, graph)
     return func_id
 
 
@@ -414,14 +432,7 @@ def _extract_method(
     method_id = _add_callable(graph, unit)
     add_contains_edge(graph, type_id, method_id)
 
-    _add_call_edges(
-        calls,
-        method_id,
-        module_id,
-        node.child_by_field_name("receiver") if not node.has_error else None,
-        file_path,
-        graph,
-    )
+    _add_call_edges(calls, method_id, module_id, file_path, graph)
 
 
 def _extract_receiver_type(node: Node) -> str:
@@ -551,8 +562,8 @@ def _clean_go_comment(text: str) -> str:
     return text.strip()
 
 
-def _uses_receiver(call: Node, receiver: Node) -> bool:
-    """Require a simple selector whose operand still names this method's receiver."""
+def _uses_receiver(call: Node) -> bool:
+    """Require a selector bound to the enclosing method's receiver, even in a closure."""
     selector = call.child_by_field_name("function")
     if selector is None or selector.type != "selector_expression":
         return False
@@ -561,7 +572,7 @@ def _uses_receiver(call: Node, receiver: Node) -> bool:
         return False
     index = scope_index(call, _RECEIVER_SCOPES, _RECEIVER_BINDINGS)
     binding = index.declaration(operand, node_text(operand), ordered=True)
-    if binding is None or binding.parent != receiver:
+    if binding is None:
         return False
     # A type-switch alias is declared separately in each case body.
     parent = call.parent
@@ -571,21 +582,24 @@ def _uses_receiver(call: Node, receiver: Node) -> bool:
             if alias and any(child.text == operand.text for child in alias.named_children):
                 return False
         parent = parent.parent
-    return True
+    return (
+        parent is not None
+        and not parent.has_error
+        and parent.child_by_field_name("receiver") == binding.parent
+    )
 
 
 def _add_call_edges(
     calls: list[tuple[str, Node]],
     source_id: str,
     module_id: str,
-    receiver: Node | None,
     file_path: str,
     graph: CodeGraph,
 ) -> None:
     """Add CALLS edges for all collected call expressions."""
     for call_name, call_node in calls:
         target_id = _resolve_call_target(call_name, module_id)
-        direct = receiver is not None and _uses_receiver(call_node, receiver)
+        direct = _uses_receiver(call_node)
         confidence = _call_confidence(call_name)
         edge = CodeEdge(
             source_id=source_id,

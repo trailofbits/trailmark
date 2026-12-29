@@ -217,6 +217,82 @@ def _ghost_metadata(node: Node) -> tuple[Attribute, ...]:
     return (("ghost_parameters", json.dumps(erased)),) if erased else ()
 
 
+def _abstract_module(node: Node) -> bool:
+    parent = node.parent
+    while parent:
+        if parent.type == "module_definition":
+            modifier = parent.prev_named_sibling
+            while modifier and modifier.type in {"decl_modifier", "line_comment", "block_comment"}:
+                if node_text(modifier) == "abstract":
+                    return True
+                modifier = modifier.prev_named_sibling
+        parent = parent.parent
+    return False
+
+
+def _legal_main(node: Node, modifiers: set[str], explicit: bool) -> bool:
+    """Reject visible signature restrictions without trying to expand type aliases."""
+    kinds = {child.type for child in node.named_children}
+    if "generic_parameters" in kinds or (
+        not explicit and kinds & {"requires_clause", "modifies_clause"}
+    ):
+        return False
+    groups = [
+        [
+            formal
+            for formal in child.named_children
+            if formal.type == "formal" and not any(c.type == "ghost" for c in formal.children)
+        ]
+        for child in node.named_children
+        if child.type == "formals"
+    ]
+    if not groups or len(groups[0]) > 1 or any(groups[1:]):
+        return False
+    if groups[0]:
+        arg = groups[0][0]
+        type_node = next(
+            (
+                c
+                for c in arg.named_children
+                if c != arg.child_by_field_name("name") and c.type not in SKIP
+            ),
+            None,
+        )
+        if type_node is None:
+            return False
+        if type_node.type != "named_type" and "".join(node_text(type_node).split()) not in {
+            "seq<string>",
+            "seq<seq<char>>",
+        }:
+            return False
+    parent = node.parent
+    if parent and parent.type == "class_member":
+        parent = parent.parent
+    return not (
+        "static" not in modifiers
+        and parent
+        and parent.type == "class_decl"
+        and any(c.type == "constructor_decl" for c in _members(parent))
+    )
+
+
+def _main_attributes(node: Node, modifiers: set[str]) -> tuple[Attribute, ...]:
+    # The compiler checks for the attribute's presence, even for {:main false}.
+    explicit = any(
+        n.type == "attribute" and n.named_children and node_text(n.named_children[0]) == "main"
+        for n in node.named_children
+    )
+    name = node.child_by_field_name("name")
+    if not explicit and (not name or node_text(name) != "Main"):
+        return ()
+    if _abstract_module(node):
+        return (("dafny_main", False),)
+    attrs: tuple[Attribute, ...] = (("dafny_main", True),) if explicit else ()
+    if not _legal_main(node, modifiers, explicit):
+        attrs += (("dafny_invalid_main", True),)
+    return attrs
+
+
 class DafnyParser(FormalParser):
     """Extract source declarations with lexical binding and explicit ghost roles."""
 
@@ -368,13 +444,8 @@ class DafnyParser(FormalParser):
             for n in node.named_children
         )
         attrs: tuple[Attribute, ...] = (("executable", not ghost), ("assumed", assumed))
-        if role == "method" and not ghost:
-            for attribute in node.named_children:
-                if attribute.type != "attribute":
-                    continue
-                parts = [node_text(child) for child in attribute.named_children]
-                if parts and parts[0] == "main":
-                    attrs += (("dafny_main", parts[1:] in ([], ["true"])),)
+        if role == "method":
+            attrs += _main_attributes(node, modifiers)
         attrs += _ghost_metadata(node)
         parent = env.source.graph.nodes[env.parent or env.source.module]
         owner = env.source.declare(

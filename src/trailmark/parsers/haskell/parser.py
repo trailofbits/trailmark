@@ -24,7 +24,6 @@ from trailmark.parsers._common import (
     add_contains_edge,
     add_module_node,
     compute_complexity,
-    link_cross_file_calls,
     make_location,
     module_id_from_path,
     node_text,
@@ -877,7 +876,6 @@ class _Imports:
                     )
 
     def link(self, graph: CodeGraph) -> None:
-        link_cross_file_calls(graph)
         for module, imports in self.imports.items():
             for spec in imports:
                 provider = self.modules.get(spec.module)
@@ -886,60 +884,67 @@ class _Imports:
                         CodeEdge(module, provider, EdgeKind.IMPORTS, location=spec.location)
                     )
         for index, edge in enumerate(graph.edges):
-            if edge.kind != EdgeKind.CALLS:
+            if edge.kind != EdgeKind.CALLS or edge.target_id in graph.nodes:
                 continue
             module = edge.source_id.partition(":")[0]
             imports = self.imports.get(module)
             if not imports:
                 continue
-            if edge.target_id in graph.nodes:
-                # The generic unique-name fallback cannot cross a qualified-only
-                # import or a list that excludes the unqualified value.
-                provider, _, name = edge.target_id.partition(":")
-                if provider == module or "." in name:
+            if edge.target_id.startswith(f"{module}:"):
+                if dict(edge.attributes).get("binding_blocked"):
                     continue
-                direct = [spec for spec in imports if self.modules.get(spec.module) == provider]
-                exports = self.exports.get(provider)
-                if direct and (
-                    (exports is not None and name not in exports)
-                    or not any(
-                        not spec.qualified and not spec.external and spec.exposes(name)
-                        for spec in direct
-                    )
-                ):
-                    graph.edges[index] = replace(
-                        edge,
-                        target_id=f"{module}:{name}",
-                        confidence=EdgeConfidence.UNCERTAIN,
-                        attributes=(*edge.attributes, ("binding_blocked", True)),
-                    )
-                continue
-            qualifier, _, name = edge.target_id.rpartition(".")
-            if not qualifier or ":" in qualifier or not name:
-                continue
-            sources = {
-                None if spec.external else self.modules.get(spec.module)
-                for spec in imports
-                if spec.qualifier == qualifier and spec.exposes(name)
-            }
-            if len(sources) != 1:
-                continue
-            provider = next(iter(sources))
-            if provider is None:
-                continue
-            exports = self.exports.get(provider)
-            target = graph.nodes.get(f"{provider}:{name}")
-            if (
-                target is not None
-                and target.kind == NodeKind.FUNCTION
-                and (exports is None or name in exports)
-            ):
+                qualifier = ""
+                name = edge.target_id.partition(":")[2]
+            else:
+                # A dot can also belong to the operator itself, as in Q..*.
+                qualifier = max(
+                    (i.qualifier for i in imports if edge.target_id.startswith(f"{i.qualifier}.")),
+                    key=len,
+                    default="",
+                )
+                name = edge.target_id.removeprefix(f"{qualifier}.")
+                if not qualifier or ("." in name and not _operator_name(name)):
+                    continue
+            target = self._imported_value(graph, imports, qualifier, name)
+            if target:
                 graph.edges[index] = replace(
                     edge,
-                    target_id=target.id,
+                    target_id=target,
                     confidence=EdgeConfidence.INFERRED,
                     attributes=tuple(a for a in edge.attributes if a[0] != "binding_blocked"),
                 )
+
+    def _imported_value(
+        self, graph: CodeGraph, imports: list[_Import], qualifier: str, name: str
+    ) -> str | None:
+        """Resolve in the import scope, independent of unrelated source files."""
+        targets: set[str] = set()
+        for spec in imports:
+            if qualifier:
+                if spec.qualifier != qualifier:
+                    continue
+            elif spec.qualified:
+                continue
+            if not spec.exposes(name):
+                continue
+            provider = None if spec.external else self.modules.get(spec.module)
+            named = spec.names is not None and not spec.hiding
+            if provider is None:
+                # An unseen open import is not evidence of any particular
+                # unqualified value. An explicit competitor blocks inference.
+                if qualifier or named or spec.module in self.modules:
+                    return None
+                continue
+            exports = self.exports.get(provider)
+            if exports is not None and name not in exports:
+                continue
+            target = graph.nodes.get(f"{provider}:{name}")
+            if target is not None and target.kind == NodeKind.FUNCTION:
+                targets.add(target.id)
+            elif named or exports is not None:
+                # A named re-export cannot be followed to its definition.
+                return None
+        return next(iter(targets)) if len(targets) == 1 else None
 
 
 def _extract_imports(imports_node: Node, graph: CodeGraph) -> None:

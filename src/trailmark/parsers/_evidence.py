@@ -16,3 +16,7 @@ def collect_source_evidence(
     collect_exception_events(root, file_path, graph)
     collect_call_sites(root, file_path, graph, source=source)
     collect_error_evidence(root, file_path, graph)
+    if graph.language in {"c", "cpp", "objc"} and source is not None:
+        from trailmark.parsers._native_initializers import collect_native_initializers
+
+        collect_native_initializers(root, file_path, graph, source)

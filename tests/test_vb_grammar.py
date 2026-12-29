@@ -1,13 +1,98 @@
 """VB grammar repairs retain real source spans without masking declarations."""
 
+import hashlib
 from pathlib import Path
 
 import pytest
+from tree_sitter import Language, Parser
 
 from trailmark.models.edges import EdgeKind
-from trailmark.models.nodes import NodeOrigin
+from trailmark.models.nodes import NodeOrigin, SourceLocation
 from trailmark.parse import parse_directory, parse_file
+from trailmark.parsers.vb.parser import VisualBasicParser
 from trailmark.query.api import QueryEngine
+from trailmark.tree_sitter_custom._native import bundled_language
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    ("preamble", "lines"),
+    [
+        ("Imports System\n", (1,)),
+        ("\n\nImports System\n", (3,)),
+        ("  ' π note\r\nImports System\r\n", (2,)),
+        ("REM note\nImports System\n", (2,)),
+        (":\nImports System\n", (2,)),
+        ('\ufeff#Region "A ""title"""\r\n\' π\r\n#End Region\r\nImports System\r\n', (4,)),
+        (
+            'Option Strict On\n#Region "one"\n#rEgIoN "two"\n\n'
+            "REM note\n#eNd Region\n#End Region\nImports System\n",
+            (8,),
+        ),
+        (
+            "\nOption Strict On\n\nOption Explicit On\n' π note\nImports System\n"
+            "\n REM note\nImports Writer = System.Console\n",
+            (6, 9),
+        ),
+    ],
+)
+def test_preamble_trivia_preserves_imports_and_call_spans(
+    tmp_path: Path, preamble: str, lines: tuple[int, ...]
+) -> None:
+    path = tmp_path / "sample.vb"
+    body = (
+        "Module App\n Sub Main()\n  Show(7)\n End Sub\n Sub Show(value As Integer)\n"
+        "  Console.WriteLine(value)\n End Sub\nEnd Module\n"
+    )
+    newline = "\r\n" if "\r\n" in preamble else "\n"
+    raw = (preamble + body.replace("\n", newline)).encode()
+    path.write_bytes(raw)
+    graph = parse_file(str(path), "vb", strict=True)
+    namespaces = ["System", "System.Console"][: len(lines)]
+    assert graph.dependencies == namespaces
+    assert [
+        (e.source_id, e.target_id, e.location) for e in graph.edges if e.kind == EdgeKind.IMPORTS
+    ] == [
+        ("sample", name, SourceLocation(str(path), line, line + 1, 0, 0))
+        for line, name in zip(lines, namespaces, strict=True)
+    ]
+    root = Parser(Language(bundled_language("vb"))).parse(raw).root_node
+    assert [
+        raw[n.start_byte : n.end_byte]
+        for n in root.named_children
+        if n.type in {"option_statements", "imports_statement"}
+    ] == [
+        line for line in raw.splitlines(keepends=True) if line.startswith((b"Option", b"Imports"))
+    ]
+    caller = "sample:App.Main"
+    (site,) = [s for s in graph.call_sites.values() if s.caller_id == caller]
+    line = lines[-1] + 3
+    assert site.syntax == "Show(7)" and site.location == SourceLocation(str(path), line, line, 2, 9)
+    assert site.source_sha256 == hashlib.sha256(raw).hexdigest()
+    assert [
+        e.target_id for e in graph.edges if e.kind == EdgeKind.CALLS and e.source_id == caller
+    ] == ["sample:App.Show"]
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "Malformed token\n",
+        "Imports System\nOption Strict On\n",
+        "Module Early\nEnd Module\n",
+        '#Region "unclosed"\n',
+        "#End Region\n",
+        '#Region "header"\nMalformed token\n#End Region\n',
+    ],
+)
+def test_preamble_trivia_keeps_invalid_order_and_code_visible(tmp_path: Path, prefix: str) -> None:
+    path = tmp_path / "sample.vb"
+    path.write_text(f"\n' note\n{prefix}Imports System.Text\nModule App\nEnd Module\n")
+    graph = parse_file(str(path), "vb")
+    assert any(d.kind == "syntax_error" for d in graph.parse_diagnostics)
+    with pytest.raises(ValueError, match="Incomplete source analysis"):
+        parse_file(str(path), "vb", strict=True)
 
 
 @pytest.mark.mutation_fast
@@ -66,6 +151,147 @@ def test_generic_parameters_and_new_arguments_keep_exact_sites(tmp_path: Path) -
     call = next(e for e in graph.edges if e.kind == EdgeKind.CALLS)
     assert call.target_id == "sample:Box.New"
     assert call.location is not None and call.location.start_line == 5
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("declaration", ["As New", "As Box = New"])
+def test_local_constructions_keep_each_site_and_nested_argument(
+    tmp_path: Path, declaration: str
+) -> None:
+    path = tmp_path / "sample.vb"
+    path.write_text(
+        "Class Box\n Sub New(Optional n As Integer = 0)\n End Sub\nEnd Class\n"
+        "Module App\n Sub Main()\n"
+        f"  Dim first {declaration} Box\n"
+        f"  Dim second {declaration} Box()\n"
+        f"  Dim third {declaration} Box(Value())\n"
+        " End Sub\n Function Value() As Integer\n Return 7\n End Function\nEnd Module\n"
+    )
+    graph = parse_file(str(path), "vb")
+    assert not graph.parse_diagnostics
+    sites = QueryEngine.from_graph(graph).call_sites("sample:App.Main")
+    assert [
+        (s["syntax"], s["location"]["start_line"], [a["expression"] for a in s["arguments"]])
+        for s in sites
+    ] == [
+        ("New Box", 7, []),
+        ("New Box()", 8, []),
+        ("New Box(Value())", 9, ["Value()"]),
+        ("Value()", 9, []),
+    ]
+    assert [s["bindings"] for s in sites] == [
+        [{"target_id": "sample:Box.New", "confidence": "inferred"}],
+    ] * 3 + [[{"target_id": "sample:App.Value", "confidence": "inferred"}]]
+
+
+@pytest.mark.mutation_fast
+def test_new_prefix_in_local_type_does_not_invent_construction(tmp_path: Path) -> None:
+    path = tmp_path / "sample.vb"
+    path.write_text(
+        "Class Thing\n Sub New()\n End Sub\nEnd Class\n"
+        "Class NewThing\n Sub New()\n End Sub\nEnd Class\n"
+        "Module App\n Sub Main()\n"
+        "  Dim plain As NewThing\n  Dim items As NewThing()\n"
+        "  Dim actual As New NewThing()\n End Sub\nEnd Module\n"
+    )
+    graph = parse_file(str(path), "vb")
+    assert not graph.parse_diagnostics
+    sites = QueryEngine.from_graph(graph).call_sites("sample:App.Main")
+    assert [s["syntax"] for s in sites] == ["New NewThing()"]
+    assert sites[0]["bindings"] == [{"target_id": "sample:NewThing.New", "confidence": "inferred"}]
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("wrap", ["", "\n  "])
+def test_generic_calls_keep_of_prefix_names_and_only_value_arguments(
+    tmp_path: Path, wrap: str
+) -> None:
+    path = tmp_path / "sample.vb"
+    call = f"App.Pick(Of Integer)({wrap}offset, {wrap}Pick(oF Integer)(offset, 2){wrap})"
+    path.write_text(
+        "Module App\n"
+        " Function Pick(Of T)(first As T, second As T) As T\n Return first\n End Function\n"
+        f" Function Read({wrap}offset As Integer, {wrap}other As Integer{wrap}) As Integer\n"
+        f"  Return {call}\n End Function\n"
+        " Sub NextCall(offset As Integer)\n  Read(offset, 4)\n End Sub\nEnd Module\n"
+    )
+    graph = parse_file(str(path), "vb")
+    assert not graph.parse_diagnostics
+    assert [p.name for p in graph.nodes["sample:App.Read"].parameters] == ["offset", "other"]
+    engine = QueryEngine.from_graph(graph)
+    sites = engine.call_sites("sample:App.Read")
+    assert [s["syntax"] for s in sites] == [call, "Pick(oF Integer)(offset, 2)"]
+    outer, inner = sites
+    assert [a["expression"] for a in outer["arguments"]] == ["offset", inner["syntax"]]
+    assert [a["expression"] for a in inner["arguments"]] == ["offset", "2"]
+    assert (
+        outer["bindings"]
+        == inner["bindings"]
+        == [{"target_id": "sample:App.Pick", "confidence": "inferred"}]
+    )
+    (following,) = engine.call_sites("sample:App.NextCall")
+    assert following["syntax"] == "Read(offset, 4)"
+    assert [a["expression"] for a in following["arguments"]] == ["offset", "4"]
+    assert following["bindings"] == [{"target_id": "sample:App.Read", "confidence": "inferred"}]
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("space", [" ", "\n    ", "\r\n    "])
+def test_continued_expressions_keep_argument_and_statement_boundaries(
+    tmp_path: Path, space: str
+) -> None:
+    path = tmp_path / "sample.vb"
+    argument = f"text &{space}Part()"
+    outer = f"Show(value:={space}{argument})"
+    path.write_bytes(
+        (
+            'Module App\n Function Part() As String\n  Return "x"\n End Function\n'
+            " Sub Show(value As String)\n End Sub\n Sub Main()\n"
+            f"  Dim text ={space}Part() &{space}Part()\n"
+            f"  text ={space}{argument}\n  text &={space}Part()\n"
+            f"  {outer}\n  Show(text)\n End Sub\nEnd Module\n"
+        ).encode()
+    )
+    graph = parse_file(str(path), "vb")
+    assert not graph.parse_diagnostics
+    sites = QueryEngine.from_graph(graph).call_sites("sample:App.Main")
+    assert [s["syntax"] for s in sites] == ["Part()"] * 4 + [outer, "Part()", "Show(text)"]
+    assert [s["bindings"][0]["target_id"] for s in sites] == ["sample:App.Part"] * 4 + [
+        "sample:App.Show",
+        "sample:App.Part",
+        "sample:App.Show",
+    ]
+    (value,) = sites[4]["arguments"]
+    assert (value["name"], value["expression"]) == ("value", argument)
+    assert value["location"]["end_line"] == sites[5]["location"]["end_line"]
+    assert sites[6]["location"]["start_line"] == sites[5]["location"]["end_line"] + 1
+
+
+@pytest.mark.mutation_fast
+def test_continued_expressions_distinguish_assignment_and_comparison() -> None:
+    raw = (
+        b"Module App\n Sub Run(x As Integer, y As Integer)\n"
+        b"  x =\n   y\n  If x =\n   y Then\n   x +=\n    y\n  End If\n"
+        b" End Sub\nEnd Module\n"
+    )
+    root = VisualBasicParser()._parser.parse(raw).root_node
+    assert not root.has_error
+    pending = [root]
+    expressions = []
+    while pending:
+        node = pending.pop()
+        if node.type in {
+            "assignment_statement",
+            "compound_assignment_statement",
+            "binary_expression",
+        }:
+            expressions.append((node.type, node.text))
+        pending.extend(reversed(node.named_children))
+    assert expressions == [
+        ("assignment_statement", b"x =\n   y\n"),
+        ("binary_expression", b"x =\n   y"),
+        ("compound_assignment_statement", b"x +=\n    y\n"),
+    ]
 
 
 def test_local_arrays_static_primitive_calls_and_colon_calls_keep_main_body(tmp_path: Path) -> None:

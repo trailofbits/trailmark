@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from trailmark.models.constraints import ParameterBinding
 from trailmark.models.nodes import CodeUnit, NodeKind, Parameter
 from trailmark.parsers._common import node_text
+from trailmark.parsers._go_types import go_value_types
 
 if TYPE_CHECKING:
     from tree_sitter import Node
@@ -91,7 +92,6 @@ def _keyword_signature(
         return None
     slots = []
     keyword_only = False
-    decorated = node.parent is not None and node.parent.type == "decorated_definition"
     for parameter in parameters.named_children:
         if parameter.type == "positional_separator":
             slots = [replace(slot, kind="positional_only") for slot in slots]
@@ -103,14 +103,15 @@ def _keyword_signature(
             slot := _parameter_binding(parameter, unit, data, language, keyword_only=keyword_only)
         ) is not None:
             keyword_only = keyword_only or slot.kind == "var_positional"
-            slots.append(_decorated_binding(slot) if decorated else slot)
+            slots.append(slot)
         else:
             return None
-    return (
-        tuple(slots)
-        if tuple(slot.name for slot in slots) == tuple(slot.name for slot in unit.parameters)
-        else None
-    )
+    if tuple(slot.name for slot in slots) != tuple(slot.name for slot in unit.parameters):
+        return None
+    if node.parent is not None and node.parent.type == "decorated_definition":
+        # The separator describes the original function. Its decorator can reorder arguments.
+        return tuple(_decorated_binding(slot) for slot in slots)
+    return tuple(slots)
 
 
 def _c_parameters(node: Node) -> Node | None:
@@ -123,6 +124,12 @@ def _c_parameters(node: Node) -> Node | None:
 def _parameter_nodes(node: Node, language: str) -> list[Node] | None:
     if language == "solidity":
         return [child for child in node.named_children if child.type == "parameter"]
+    if language == "java" and node.type == "compact_constructor_declaration":
+        # The record header declares all the compact constructor's parameters.
+        record = node.parent.parent if node.parent else None
+        if record is None or record.type != "record_declaration" or record.has_error:
+            return None
+        node = record
     container = _c_parameters(node) if language == "c" else node.child_by_field_name("parameters")
     if container is None:
         return None
@@ -147,28 +154,12 @@ def _formal_names(node: Node, rules: BindingRules, language: str) -> tuple[str, 
     return (node_text(name),)
 
 
-def _preserving(parameter: Parameter, language: str) -> bool:
+def _preserving(parameter: Parameter, language: str, go_types: frozenset[str]) -> bool:
     name = parameter.type_ref.name if parameter.type_ref is not None else ""
     if language in {"javascript", "typescript"}:
         return parameter.default is None
     if language == "go":
-        return name in {
-            "bool",
-            "string",
-            "byte",
-            "rune",
-            "int",
-            "int8",
-            "int16",
-            "int32",
-            "int64",
-            "uint",
-            "uint8",
-            "uint16",
-            "uint32",
-            "uint64",
-            "uintptr",
-        }
+        return name in go_types
     if language == "rust":
         return name in {
             "bool",
@@ -228,7 +219,10 @@ def binding_profile(
         names.extend(parsed)
     if tuple(names) != tuple(parameter.name for parameter in unit.parameters):
         return None
+    go_types = go_value_types(node) if language == "go" else frozenset()
     return tuple(
-        ParameterBinding(parameter.name, "positional_only", _preserving(parameter, language))
+        ParameterBinding(
+            parameter.name, "positional_only", _preserving(parameter, language, go_types)
+        )
         for parameter in unit.parameters
     )

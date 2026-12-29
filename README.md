@@ -79,7 +79,8 @@ print(engine.module_cycles())
 
 - [**Explore code**](https://github.com/trailofbits/trailmark/blob/main/docs/python-api.md).
   Query callers, callees, reachability, inheritance, type use,
-  and Solidity storage access. Generate Mermaid diagrams.
+  and Solidity storage access. Inspect the preprocessor conditions around
+  C, C++, and Objective-C calls. Generate Mermaid diagrams.
 - [**Find tangled calls**](https://github.com/trailofbits/trailmark/blob/main/docs/python-api.md#call-structure).
   Run `trailmark analyze --call-structure src` to find mutually recursive
   functions, see which calls create module cycles, and compare cyclomatic
@@ -88,8 +89,8 @@ print(engine.module_cycles())
   Find registered handlers, script entrypoints, and public APIs. Inspect
   their trust levels, source evidence, and unresolved candidates.
 - [**Save and compare analysis**](https://github.com/trailofbits/trailmark/blob/main/docs/cli.md#trailmark-diff).
-  Reload complete snapshots or diff snapshots,
-  directories, and git revisions, including calls, signatures, findings, and entrypoints.
+  Reload complete snapshots or diff snapshots, directories, and git revisions.
+  Compare calls, signatures, parameter bindings, findings, and entrypoints.
 - [**Attach findings**](https://github.com/trailofbits/trailmark/blob/main/docs/augmenting.md).
   Import SARIF or weAudit results, add annotations, and run
   preanalysis for blast radius, privilege boundaries, and coarse taint.
@@ -108,6 +109,8 @@ print(engine.module_cycles())
   Query throws, handlers, and cleanup with source locations.
   Trace exceptions, error returns, diagnostics and termination through callers
   with `error_trace(name)` or `trailmark analyze --error-trace NAME PATH`.
+  Compare failure evidence with `trailmark diff` to see which calls moved
+  into or out of a handler's protected region.
   All built-in frontends report the evidence they can establish. Schema contracts
   and proof obligations have separate outcomes.
 - [**Connect external evidence**](https://github.com/trailofbits/trailmark/blob/main/docs/links.md).

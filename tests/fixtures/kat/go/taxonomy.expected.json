@@ -140,6 +140,33 @@
       "kind": "calls",
       "source": "taxonomy:UseAnimal",
       "target": "proxy.unresolved:d.Bark"
+    },
+    {
+      "attributes": {
+        "type_name": "Animal"
+      },
+      "confidence": "certain",
+      "kind": "type_uses",
+      "source": "taxonomy:NewAnimal",
+      "target": "taxonomy:Animal"
+    },
+    {
+      "attributes": {
+        "type_name": "Dog"
+      },
+      "confidence": "certain",
+      "kind": "type_uses",
+      "source": "taxonomy:NewDog",
+      "target": "taxonomy:Dog"
+    },
+    {
+      "attributes": {
+        "type_name": "Dog"
+      },
+      "confidence": "certain",
+      "kind": "type_uses",
+      "source": "taxonomy:UseAnimal",
+      "target": "taxonomy:Dog"
     }
   ],
   "exception_support": [

@@ -696,7 +696,7 @@ def extract_type_parameters(
 ) -> tuple[TypeParameter, ...]:
     """Best-effort extraction of generic parameter declarations."""
     if field_name is None:
-        raw = _generic_parameter_block(node_text(node))
+        raw = _generic_parameter_block(node)
     else:
         parameters = node.child_by_field_name(field_name)
         raw = node_text(parameters)[1:-1] if parameters is not None else None
@@ -706,72 +706,15 @@ def extract_type_parameters(
     return tuple(param for param in params if param is not None)
 
 
-def _generic_parameter_block(text: str) -> str | None:
-    """Return the first likely generic parameter block from a declaration."""
-    # Each search below needs a literal the text may lack; checking for it first
-    # avoids scanning whole function and class bodies with the regexes.
-    if "template" in text:
-        template = re.search(r"\btemplate\s*<(?P<params>[^<>]*)>", text)
-        if template is not None:
-            return template.group("params")
-
-    header = text.partition("{")[0].partition("=>")[0]
-    if "<" not in header and "[" not in header:
-        return None
-    leading = re.search(r"^\s*(?:[\w@[\]().,\"']+\s+)*<", header)
-    if leading is not None:
-        result = _delimited_block_at(header, leading.end() - 1, "<", ">")
-        if result is not None:
-            return result
-
-    declaration = re.search(
-        r"\b(?:class|interface|struct|enum|trait|protocol|extension|type)"
-        r"\s+[A-Za-z_$][\w$]*\s*(?P<open><|\[)",
-        header,
-    )
-    if declaration is not None:
-        return _block_from_match(header, declaration)
-
-    function = re.search(
-        r"\b(?:def|fn|func|function|fun)\s+[A-Za-z_$][\w$]*\s*(?P<open><|\[)",
-        header,
-    )
-    if function is not None:
-        return _block_from_match(header, function)
-
-    method = re.search(r"\b[A-Za-z_$][\w$]*\s*(?P<open><|\[)\s*[^\]>\n]*[\]>]\s*\(", header)
-    if method is not None:
-        return _block_from_match(header, method)
-
-    arrow = re.search(r"^\s*(?P<open><|\[)", header)
-    if arrow is not None:
-        result = _block_from_match(header, arrow)
-        if result is not None:
-            return result
-    return None
-
-
-def _block_from_match(text: str, match: re.Match[str]) -> str | None:
-    opener = match.group("open")
-    closer = ">" if opener == "<" else "]"
-    return _delimited_block_at(text, match.end("open") - 1, opener, closer)
-
-
-def _delimited_block_at(
-    text: str,
-    start: int,
-    opener: str,
-    closer: str,
-) -> str | None:
-    depth = 0
-    for idx in range(start, len(text)):
-        char = text[idx]
-        if char == opener:
-            depth += 1
-        elif char == closer:
-            depth -= 1
-            if depth == 0:
-                return text[start + 1 : idx]
+def _generic_parameter_block(node: Node) -> str | None:
+    """Read the declaration's own list without scanning the body or nested declarations."""
+    for child in node.named_children:
+        if child.type in {"type_parameters", "type_parameter_list", "template_parameter_list"}:
+            if child.has_error:
+                return None
+            return ", ".join(
+                node_text(item) for item in child.named_children if "comment" not in item.type
+            )
     return None
 
 

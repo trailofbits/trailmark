@@ -7,8 +7,9 @@ from collections.abc import Iterator
 from tree_sitter import Node
 
 from trailmark._paths import lower_suffix
+from trailmark.analysis._csharp_mvc import mvc_actions
 from trailmark.analysis._entrypoint_declarations import DeclarationCache
-from trailmark.analysis._framework_attributes import api_tag, dotnet_handler
+from trailmark.analysis._framework_attributes import api_tag
 from trailmark.models.annotations import EntrypointTag
 from trailmark.models.entrypoints import EntrypointEvidence
 from trailmark.models.graph import CodeGraph
@@ -85,24 +86,6 @@ def _imports(root: Node, namespace: str) -> bool:
         and any(c.text == namespace.encode() for c in _children(node))
         for node in root.named_children
     )
-
-
-def _mvc_public(node: Node, excluded: str) -> bool:
-    modifiers = {node_text(c) for c in node.named_children if c.type == "modifier"}
-    if "public" not in modifiers or modifiers & {"abstract", "static"}:
-        return False
-    for child in node.named_children:
-        if child.type == "type_parameter_list":
-            return False
-        if child.type == "attribute_list":
-            for attribute in child.named_children:
-                name = attribute.child_by_field_name("name")
-                if (
-                    name
-                    and node_text(name).rsplit(".", 1)[-1].removesuffix("Attribute") == excluded
-                ):
-                    return False
-    return True
 
 
 class _Routes:
@@ -240,40 +223,38 @@ class _Routes:
         return methods if all(m.child_by_field_name("body") for m in methods) else []
 
 
-def _mvc_actions(root: Node, routes: _Routes) -> Iterator[Node]:
-    """Recognize conventional actions without inferring a concrete route."""
-    for owner in syntax_nodes(root, frozenset({"class_declaration"})):
-        parent = owner.parent
-        if parent and parent.type == "declaration_list":
-            parent = parent.parent
-        name = owner.child_by_field_name("name")
-        if (
-            not parent
-            or parent.type not in {"compilation_unit", "namespace_declaration"}
-            or not name
-            or not node_text(name).endswith("Controller")
-            or not _mvc_public(owner, "NonController")
-        ):
+def _mvc_conventions(owner: Node, routes: _Routes) -> Iterator[Node]:
+    """Find candidate result types. Both MVC rules check eligibility together."""
+    parent = owner.parent
+    if parent and parent.type == "declaration_list":
+        parent = parent.parent
+    name = owner.child_by_field_name("name")
+    if (
+        not parent
+        or parent.type not in {"compilation_unit", "namespace_declaration"}
+        or not name
+        or not node_text(name).endswith("Controller")
+    ):
+        return
+    bases = next((_children(c) for c in owner.named_children if c.type == "base_list"), [])
+    if not bases or bases[0].type != "identifier":
+        return
+    base = node_text(bases[0])
+    binding = routes.binding(bases[0])
+    if binding and (
+        binding.type != "class_declaration" or base in {"Controller", "ControllerBase"}
+    ):
+        return
+    if base != "ControllerBase" and (
+        not base.endswith("Controller") or base.startswith("I") and base[1:2].isupper()
+    ):
+        return
+    for method in _children(owner.child_by_field_name("body")):
+        if method.type != "method_declaration" or not method.child_by_field_name("body"):
             continue
-        bases = next((_children(c) for c in owner.named_children if c.type == "base_list"), [])
-        if not bases or bases[0].type != "identifier" or routes.binding(bases[0]):
-            continue
-        base = node_text(bases[0])
-        if base != "ControllerBase" and (
-            not base.endswith("Controller") or base.startswith("I") and base[1:2].isupper()
-        ):
-            continue
-        for method in _children(owner.child_by_field_name("body")):
-            if method.type != "method_declaration" or not method.child_by_field_name("body"):
-                continue
-            result = method.child_by_field_name("returns")
-            if (
-                result
-                and result.text == b"IActionResult"
-                and not routes.binding(result)
-                and _mvc_public(method, "NonAction")
-            ):
-                yield method
+        result = method.child_by_field_name("returns")
+        if result and result.text == b"IActionResult" and not routes.binding(result):
+            yield method
 
 
 def detect_minimal_api(
@@ -285,25 +266,28 @@ def detect_minimal_api(
         loc = unit.location
         if lower_suffix(loc.file_path) == ".cs":
             units = files.setdefault(loc.file_path, {})
-            if unit.kind in {NodeKind.FUNCTION, NodeKind.METHOD}:
+            if unit.kind in {NodeKind.FUNCTION, NodeKind.METHOD, NodeKind.CLASS}:
                 units[loc.start_line, loc.start_col] = unit.id
     result: dict[str, EntrypointTag] = {}
+    classes: dict[str, Node] = {}
+    conventions: set[str] = set()
     for path, units in files.items():
         root = declarations.syntax_root(path)
         if root is None:
             continue
         source = root.text or b""
         mvc = b"IActionResult" in source and _imports(root, "Microsoft.AspNetCore.Mvc")
-        if not mvc and b"Map" not in source:
-            continue
-        routes = _Routes(root)
-        if mvc:
-            for action in _mvc_actions(root, routes):
-                row, col = action.start_point
-                key = units.get((row + 1, col))
-                if key and not dotnet_handler(declarations, graph.nodes[key], vb=False):
-                    result[key] = api_tag("ASP.NET Core MVC action (convention)")
-        if b"Map" not in source:
+        routes = _Routes(root) if mvc or b"Map" in source else None
+        for owner in syntax_nodes(root, frozenset({"class_declaration", "record_declaration"})):
+            row, col = owner.start_point
+            if key := units.get((row + 1, col)):
+                classes[key] = owner
+            if mvc and routes:
+                for action in _mvc_conventions(owner, routes):
+                    row, col = action.start_point
+                    if key := units.get((row + 1, col)):
+                        conventions.add(key)
+        if not routes or b"Map" not in source:
             continue
         for call in syntax_nodes(root, frozenset({"invocation_expression"})):
             member = _member(call)
@@ -339,4 +323,4 @@ def detect_minimal_api(
                 )
                 if resolved and key:
                     result[key] = api_tag("ASP.NET Core Minimal API handler")
-    return result
+    return mvc_actions(graph, declarations, classes, conventions) | result

@@ -402,10 +402,7 @@ class QueryEngine:
             {
                 "id": site.id,
                 **asdict(site),
-                "bindings": [
-                    {"target_id": edge.target_id, "confidence": edge.confidence.value}
-                    for edge in self._store.call_site_edges(site.id)
-                ],
+                "bindings": [_call_binding(edge) for edge in self._store.call_site_edges(site.id)],
             }
             for site in self._store.call_sites(node_id)
         ]
@@ -999,6 +996,32 @@ def _exception_event_to_dict(event: ExceptionEvent) -> dict[str, Any]:
     result["kind"] = event.kind.value
     result["confidence"] = event.confidence.value
     return result
+
+
+def _call_binding(edge: CodeEdge) -> dict[str, Any]:
+    """Expose well-formed source guards without requiring them in older graphs."""
+    binding: dict[str, Any] = {"target_id": edge.target_id, "confidence": edge.confidence.value}
+    raw = dict(edge.attributes).get("conditional_guards")
+    if not isinstance(raw, str):
+        return binding
+    try:
+        guards = json.loads(raw)
+    except (ValueError, RecursionError):
+        return binding
+    if (
+        isinstance(guards, list)
+        and guards
+        and all(
+            isinstance(test, dict)
+            and test.keys() == {"expression", "value"}
+            and isinstance(test["expression"], str)
+            and test["expression"].strip()
+            and isinstance(test["value"], bool)
+            for test in guards
+        )
+    ):
+        binding["conditional_guards"] = guards
+    return binding
 
 
 def _edge_to_dict(edge: CodeEdge) -> dict[str, Any]:

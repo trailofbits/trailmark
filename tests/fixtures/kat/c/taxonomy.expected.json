@@ -128,6 +128,51 @@
       "kind": "calls",
       "source": "taxonomy:use_animal",
       "target": "taxonomy:dog_bark"
+    },
+    {
+      "attributes": {
+        "type_name": "Animal"
+      },
+      "confidence": "certain",
+      "kind": "type_uses",
+      "source": "taxonomy:animal_init",
+      "target": "taxonomy:Animal"
+    },
+    {
+      "attributes": {
+        "type_name": "Animal"
+      },
+      "confidence": "certain",
+      "kind": "type_uses",
+      "source": "taxonomy:animal_describe",
+      "target": "taxonomy:Animal"
+    },
+    {
+      "attributes": {
+        "type_name": "Dog"
+      },
+      "confidence": "certain",
+      "kind": "type_uses",
+      "source": "taxonomy:dog_init",
+      "target": "taxonomy:Dog"
+    },
+    {
+      "attributes": {
+        "type_name": "Dog"
+      },
+      "confidence": "certain",
+      "kind": "type_uses",
+      "source": "taxonomy:dog_bark",
+      "target": "taxonomy:Dog"
+    },
+    {
+      "attributes": {
+        "type_name": "Dog"
+      },
+      "confidence": "certain",
+      "kind": "type_uses",
+      "source": "taxonomy:use_animal",
+      "target": "taxonomy:Dog"
     }
   ],
   "exception_support": [

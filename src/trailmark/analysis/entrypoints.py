@@ -24,9 +24,14 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from trailmark._erlang_atoms import erlang_atom
 from trailmark._path_glob import compile_path_glob
 from trailmark._paths import lower_suffix
-from trailmark.analysis._ecmascript_routes import detect_ecmascript_routes
+from trailmark.analysis._contract_hooks import record_contract_hooks
+from trailmark.analysis._csharp_initializers import record_csharp_initializers
+from trailmark.analysis._dart_frog import is_dart_frog_handler
+from trailmark.analysis._dart_pragmas import DartPragmas
+from trailmark.analysis._ecmascript_routes import NestBindings, record_ecmascript_entrypoints
 from trailmark.analysis._entrypoint_declarations import HTTP_EXPORT_NAMES, DeclarationCache
 from trailmark.analysis._framework_attributes import (
     KtorBindings,
@@ -36,13 +41,22 @@ from trailmark.analysis._framework_attributes import (
     ktor_route,
 )
 from trailmark.analysis._go_rust_routes import detect_go_rust_entrypoints
+from trailmark.analysis._haskell_handlers import haskell_handlers
+from trailmark.analysis._java_servlets import servlet_callbacks
+from trailmark.analysis._love import love_callbacks
 from trailmark.analysis._minimal_api import detect_minimal_api
+from trailmark.analysis._module_hooks import record_module_hooks
 from trailmark.analysis._native_callbacks import detect_native_callbacks
 from trailmark.analysis._python_decorators import DecoratorFact, python_decorators
+from trailmark.analysis._python_grpc import grpc_services, is_grpc_method
 from trailmark.analysis._python_php_entrypoints import detect_python_php_entrypoints
+from trailmark.analysis._rust_startup import has_async_main_attribute
 from trailmark.analysis._script_handlers import detect_script_handlers
+from trailmark.analysis._script_hooks import SCRIPT_HOOK_SUFFIXES, record_script_hooks
+from trailmark.analysis._sql_triggers import record_sql_triggers
 from trailmark.analysis._startup import is_main, is_script_entry, selected_mains
 from trailmark.analysis._swift_handlers import detect_swift_handlers
+from trailmark.analysis.entrypoint_candidates import record_native_initializers
 from trailmark.models._parsing import CDeclarationIndex
 from trailmark.models.annotations import (
     AssetValue,
@@ -57,6 +71,7 @@ from trailmark.models.nodes import CodeUnit, NodeKind, NodeOrigin, SourceLocatio
 from trailmark.parsers._common import node_text
 
 OVERRIDE_FILE = ".trailmark/entrypoints.toml"
+_SERVLET_TAG = api_tag("HttpServlet method")
 
 # Existing HTTP method conventions are applied to lexical binding evidence.
 _PY_HTTP_METHODS = frozenset(
@@ -89,9 +104,6 @@ _RS_HTTP_ATTR = re.compile(
     r"(?:get|post|put|delete|patch|head|options|connect|trace|route)\s*\(",
 )
 
-# Rust #[tokio::main] / #[async_std::main] / #[actix_web::main]
-_RS_ASYNC_MAIN_ATTR = re.compile(r"^\s*#\[\s*\w+\s*::\s*main\s*(?:\(|\])")
-
 # Rust FFI export: #[no_mangle] or `pub extern "C" fn`
 _RS_NO_MANGLE = re.compile(
     r"^\s*#\[\s*(?:unsafe\s*\(\s*)?(?:no_mangle|export_name\s*=\s*"
@@ -99,32 +111,21 @@ _RS_NO_MANGLE = re.compile(
 )
 _RS_EXTERN_C_FN = re.compile(r"\bpub\s+(?:unsafe\s+)?extern\s+\"C\"\s+fn\b")
 
-# NestJS HTTP, server-sent event and WebSocket handlers receive client traffic.
-_JS_NEST_DECORATOR = re.compile(
-    r"^\s*@\s*(Get|Post|Put|Delete|Patch|Options|Head|All|Sse|SubscribeMessage)\s*\(",
-)
-_JS_NEST_MESSAGE = re.compile(r"^\s*@\s*(MessagePattern|EventPattern)\s*\(")
-
-# PHP — Symfony Route attribute (PHP 8+)
-_PHP_ROUTE_ATTR = re.compile(
-    r"^\s*#\[\s*(?:\\?Symfony\\Component\\Routing\\(?:Attribute|Annotation)\\)?Route\s*\("
-)
-
-# PHP — Old-style annotation comments: @Route("/path")
-_PHP_ROUTE_ANNOTATION = re.compile(r"^\s*\*\s*@Route\s*\(")
 
 # Cairo/StarkNet attributes
 _CAIRO_CONTRACT_ATTR = re.compile(
     r"^\s*#\[\s*(external|view|l1_handler|constructor)\b",
 )
 
-_YESOD_HANDLER = re.compile(r"(?:get|post|put|patch|delete|head|options)[A-Z]\w*R")
-
 
 # Objective-C — AppDelegate lifecycle selectors on UIApplicationDelegate
 _OBJC_APP_DELEGATE_SELECTORS = frozenset(
     {
+        "application:willFinishLaunchingWithOptions:",
         "application:didFinishLaunchingWithOptions:",
+        "application:didRegisterForRemoteNotificationsWithDeviceToken:",
+        "application:didFailToRegisterForRemoteNotificationsWithError:",
+        "application:configurationForConnectingSceneSession:options:",
         "application:openURL:options:",
         "application:continueUserActivity:restorationHandler:",
         "application:performFetchWithCompletionHandler:",
@@ -132,13 +133,6 @@ _OBJC_APP_DELEGATE_SELECTORS = frozenset(
         "application:didReceiveRemoteNotification:fetchCompletionHandler:",
         "application:performActionForShortcutItem:completionHandler:",
     }
-)
-
-# Dart — `@pragma('vm:entry-point')` marks native-callable functions,
-# often FFI or platform-channel callback targets. These are attacker-
-# reachable from the host platform.
-_DART_VM_ENTRY_POINT = re.compile(
-    r"^\s*@\s*pragma\s*\(\s*['\"]vm:entry-point['\"]\s*(?!,\s*false\b)(?=[,)])",
 )
 
 # C / C++ — explicit library export markers on the signature line.
@@ -181,10 +175,9 @@ def detect_entrypoints(graph: CodeGraph, root_path: str) -> dict[str, Entrypoint
     #   4. Override file — hand-curated, authoritative.
     cache = _SourceCache(graph.language, graph._parse_state.c_declarations)  # noqa: SLF001
     detected: dict[str, EntrypointTag] = {}
-    for tags, rule in (
-        (_detect_main_functions(graph, cache.declarations), "main_name"),
-        (_detect_framework_entrypoints(graph, cache), "source_pattern"),
-    ):
+    mains = _detect_main_functions(graph, cache.declarations)
+    frameworks = _detect_framework_entrypoints(graph, cache, mains)
+    for tags, rule in ((mains, "main_name"), (frameworks, "source_pattern")):
         detected.update(tags)
         for node_id, tag in tags.items():
             graph.add_entrypoint_evidence(_tag_evidence(graph.nodes[node_id], tag, rule))
@@ -202,7 +195,9 @@ def detect_entrypoints(graph: CodeGraph, root_path: str) -> dict[str, Entrypoint
 def _tag_evidence(unit: CodeUnit, tag: EntrypointTag, rule: str) -> EntrypointEvidence:
     """Keep launch assumptions distinct from framework registration evidence."""
     unresolved = ["runtime_activation"]
-    if rule == "main_name" and unit.name == "<top-level>":
+    if tag == _SERVLET_TAG and unit.name == "doPatch":
+        unresolved.append("servlet_version")
+    elif rule == "main_name" and unit.name == "<top-level>":
         rule = "csharp.top_level"
         unresolved.append("project_membership")
     elif rule == "main_name" and lower_suffix(unit.location.file_path) == ".java":
@@ -276,9 +271,9 @@ def _configuration_scopes(graph: CodeGraph, root_path: str) -> list[tuple[CodeGr
 
 
 def _detect_framework_entrypoints(
-    graph: CodeGraph, cache: _SourceCache
+    graph: CodeGraph, cache: _SourceCache, mains: dict[str, EntrypointTag]
 ) -> dict[str, EntrypointTag]:
-    """Scan source files for framework-specific entrypoint markers.
+    """Find framework markers and narrow startup candidates before recording evidence.
 
     Covers Python web/task/CLI decorators, Rust handler/FFI attributes,
     and Solidity visibility. Dispatch uses the source extension; shared C and
@@ -291,10 +286,18 @@ def _detect_framework_entrypoints(
     # Use file extensions even for mixed-language and manually merged graphs.
     paths = {u.location.file_path for u in graph.nodes.values()}
     extensions = {lower_suffix(path) for path in paths}
+    if ".sql" in extensions:
+        record_sql_triggers(graph)
+    if ".java" in extensions:
+        cache.servlets = servlet_callbacks(graph, cache.declarations)
+    if extensions & {".cs", ".vb"}:
+        cache.declarations.dotnet.collect(graph)
     if extensions & {".kt", ".kts"}:
         cache.ktor = KtorBindings(
             cache.declarations, {p for p in paths if lower_suffix(p) in {".kt", ".kts"}}
         )
+    if ".py" in extensions:
+        cache.grpc_services = grpc_services(graph, cache.declarations)
     result = (
         detect_python_php_entrypoints(
             graph, cache.declarations, cache.bases, cache._python_decorators
@@ -309,24 +312,32 @@ def _detect_framework_entrypoints(
         if not path:
             continue
 
+        if graph._parse_state.native_initializers:
+            record_native_initializers(graph, unit)
         tag = _detect_for_unit(cache, unit, path, graph)
         if tag is not None:
             result[node_id] = tag
         if lower_suffix(path) in {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}:
             _record_module_exports(graph, unit, cache)
     if extensions & {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}:
-        result.update(detect_ecmascript_routes(graph, cache.declarations))
+        record_ecmascript_entrypoints(graph, cache.declarations, result)
     if extensions & {".go", ".rs"}:
         result.update(detect_go_rust_entrypoints(graph, cache.declarations))
+    if extensions & {".go", ".erl"}:
+        record_module_hooks(graph, cache.declarations, cache.owners)
     if extensions & {".c", ".cpp", ".cc", ".cxx"}:
         result.update(detect_native_callbacks(graph, cache.declarations))
     if ".cs" in extensions:
+        record_csharp_initializers(graph, cache.declarations, cache.owners, cache.bases)
         result.update(detect_minimal_api(graph, cache.declarations))
     if ".swift" in extensions:
-        result.update(detect_swift_handlers(graph, cache.declarations))
+        result.update(detect_swift_handlers(graph, cache.declarations, cache.owners, mains))
     if extensions & {".jl", ".r", ".pl", ".pm", ".ps1", ".psm1"}:
         result.update(detect_script_handlers(graph, cache.declarations))
+    if extensions & SCRIPT_HOOK_SUFFIXES:
+        record_script_hooks(graph, cache.declarations)
     _annotate_overridden_solidity_entrypoints(graph, result)
+    record_contract_hooks(graph)
     _record_python_decorators(graph, cache)
     return result
 
@@ -448,11 +459,13 @@ def _detect_for_unit(
             return None
         return jvm_handler(cache.declarations, unit, kotlin=True)
     if extension == ".java":
-        return _detect_java(
-            cache, unit, path, servlet_callback=_java_servlet_callback(graph, unit, cache)
-        )
+        if tag := jvm_handler(cache.declarations, unit, kotlin=False):
+            return tag
+        return _SERVLET_TAG if unit.id in cache.servlets else None
     if extension == ".h" and unit.kind == NodeKind.METHOD:
         return _detect_objc(unit)
+    if extension == ".dart":
+        return _detect_dart(cache, unit, path) or cache.dart_pragmas.callback(graph, unit)
     if extension == ".zig" and dict(unit.attributes).get("zig_export"):
         return api_tag("Zig exported function")
     if (
@@ -461,31 +474,7 @@ def _detect_for_unit(
         and _unit_attr(unit, "lean_declaration") in {"def", "opaque", "abbrev"}
     ):
         return api_tag("Lean exported function")
-    if (
-        extension == ".lua"
-        and Path(path).name == "main.lua"
-        and unit.kind == NodeKind.METHOD
-        and unit.id.endswith(f":love.{unit.name}")
-        and unit.name
-        in {
-            "load",
-            "run",
-            "update",
-            "draw",
-            "quit",
-            "resize",
-            "focus",
-            "keypressed",
-            "keyreleased",
-            "textinput",
-            "mousepressed",
-            "mousereleased",
-            "touchpressed",
-            "gamepadpressed",
-            "filedropped",
-            "directorydropped",
-        }
-    ):
+    if extension == ".lua" and Path(path).name == "main.lua" and cache.love_callback(unit):
         return api_tag("LÖVE application callback")
     if extension == ".ak" and _unit_attr(unit, "aiken_handler"):
         return api_tag("Aiken validator handler")
@@ -554,7 +543,7 @@ def _detect_python(
             if base in seen:
                 continue
             seen.add(base)
-            if tag := _python_handler_method(unit, base):
+            if tag := _python_handler_method(unit, base, cache):
                 return tag
             pending.extend(cache.bases.get(base, ()))
     if (
@@ -567,7 +556,7 @@ def _detect_python(
     return None
 
 
-def _python_handler_method(unit: CodeUnit, base: str) -> EntrypointTag | None:
+def _python_handler_method(unit: CodeUnit, base: str, cache: _SourceCache) -> EntrypointTag | None:
     """Use the parser's resolved base, so aliases work and local lookalikes do not."""
     if unit.name in _PY_HTTP_VERBS:
         if base.startswith(("django.views.", "rest_framework.")) and base.endswith("View"):
@@ -584,12 +573,7 @@ def _python_handler_method(unit: CodeUnit, base: str) -> EntrypointTag | None:
         and unit.name in {"list", "create", "retrieve", "update", "partial_update", "destroy"}
     ):
         return api_tag("Django REST Framework viewset action")
-    if (
-        re.search(r"_pb2_grpc[.:]\w+Servicer$", base)
-        and unit.name[:1].isupper()
-        and len(unit.parameters) == 2
-        and unit.parameters[-1].name in {"context", "_context", "unused_context", "ctx"}
-    ):
+    if is_grpc_method(unit, base, cache.grpc_services, cache.declarations):
         return api_tag("gRPC servicer method")
     return None
 
@@ -617,13 +601,17 @@ def _detect_rust(
                 description="Rust FFI export (#[no_mangle])",
                 asset_value=AssetValue.HIGH,
             )
-        if _RS_ASYNC_MAIN_ATTR.match(line) and is_main(unit, cache.declarations):
-            return EntrypointTag(
-                kind=EntrypointKind.USER_INPUT,
-                trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-                description="Rust async main (tokio/actix/async-std)",
-                asset_value=AssetValue.HIGH,
-            )
+    if (
+        decorators
+        and is_main(unit, cache.declarations)
+        and has_async_main_attribute(cache.declarations.declaration(unit))
+    ):
+        return EntrypointTag(
+            kind=EntrypointKind.USER_INPUT,
+            trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
+            description="Rust async main (tokio/actix/async-std)",
+            asset_value=AssetValue.HIGH,
+        )
     if signature and _RS_EXTERN_C_FN.search(signature):
         return EntrypointTag(
             kind=EntrypointKind.API,
@@ -737,27 +725,31 @@ def _detect_js_ts(
             asset_value=AssetValue.HIGH,
         )
 
-    # NestJS decorators on methods.
     if unit.kind != NodeKind.METHOD:
         return None
-    for line in cache.declarations.decorators(unit):
-        if match := _JS_NEST_DECORATOR.match(line):
-            return EntrypointTag(
-                kind=EntrypointKind.API,
-                trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-                description=(
-                    "NestJS WebSocket handler"
-                    if match.group(1) == "SubscribeMessage"
-                    else "NestJS controller method"
-                ),
-                asset_value=AssetValue.HIGH,
-            )
-        if _JS_NEST_MESSAGE.match(line):
+    markers = cache.declarations.decorators(unit)
+    if not markers:
+        return None
+    method = cache.declarations.declaration(unit)
+    root = cache.declarations.syntax_root(path)
+    if method is None or root is None:
+        return None
+    if path not in cache.nest:
+        cache.nest[path] = NestBindings(root)
+    for marker in markers:
+        name = cache.nest[path].resolve(method, marker)
+        if name in {"MessagePattern", "EventPattern"}:
             return EntrypointTag(
                 kind=EntrypointKind.THIRD_PARTY,
                 trust_level=TrustLevel.SEMI_TRUSTED_EXTERNAL,
                 description="NestJS microservice message handler",
                 asset_value=AssetValue.MEDIUM,
+            )
+        if name is not None:
+            return api_tag(
+                "NestJS WebSocket handler"
+                if name == "SubscribeMessage"
+                else "NestJS controller method"
             )
     return None
 
@@ -782,85 +774,6 @@ def _detect_file_route(exported_names: set[str], path: str) -> EntrypointTag | N
             description="Exported handler in API directory (convention)",
             asset_value=AssetValue.HIGH,
         )
-    return None
-
-
-def _java_servlet_callback(graph: CodeGraph, unit: CodeUnit, cache: _SourceCache) -> bool:
-    if (
-        unit.kind != NodeKind.METHOD
-        or dict(unit.attributes).get("java_static")
-        or dict(unit.attributes).get("java_private")
-        or len(unit.parameters) != 2
-        or unit.return_type is None
-        or unit.return_type.name != "void"
-    ):
-        return False
-    types = [
-        p.type_ref.name.rsplit(".", 1)[-1] if p.type_ref is not None else ""
-        for p in unit.parameters
-    ]
-    if types != ["HttpServletRequest", "HttpServletResponse"]:
-        return False
-    pending = [cache.owners.get(unit.id, "")]
-    seen = set()
-    while pending:
-        owner = pending.pop()
-        if owner in seen:
-            continue
-        seen.add(owner)
-        declaration = graph.nodes.get(owner)
-        if (
-            declaration is not None
-            and dict(declaration.attributes).get("java_servlet_base") is True
-        ):
-            return True
-        pending.extend(cache.bases.get(owner, ()))
-    return False
-
-
-def _detect_java(
-    cache: _SourceCache,
-    unit: CodeUnit,
-    path: str,
-    *,
-    servlet_callback: bool = False,
-) -> EntrypointTag | None:
-    if tag := jvm_handler(cache.declarations, unit, kotlin=False):
-        return tag
-    # Servlet convention: method names doGet/doPost/... on an HttpServlet.
-    if servlet_callback and unit.name in {
-        "doGet",
-        "doPost",
-        "doPut",
-        "doDelete",
-        "doHead",
-        "doOptions",
-        "doTrace",
-        "service",
-    }:
-        return EntrypointTag(
-            kind=EntrypointKind.API,
-            trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-            description="HttpServlet method",
-            asset_value=AssetValue.HIGH,
-        )
-    return None
-
-
-def _detect_php(
-    cache: _SourceCache,
-    unit: CodeUnit,
-    path: str,
-) -> EntrypointTag | None:
-    decorators = cache.declarations.decorators(unit)
-    for line in decorators:
-        if _PHP_ROUTE_ATTR.match(line) or _PHP_ROUTE_ANNOTATION.match(line):
-            return EntrypointTag(
-                kind=EntrypointKind.API,
-                trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-                description="Symfony Route attribute",
-                asset_value=AssetValue.HIGH,
-            )
     return None
 
 
@@ -942,11 +855,7 @@ def _detect_haskell(
             description="Haskell main",
             asset_value=AssetValue.HIGH,
         )
-    if _YESOD_HANDLER.fullmatch(unit.name) or (
-        unit.return_type and "Server" in unit.return_type.name
-    ):
-        return cache.haskell_handler(unit)
-    return None
+    return cache.haskell_handler(unit)
 
 
 def _detect_erlang(
@@ -980,7 +889,9 @@ def _detect_erlang(
     return EntrypointTag(
         kind=EntrypointKind.API,
         trust_level=TrustLevel.SEMI_TRUSTED_EXTERNAL,
-        description="Erlang -export declaration",
+        description="Erlang -compile(export_all)"
+        if attributes.get("erlang_export_all")
+        else "Erlang -export declaration",
         asset_value=AssetValue.MEDIUM,
     )
 
@@ -990,7 +901,7 @@ def _detect_swift(
     unit: CodeUnit,
     path: str,
 ) -> EntrypointTag | None:
-    """Detect an explicit type main method declared inside a Swift @main type."""
+    """Detect instance delegate callbacks and explicit Swift type main methods."""
     if unit.kind == NodeKind.METHOD and unit.parameters:
         first = unit.parameters[0].type_ref
         if (
@@ -998,13 +909,13 @@ def _detect_swift(
             and (
                 (
                     unit.name in {"applicationDidFinishLaunching", "applicationWillFinishLaunching"}
-                    and first.name == "Notification"
-                    and cache.declarations.swift_labels(unit) == ("_",)
+                    and first.name in {"Notification", "Foundation.Notification"}
+                    and cache.declarations.swift_delegate_labels(unit) == ("_",)
                 )
                 or (
                     unit.name == "application"
-                    and first.name == "NSApplication"
-                    and cache.declarations.swift_labels(unit)
+                    and first.name in {"NSApplication", "AppKit.NSApplication"}
+                    and cache.declarations.swift_delegate_labels(unit)
                     in {("_", "openFile"), ("_", "openFiles"), ("_", "open")}
                 )
             )
@@ -1014,11 +925,13 @@ def _detect_swift(
         if (
             first
             and unit.name == "application"
-            and first.name == "UIApplication"
-            and cache.declarations.swift_labels(unit)
+            and first.name in {"UIApplication", "UIKit.UIApplication"}
+            and cache.declarations.swift_delegate_labels(unit)
             in {
                 ("_", "open", "options"),
+                ("_", "willFinishLaunchingWithOptions"),
                 ("_", "didFinishLaunchingWithOptions"),
+                ("_", "performFetchWithCompletionHandler"),
                 ("_", "didRegisterForRemoteNotificationsWithDeviceToken"),
                 ("_", "didFailToRegisterForRemoteNotificationsWithError"),
                 ("_", "configurationForConnecting", "options"),
@@ -1032,8 +945,8 @@ def _detect_swift(
         if (
             first
             and unit.name == "scene"
-            and first.name == "UIScene"
-            and cache.declarations.swift_labels(unit)
+            and first.name in {"UIScene", "UIKit.UIScene"}
+            and cache.declarations.swift_delegate_labels(unit)
             in {
                 ("_", "openURLContexts"),
                 ("_", "continue"),
@@ -1051,40 +964,54 @@ def _detect_swift(
     return None
 
 
+def _active_job_base(cache: _SourceCache, owner: str) -> bool:
+    """Follow a unique inspected hierarchy to a conventional Rails base."""
+    seen: set[str] = set()
+    while owner not in seen:
+        seen.add(owner)
+        bases = set(cache.bases.get(owner, ()))
+        if len(bases) != 1:
+            return False
+        owner = bases.pop()
+        if owner not in cache.owners:
+            # Preserve Ruby's explicit top-level qualifier without accepting a
+            # suffix match on an unrelated namespace such as Other::ApplicationJob.
+            name = owner.partition(":")[2].removeprefix("::")
+            return name in {"ApplicationJob", "ActiveJob::Base"}
+    return False
+
+
 def _detect_ruby(
     cache: _SourceCache,
     unit: CodeUnit,
     path: str,
 ) -> EntrypointTag | None:
-    """Match Sinatra blocks and public instance callbacks."""
+    """Match Sinatra blocks and the dispatch rules of instance callbacks."""
     attributes = dict(unit.attributes)
     if attributes.get("ruby_sinatra_verb"):
         return api_tag("Sinatra route block")
-    if (
-        unit.kind != NodeKind.METHOD
-        or attributes.get("ruby_receiver") != "instance"
-        or attributes.get("ruby_visibility") != "public"
-    ):
+    if unit.kind != NodeKind.METHOD or attributes.get("ruby_receiver") != "instance":
         return None
-    if attributes.get("ruby_controller") is True and unit.name != "initialize":
-        return api_tag("Rails controller action")
-    if unit.name == "call" and len(unit.parameters) == 1 and unit.parameters[0].name == "env":
-        return api_tag("Rack call(env) handler")
-    if unit.name == "perform":
-        owner = cache.owners.get(unit.id, "")
-        active_job = any(
-            base.endswith((":ApplicationJob", ":ActiveJob::Base"))
-            for base in cache.bases.get(owner, [])
+    visibility = attributes.get("ruby_visibility")
+    if visibility == "public":
+        if attributes.get("ruby_controller") is True and unit.name != "initialize":
+            return api_tag("Rails controller action")
+        if unit.name == "call" and len(unit.parameters) == 1 and unit.parameters[0].name == "env":
+            return api_tag("Rack call(env) handler")
+    if unit.name != "perform" or visibility not in {"public", "protected", "private"}:
+        return None
+    # Active Job invokes perform on implicit self. Sidekiq's processor calls
+    # instance.perform from outside the job and needs a public method.
+    active_job = _active_job_base(cache, cache.owners.get(unit.id, ""))
+    if active_job or (visibility == "public" and attributes.get("ruby_worker") is True):
+        return EntrypointTag(
+            kind=EntrypointKind.THIRD_PARTY,
+            trust_level=TrustLevel.SEMI_TRUSTED_EXTERNAL,
+            description="Rails Active Job perform method"
+            if active_job
+            else "Sidekiq worker perform method",
+            asset_value=AssetValue.MEDIUM,
         )
-        if attributes.get("ruby_worker") is True or active_job:
-            return EntrypointTag(
-                kind=EntrypointKind.THIRD_PARTY,
-                trust_level=TrustLevel.SEMI_TRUSTED_EXTERNAL,
-                description="Rails Active Job perform method"
-                if active_job
-                else "Sidekiq worker perform method",
-                asset_value=AssetValue.MEDIUM,
-            )
     return None
 
 
@@ -1118,34 +1045,9 @@ def _detect_dart(
     unit: CodeUnit,
     path: str,
 ) -> EntrypointTag | None:
-    """Detect Dart entrypoints.
-
-    Today covers ``@pragma('vm:entry-point')``, the explicit Dart marker
-    for functions invoked from native code (FFI callbacks, platform-
-    channel handlers, deferred loading targets). Flutter lifecycle
-    methods on ``StatefulWidget`` / ``StatelessWidget`` (``build``,
-    ``initState``, ``dispose``) are not flagged here because they
-    execute in-process and aren't directly attacker-reachable —
-    add them via the override file if you want them surfaced.
-    """
-    if (
-        unit.kind == NodeKind.FUNCTION
-        and unit.name == "onRequest"
-        and "routes" in Path(path).parts
-        and unit.parameters
-        and unit.parameters[0].type_ref is not None
-        and unit.parameters[0].type_ref.name == "RequestContext"
-    ):
+    """Detect Dart Frog routes. Flutter lifecycle methods need independent evidence."""
+    if is_dart_frog_handler(cache.declarations, unit, path):
         return api_tag("Dart Frog request handler")
-    decorators = cache.declarations.decorators(unit)
-    for line in decorators:
-        if _DART_VM_ENTRY_POINT.match(line):
-            return EntrypointTag(
-                kind=EntrypointKind.API,
-                trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-                description="Dart @pragma('vm:entry-point') native callback",
-                asset_value=AssetValue.HIGH,
-            )
     return None
 
 
@@ -1182,9 +1084,12 @@ def _detect_tact(unit: CodeUnit) -> EntrypointTag | None:
 
 
 def _detect_func(unit: CodeUnit) -> EntrypointTag | None:
-    if unit.name in {"recv_internal", "recv_external", "run_ticktock"} or "func_method_id" in dict(
-        unit.attributes
-    ):
+    if unit.name in {
+        "main",
+        "recv_internal",
+        "recv_external",
+        "run_ticktock",
+    } or "func_method_id" in dict(unit.attributes):
         return EntrypointTag(
             kind=EntrypointKind.API,
             trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
@@ -1280,14 +1185,13 @@ def _unit_attr(unit: CodeUnit, key: str) -> str | None:
 
 
 def _detect_objc(unit: CodeUnit) -> EntrypointTag | None:
-    """Detect Objective-C entrypoints by AppDelegate selectors.
-
-    AppDelegate protocol selectors are high-value attack surface —
-    ``application:openURL:options:`` handles deep-link invocations and
-    ``application:didFinishLaunchingWithOptions:`` is the first code
-    reached after launch. Their signatures are stable enough that a
-    name match is sufficient.
-    """
+    """Detect Apple delegate callbacks by their Objective-C instance selectors."""
+    # The Objective-C frontend reserves the + prefix for class dispatch.
+    if unit.id.rpartition(".")[2].startswith("+"):
+        return None
+    # Protocol requirements describe selectors without supplying a callable body.
+    if dict(unit.attributes).get("executable") is False:
+        return None
     if unit.name in {
         "applicationDidFinishLaunching:",
         "applicationWillFinishLaunching:",
@@ -1322,11 +1226,23 @@ class _SourceCache:
     ) -> None:
         self.owners: dict[str, str] = {}
         self.bases: dict[str, list[str]] = {}
+        self.servlets: set[str] = set()
         self.ktor: KtorBindings | None = None
-        self._haskell: dict[str, tuple[set[str], bool]] = {}
+        self.nest: dict[str, NestBindings] = {}
+        self._love: dict[str, dict[SourceLocation, str]] = {}
+        self._haskell: dict[str, dict[str, str]] = {}
         self._behaviours: dict[str, set[str]] = {}
         self._python_decorators: dict[str, list[DecoratorFact]] = {}
+        self.grpc_services: dict[str, set[str]] = {}
         self.declarations = DeclarationCache(language, prepared)
+        self.dart_pragmas = DartPragmas(self.declarations)
+
+    def love_callback(self, unit: CodeUnit) -> bool:
+        path = unit.location.file_path
+        if path not in self._love:
+            self._love[path] = love_callbacks(self.declarations.syntax_root(path), path)
+        name = self._love[path].get(unit.location)
+        return name is not None and unit.id.rpartition(":")[2].partition("@")[0] == name
 
     def python_decorators(self, path: str) -> list[DecoratorFact]:
         if path not in self._python_decorators:
@@ -1340,7 +1256,7 @@ class _SourceCache:
             root = self.declarations.syntax_root(path)
             self._behaviours[path] = (
                 {
-                    node_text(name)
+                    erlang_atom(node_text(name))
                     for form in root.named_children
                     if form.type == "behaviour_attribute"
                     if (name := form.child_by_field_name("name")) is not None
@@ -1354,36 +1270,9 @@ class _SourceCache:
         path = unit.location.file_path
         if path not in self._haskell:
             root = self.declarations.syntax_root(path)
-            if root is None:
-                return None
-            modules = {
-                node_text(module).partition(".")[0]
-                for imports in root.named_children
-                if imports.type == "imports"
-                for item in imports.named_children
-                if item.type == "import"
-                if (module := item.child_by_field_name("module")) is not None
-            }
-            # Scaffolded Yesod applications re-export the framework from Import.
-            handler_module = any(
-                header.type == "header"
-                and (module := header.child_by_field_name("module")) is not None
-                and node_text(module).startswith("Handler.")
-                for header in root.named_children
-            )
-            self._haskell[path] = modules, handler_module and "Import" in modules
-        modules, prelude = self._haskell[path]
-        result = unit.return_type.name if unit.return_type else ""
-        if _YESOD_HANDLER.fullmatch(unit.name) and (
-            "Yesod" in modules or (prelude and result.startswith("Handler "))
-        ):
-            return api_tag("Yesod route handler")
-        # Quantified signatures can retain the entire arrow chain.
-        if "Servant" in modules and re.match(
-            r"(?:Servant\.)?ServerT?\s", result.rsplit("->", 1)[-1].strip()
-        ):
-            return api_tag("Servant server declaration")
-        return None
+            self._haskell[path] = haskell_handlers(root) if root else {}
+        description = self._haskell[path].get(unit.name)
+        return api_tag(description) if description else None
 
 
 def _find_repo_root(start: Path) -> Path:
@@ -1743,14 +1632,12 @@ _SOURCE_DETECTORS = {
         ((".rs",), _detect_rust),
         ((".sol",), _detect_solidity),
         ((".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"), _detect_js_ts),
-        ((".php", ".phtml"), _detect_php),
         ((".cairo",), _detect_cairo),
         ((".circom",), _detect_circom),
         ((".masm",), _detect_masm),
         ((".hs",), _detect_haskell),
         ((".erl",), _detect_erlang),
         ((".swift",), _detect_swift),
-        ((".dart",), _detect_dart),
         ((".move",), _detect_move),
         ((".sw",), _detect_sway),
         ((".proto",), _detect_proto),

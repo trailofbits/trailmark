@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 
 from tree_sitter import Node, Parser
@@ -29,6 +30,7 @@ from trailmark.parsers._simple import (
     first_child_type,
     named_children,
 )
+from trailmark.parsers.func._catches import parse_with_wildcard_catches, restore_headers
 
 _EXTENSIONS = (".fc", ".func")
 _BRANCH_TYPES = frozenset({"if_statement"})
@@ -48,11 +50,20 @@ class FuncParser:
     @binding_scope
     def parse_file(self, file_path: str) -> CodeGraph:
         source = Path(file_path).read_bytes()
-        tree = self._parser.parse(source)
-        graph = CodeGraph(language="func", root_path=file_path)
+        tree, headers = parse_with_wildcard_catches(self._parser, source)
+        graph = CodeGraph(
+            language="func",
+            root_path=file_path,
+            source_digests={file_path: sha256(source).hexdigest()},
+        )
+        # FunC has no user-declared nominal types. Its atomic and polymorphic
+        # type names cannot designate a type in a different source language.
+        graph._parse_state.resolved_type_files.add(file_path)
         module_id = module_id_from_path(file_path)
         _visit_root(tree.root_node, file_path, module_id, graph)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
+        if headers:
+            restore_headers(graph, headers)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:

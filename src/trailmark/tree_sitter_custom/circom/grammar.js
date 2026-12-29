@@ -121,6 +121,7 @@ module.exports = grammar({
     //  -- [ Definition ] --
     _definition: $ => choice(
       $.function_definition,
+      $.bus_definition,
       $.template_definition,
       $.main_component_definition
     ),
@@ -142,6 +143,13 @@ module.exports = grammar({
       '{',
           repeat($._statement),
       '}',
+    ),
+
+    bus_definition: $ => seq(
+      'bus',
+      field('name', $.identifier),
+      optional($.parameter_list),
+      field('body', $.template_body)
     ),
 
     function_definition: $ => seq(
@@ -193,6 +201,7 @@ module.exports = grammar({
       $.while_statement,
       $.expression_statement,
       $.signal_declaration_statement,
+      $.bus_declaration_statement,
       $.variable_declaration_statement,
       $.component_declaration_statement,
     ),
@@ -222,8 +231,26 @@ module.exports = grammar({
     ),
 
     signal_declaration_statement: $ => seq(
-      'signal',
-      optional($.signal_visibility),
+      choice(
+        seq('signal', optional($.signal_visibility)),
+        seq($.signal_visibility, 'signal')
+      ),
+      optional($.signal_tags),
+      commaSep1($._signal_declaration),
+      $._semicolon
+    ),
+
+    // A bus type may have arguments, but its head is not a function call.
+    bus_type: $ => seq(
+      field('name', $.identifier),
+      optional(seq('(', optional($.argument_list), ')'))
+    ),
+
+    bus_declaration_statement: $ => seq(
+      choice(
+        seq(field('type', $.bus_type), optional($.signal_visibility)),
+        seq($.signal_visibility, field('type', $.bus_type))
+      ),
       optional($.signal_tags),
       commaSep1($._signal_declaration),
       $._semicolon

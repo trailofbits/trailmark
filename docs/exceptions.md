@@ -61,6 +61,11 @@ reaches the builtin, or that an exception escapes its function.
 JSON retains nonempty node `exception_events` and top-level `exception_support`.
 Structural diffs compare event kind, syntax, operand, type hints, confidence and
 presence of a protected region. Relocating source alone does not change events.
+For shared declarations, `changes.error_evidence` also compares failure
+operations and their handler coverage. For example, moving a call outside
+a `try` block changes the region's membership even if the call and the
+handler retain the same syntax. See the [diff fields](python-api.md#diff-and-export)
+for the comparison rules and limits.
 Missing node queries return an empty list; unknown frontend profiles are unverified.
 
 ## Tracing errors through callers
@@ -138,8 +143,33 @@ Scheduling, later awaits through aliases and promise chains remain uncertain.
   and a limited set of built-in exception families. The trace follows simple
   rethrows, replacement throws and returns through enclosing cleanup. A throw
   inside a catch skips its siblings. Complex exits produce a gap. A Java
-  `throws` declaration alone cannot start a trace. Implicit resource cleanup
-  and suppression remain outside the analysis.
+  `throws` declaration alone cannot start a trace.
+- **Java resource cleanup** follows the source order rules for
+  [try-with-resources](https://docs.oracle.com/javase/specs/jls/se27/html/jls-14.html#jls-14.20.3).
+  For `try (R r = new R())`, inspect the uncertain `references` edge to
+  `R.close`. The resource declaration supplies the location. Trailmark
+  looks for a unique inspected top-level or member class that directly implements
+  `AutoCloseable` or `Closeable` and defines a public zero-argument
+  `void close()` method. An explicit `close()` retains its own call site.
+  An implicit close adds no call site.
+
+  An empty close body contributes no failure. A single typed throw can
+  contribute an uncertain `resource_close` origin, even on normal completion
+  or early return. A literal null resource contributes neither a close
+  reference nor a failure. Factories, existing variables and unavailable
+  implementations can leave an `unknown_resource_close_target` gap.
+  Other close bodies can leave an `unknown_resource_close_effect` gap.
+
+  When a failure is already propagating, `possible_suppressed_close` steps
+  show potential secondary failures in reverse resource order. A failed
+  initializer includes only earlier resources. The primary failure selects
+  the catch before any explicit `finally`. For a body consisting of a throw,
+  or a later resource with a single typed throw, a secondary close origin
+  ends at `suppressed`. These candidates depend on successful acquisition.
+  The trace cannot establish all control-flow paths or runtime suppression
+  settings. A [graph diff](python-api.md) shows which initializer calls
+  belong to the resource header. Moving a factory call before `try` can
+  put its failure outside the catch.
 - **PHP** treats [`trigger_error`](https://www.php.net/manual/en/function.trigger-error.php)
   and its alias `user_error` as diagnostics. The default severity is
   `E_USER_NOTICE`. Each diagnostic records the call expression and `severity`.
@@ -158,12 +188,23 @@ Scheduling, later awaits through aliases and promise chains remain uncertain.
   `noexcept` boundaries. Filters, untyped operands and incomplete hierarchies
   can leave several possible routes. A protected region only covers calls
   the parser can locate and bind.
+  For C#, a direct `System` exception base can establish a catch even
+  when the framework source is absent. For example, with `using System;`,
+  `class NotFound : InvalidOperationException {}` lets
+  `catch (InvalidOperationException)` handle `throw new NotFound()`.
+  The tracer checks the base name and the catch in their own scopes.
+  Ambiguous imports can still leave a possible bypass.
+  For FunC, `catch (_, code)` and other simple wildcard handlers retain
+  their written headers. A call inside the handler falls outside its own
+  protected region and can reach an enclosing handler.
 - **Rust, Zig, Swift, Cairo, Sway, Move and Aiken** retain explicit failures
   in recognized result types or error unions. The tracer follows direct
   forwards, selected checks, wrapping and fallbacks. Rust `?` in a function
   returning `Option` does not start an error trace. Swift `try?` and `try!`
   affect thrown errors independently of a returned `Result`. Unresolved uses
-  end at `unknown_result_use`. Panic, abort and revert have separate paths.
+  end at `unknown_result_use`. Zig `pub` preserves error returns, `try`
+  propagation and `catch` fallbacks on both functions and container methods.
+  Panic, abort and revert have separate paths.
 - **C, C++ and Objective-C** treat conventional sentinels such as `-1` and
   `NULL` as uncertain candidates. Matching C jump-buffer spellings can suggest
   a `nonlocal_jump` target. Ruby symbol tags can also suggest a nonlocal target.
@@ -189,6 +230,9 @@ Scheduling, later awaits through aliases and promise chains remain uncertain.
 - **Thrift** reports `declared_exception`. **GraphQL** non-null results
   and **Protocol Buffers** RPCs returning `google.rpc.Status` can report
   `schema_contract`. Generated implementations require separate analysis.
+  GraphQL retains the full result type in one `non_null` origin. For example,
+  `[Item!]` constrains each element and `[Item]!` constrains the list.
+  Input object fields and arguments do not create result origins.
 - **Binary nodes** can show observed calls to named failure routines such
   as `abort`, `__cxa_throw` and `runtime.gopanic`. Steps include a call-site
   `address` where available. Symbols are uncertain evidence. The

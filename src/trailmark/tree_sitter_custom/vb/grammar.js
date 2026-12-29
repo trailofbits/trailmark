@@ -7,6 +7,8 @@
 /// <reference types="tree-sitter-cli/dsl" />
 // @ts-check
 
+const escapedIdentifier = /\[(?:[^\]\r\n]+)\]/;
+
 // Tree-sitter grammar for Visual Basic .NET, based on the official VB.NET language specification.
 module.exports = grammar({
   name: 'vb',
@@ -23,7 +25,8 @@ module.exports = grammar({
     [$.type, $.invocation],
     [$.type] ,
     [$.class_block, $._member_declaration],
-    [$.new_expression] ,
+    [$.array_bounds, $.argument_list],
+    [$.array_bounds, $.argument],
     [$._constructed_type],
     [$.type_argument_list] ,
     [$.property_declaration] ,
@@ -42,18 +45,28 @@ module.exports = grammar({
 
   rules: {
     
+    // Keep trivia outside each contiguous Option group and Imports statement.
     source_file: $ => seq(
-    optional($.option_statements),
-    repeat($.imports_statement),
-    repeat(choice(
-      $.attribute_block,
-      $.namespace_block,
-      $.type_declaration,
-      alias($._terminator, $.blank_line) // 
-    ))
-  ),
+      repeat($._file_blank),
+      repeat(seq($.option_statements, repeat1($._file_blank))),
+      optional($.option_statements),
+      repeat(seq($.imports_statement, repeat($._file_blank))),
+      repeat(seq(
+        choice($.attribute_block, $.namespace_block, $.type_declaration),
+        repeat($._file_blank)
+      ))
+    ),
 
-    
+    _file_blank: $ => choice(alias($._terminator, $.blank_line), $.header_region),
+
+    // Only a balanced region of comments and blank lines can act as file
+    // trivia. Never skip declarations or imports by scanning to #End Region.
+    header_region: $ => seq(
+      '#', kw('Region'), /"(?:""|[^"\r\n])*"/, $._newline,
+      repeat(choice($._newline, $.header_region)),
+      '#', token(seq(ci('End'), /[ \t\f\u00A0]+/, ci('Region'))), $._newline
+    ),
+
     option_statements: $ => repeat1(
       seq(
         kw('Option'),
@@ -77,10 +90,10 @@ module.exports = grammar({
     // A dot-separated name (for namespaces or qualified types)
     namespace_name: $ => seq($.identifier, repeat(seq('.', $.identifier))),
 
-    // Any top-level type or namespace declaration
-    type_declaration: $ => choice(
+    // Only source files and namespaces may declare a Module.
+    type_declaration: $ => choice($.module_block, $._non_module_declaration),
+    _non_module_declaration: $ => choice(
       $.class_block,
-      $.module_block,
       $.structure_block,
       $.interface_block,
       $.enum_block,
@@ -119,7 +132,7 @@ module.exports = grammar({
       repeat(alias($._terminator, $.blank_line)),
       optional(seq(field('inherits', $.inherits_clause), $._terminator)),
       optional(seq(field('implements', $.implements_clause), $._terminator)),
-      repeat($._member_declaration),
+      repeat(choice($._member_declaration, $.operator_declaration)),
       kw('End'), kw('Class'), $._terminator
     ),
 
@@ -141,7 +154,7 @@ module.exports = grammar({
       optional($.type_parameters),
       $._terminator,
       optional(seq(field('implements', $.implements_clause), $._terminator)),
-      repeat($._member_declaration),
+      repeat(choice($._member_declaration, $.operator_declaration)),
       kw('End'), kw('Structure'), $._terminator
     ),
 
@@ -189,9 +202,30 @@ module.exports = grammar({
     // Implements clause (for classes or structures implementing interfaces)
     implements_clause: $ => seq(kw('Implements'), commaSep1($.type)),
 
+    // Match the full keyword at identifier precedence. A longer name like
+    // "offset" begins a value parameter or argument even next to '('.
+    _of: $ => token(ci('Of')),
+
+    // A member names individual interface members, never additional base types.
+    member_implements_clause: $ => seq(
+      // Without whitespace only an escaped identifier can follow the keyword.
+      choice(
+        seq(token(prec(1, seq(ci('Implements'), /[ \t\f\u00A0]+/))), $.interface_member_specifier),
+        seq(kw('Implements'), alias($._escaped_member_specifier, $.interface_member_specifier))
+      ),
+      repeat(seq(',', optional($._newline), $.interface_member_specifier))
+    ),
+    interface_member_specifier: $ => seq($.identifier, $._interface_member_tail),
+    _escaped_member_specifier: $ => seq(alias(escapedIdentifier, $.identifier), $._interface_member_tail),
+    _interface_member_tail: $ => seq(
+      optional($.type_argument_list), '.', optional($._newline),
+      repeat(seq($.identifier, optional($.type_argument_list), '.', optional($._newline))),
+      field('member', $.identifier)
+    ),
+
     // Generic type parameter definitions: e.g., (Of T As {Constraint})
     type_parameters: $ => seq(
-      '(', kw('Of'),
+      '(', $._of,
       commaSep1($.type_parameter), ')'
     ),
     type_parameter: $ => seq(
@@ -205,13 +239,13 @@ module.exports = grammar({
       kw('New')  // type must have a public parameterless constructor
     ),
 
-    // Attributes: <...> blocks attached to declarations
-    attribute_block: $ => seq(
+    // A method or parameter can immediately follow its attribute list.
+    attribute_block: $ => prec.right(seq(
       '<',
       commaSep1($.attribute),
       '>',
-      $._terminator
-    ),
+      optional($._newline)
+    )),
     // attribute: $ => seq(
     //   optional(seq(field('target', $.identifier), ':')),  // e.g., Assembly: or Module: target
     //   field('name', $.identifier),
@@ -245,7 +279,7 @@ module.exports = grammar({
       $.constructor_declaration,
       $.property_declaration,
       $.event_declaration,
-      $.delegate_declaration    // nested delegate type
+      seq(optional($.attribute_block), $._non_module_declaration)
     ),
 
     // Constant definitions (inside classes or procedures)
@@ -305,7 +339,7 @@ module.exports = grammar({
       kw('Char'), kw('String'),
       kw('Object'), kw('Date')
     )),
-    type_argument_list: $ => seq('(', kw('Of'), commaSep1($.type), ')'),
+    type_argument_list: $ => seq('(', $._of, commaSep1($.type), ')'),
 
     // Method (Sub/Function) declaration inside a class/module or as a procedure in a module
     method_declaration: $ => seq(
@@ -313,15 +347,44 @@ module.exports = grammar({
       field('modifiers', optional($.modifiers)),
       choice(kw('Sub'), kw('Function')),
       field('name', $.identifier),
-      optional($.type_parameters),
-      field('parameters', $.parameter_list),
-      optional(seq(kw('As'), field('return_type', $.type))),  // only for Function
+      choice(
+        seq(
+          optional($.type_parameters),
+          field('parameters', $.parameter_list),
+          optional(seq(kw('As'), field('return_type', $.type))),
+          optional(field('implements', $.member_implements_clause))
+        ),
+        // A non-generic parameterless implementation can omit the empty parameter list.
+        seq(
+          optional(seq(kw('As'), field('return_type', $.type))),
+          field('implements', $.member_implements_clause)
+        )
+      ),
       choice(
         // With body:
         seq($._terminator, repeat($.statement), kw('End'), choice(kw('Sub'), kw('Function')), $._terminator),
         // Without body (e.g., abstract method in MustInherit class, or interface method):
         $._terminator
       )
+    ),
+
+    // Operators have method bodies but can only belong to classes and structures.
+    operator_declaration: $ => seq(
+      optional(field('attributes', $.attribute_block)),
+      field('modifiers', $.modifiers),
+      // Let longer field identifiers such as OperatorCount win.
+      token(ci('Operator')),
+      field('name', $.operator_name),
+      field('parameters', $.parameter_list),
+      optional(seq(kw('As'), optional($.attribute_block), field('return_type', $.type))),
+      $._terminator,
+      repeat($.statement),
+      kw('End'), kw('Operator'), $._terminator
+    ),
+    operator_name: $ => choice(
+      '+', '-', '*', '/', '\\', '&', '^', '<<', '>>', '=', '<>', '<', '>', '<=', '>=',
+      kw('Like'), kw('Mod'), kw('And'), kw('Or'), kw('Xor'), kw('Not'),
+      kw('IsTrue'), kw('IsFalse'), kw('CType')
     ),
 
     // Constructor (Sub New) declaration
@@ -346,9 +409,14 @@ module.exports = grammar({
       optional($.as_clause),
       choice(
         // Auto-property or declaration without body:
-        seq(optional(seq('=', field('initializer', $.expression))), $._terminator),
+        seq(
+          optional(seq('=', field('initializer', $.expression))),
+          optional(field('implements', $.member_implements_clause)),
+          $._terminator
+        ),
         // Property with Get/Set accessors:
         seq(
+          optional(field('implements', $.member_implements_clause)),
           $._terminator,
           optional($.get_accessor),
           optional($.set_accessor),
@@ -408,7 +476,7 @@ module.exports = grammar({
     ),
 
     // Parameter list for methods/delegates (Parentheses with comma-separated parameters)
-    parameter_list: $ => seq('(', optional(commaSep($.parameter)), ')'),
+    parameter_list: $ => parenList($, $.parameter),
     // parameter: $ => seq(
     //   optional(choice(kw('ByVal'), kw('ByRef'), kw('ParamArray'))),
     //   field('name', $.identifier),
@@ -434,6 +502,7 @@ module.exports = grammar({
       $.const_declaration,      // local constant
       prec(1, $.assignment_statement),
       $.call_statement,
+      $.event_handler_statement,
       $.if_statement,
       $.select_case_statement,
       $.while_statement,
@@ -463,35 +532,63 @@ module.exports = grammar({
       commaSep1(seq(
         field('name', $.identifier),
         optional($.array_bounds),
-        optional($.as_clause),
-        optional(seq('=', field('initializer', $.expression)))
+        choice(
+          seq(kw('As'), field('initializer', $.new_expression)),
+          seq(
+            optional($.as_clause),
+            optional(seq('=', optional($._newline), field('initializer', $.expression)))
+          )
+        )
       )),
       $._terminator
     ),
 
-    array_bounds: $ => seq('(', optional(choice(repeat1(','), commaSep1($.expression))), ')'),
+    array_bounds: $ => seq(
+      '(', optional($._newline),
+      optional(seq(
+        choice(
+          repeat1(','),
+          expressionList($, seq($.expression, optional(seq(kw('To'), $.expression))))
+        ),
+        optional($._newline)
+      )),
+      ')'
+    ),
 
     compound_assignment_statement: $ => seq(
       field('left', $.left_hand_side),
       field('operator', choice('+=', '-=', '*=', '/=', '\\=', '^=', '&=', '<<=', '>>=')),
+      optional($._newline),
       field('right', $.expression),
       $._terminator
     ),
 
-    assignment_statement: $ => seq(
+    // At statement level "x = y" assigns even though the same tokens
+    // also parse as an equality expression in a condition.
+    assignment_statement: $ => prec.dynamic(1, seq(
       field('left', $.left_hand_side),
       '=',
+      optional($._newline),
       field('right', $.expression),
       $._terminator
-    ),
+    )),
     left_hand_side: $ => choice(
       $.identifier,
       $.member_access,
       $.element_access
     ),
 
-    call_statement: $ => seq(
-      choice(seq(kw('Call'), $.expression), $.expression),
+    // Use ci at shared expression and statement starts so longer identifiers
+    // such as Callback, form and AddHandlerHelper win over keyword prefixes.
+    _call_body: $ => prec.right(seq(optional(ci('Call')), $.expression)),
+    call_statement: $ => seq($._call_body, $._terminator),
+
+    // Both operands are expressions. Neither the event nor the delegate is a call.
+    event_handler_statement: $ => seq(
+      field('action', choice(ci('AddHandler'), ci('RemoveHandler'))),
+      field('event', $.expression),
+      ',', optional($._newline),
+      field('handler', $.expression),
       $._terminator
     ),
 
@@ -588,7 +685,7 @@ module.exports = grammar({
     //   kw('Next'), optional(alias($.identifier, $.variable)), $._terminator
     // ),
     for_statement: $ => seq(
-      kw('For'),
+      ci('For'),
       choice(
         // With type declaration
         seq(
@@ -622,7 +719,7 @@ module.exports = grammar({
     //   kw('Next'), optional(alias($.identifier, $.variable)), $._terminator
     // ),
     for_each_statement: $ => seq(
-      kw('For'), kw('Each'),
+      ci('For'), kw('Each'),
       field('variable', $.identifier),
       kw('In'),
       field('collection', $.expression),
@@ -713,32 +810,57 @@ module.exports = grammar({
       $.unary_expression,
       $.binary_expression,
       $.ternary_expression,
+      $.cast_expression,
+      $.get_type_expression,
       $.new_expression,
       $.lambda_expression,
       $.array_literal,
     ),
 
+    // A cast takes one expression. A general cast also takes a type, never a call.
+    cast_expression: $ => choice(
+      seq(
+        token(choice(...[
+          'CBool', 'CByte', 'CChar', 'CDate', 'CDec', 'CDbl', 'CInt', 'CLng',
+          'CObj', 'CSByte', 'CShort', 'CSng', 'CStr', 'CUInt', 'CULng', 'CUShort'
+        ].map(ci))),
+        '(', optional($._newline), $.expression, optional($._newline), ')'
+      ),
+      seq(
+        token(choice(ci('CType'), ci('DirectCast'), ci('TryCast'))),
+        '(', optional($._newline), $.expression, ',', optional($._newline),
+        $.type, repeat($.array_rank_specifier), optional($._newline), ')'
+      )
+    ),
+
+    get_type_expression: $ => seq(
+      token(ci('GetType')), '(', optional($._newline),
+      choice(
+        seq($.type, repeat($.array_rank_specifier)),
+        seq($.namespace_name, '(', $._of, repeat(','), ')')
+      ),
+      optional($._newline), ')'
+    ),
+
     array_literal: $ => seq(
-      '{',
-      optional(commaSep($.expression)),
+      '{', optional($._newline),
+      optional(seq(expressionList($, $.expression), optional($._newline))),
       '}'
     ),
 
     parenthesized_expression: $ => seq('(', $.expression, ')'),
 
-    lambda_expression: $ => prec.right(seq(
-      choice(kw('Function'), kw('Sub')),
-      '(',
-      optional(commaSep($.lambda_parameter)),
-      ')',
-      choice(
-        $.expression,  // Single expression lambda
-        seq(           // Multi-line lambda
-          $._terminator,
-          repeat($.statement),
-          kw('End'), choice(kw('Function'), kw('Sub'))
-        )
-      )
+    // A single-line Sub can call a bare method. A Function returns an expression.
+    _lambda_parameters: $ => seq('(', optional(commaSep($.lambda_parameter)), ')'),
+    lambda_expression: $ => prec.right(choice(
+      seq(ci('Function'), $._lambda_parameters, choice(
+        $.expression,
+        seq($._terminator, repeat($.statement), kw('End'), kw('Function'))
+      )),
+      seq(ci('Sub'), $._lambda_parameters, choice(
+        alias($._call_body, $.call_statement),
+        seq($._terminator, repeat($.statement), kw('End'), kw('Sub'))
+      ))
     )),
 
     lambda_parameter: $ => seq(
@@ -748,17 +870,14 @@ module.exports = grammar({
     
     invocation: $ => prec.left(1, seq(
       field('target', choice($.member_access, $.identifier)),
+      optional($.type_argument_list),
       field('arguments', $.argument_list)
     )),
 
-    argument_list: $ => seq(
-      '(',
-      optional(commaSep($.argument)),
-      ')'
-    ),
+    argument_list: $ => parenList($, $.argument),
     argument: $ => choice(
       $.expression,
-      seq(field('name', $.identifier), ':', '=', $.expression)  // named argument (Name:=Expr)
+      seq(field('name', $.identifier), ':', '=', optional($._newline), $.expression)
     ),
 
     // Member access (object.member) possibly spanning lines after the dot
@@ -781,24 +900,35 @@ module.exports = grammar({
       ')'
     ),
 
-    // Object creation: New Type[(args)] [ with initializers ]
-    // new_expression: $ => seq(
-    //   kw('New'),
-    //   field('type', $.type),
-    //   optional($.argument_list),
-    //   optional($.object_initializers)
-    // ),
-    new_expression: $ => seq(
-      kw('New'),
-      field('type', alias($._constructed_type, $.type)),
-      optional($.argument_list),
-      optional(choice(
-        $.object_initializers,
-        $.with_initializer
-      ))
+    // Braces alone initialize an array. With and From initialize an object.
+    // Only an object exposes a constructor type directly on new_expression.
+    new_expression: $ => prec.right(seq(
+      // After As, a longer identifier such as Newton names a type.
+      token(ci('New')),
+      choice(
+        $.array_creation,
+        seq(
+          field('type', alias($._constructed_type, $.type)),
+          optional($.argument_list),
+          optional(choice(seq(kw('From'), $.array_literal), $.with_initializer))
+        )
+      )
+    )),
+
+    array_creation: $ => seq(
+      field('element_type', alias($._constructed_type, $.type)),
+      $.array_bounds,
+      repeat($.array_rank_specifier),
+      $.array_literal
     ),
 
-    _constructed_type: $ => choice($.primitive_type, seq($.namespace_name, optional($.type_argument_list))),
+    _constructed_type: $ => choice(
+      $.primitive_type,
+      seq(alias($._constructed_name, $.namespace_name), optional($.type_argument_list))
+    ),
+    // Keep New Outer.Inner(...) together. Only after its argument list
+    // can a following dot begin member access on the constructed object.
+    _constructed_name: $ => prec.right(seq($.identifier, repeat(seq('.', $.identifier)))),
 
     with_initializer: $ => seq(
       kw('With'),
@@ -813,19 +943,10 @@ module.exports = grammar({
       '=',
       field('value', $.expression)
     ),
-    object_initializers: $ => seq(
-      '{',
-      optional(commaSep($.object_initializer)),
-      '}'
-    ),
-    object_initializer: $ => choice(
-      seq('.', $.identifier, '=', $.expression),  // assignment to member
-      $.expression                               // value for collection initializer
-    ),
 
     // Unary operators: e.g. -x, +x, Not x, AddressOf x
     unary_expression: $ => prec(8, seq(
-      field('operator', choice(kw('Not'), kw('AddressOf'), '-', '+')),
+      field('operator', choice(kw('Not'), ci('AddressOf'), '-', '+')),
       field('operand', $.expression)
     )),
 
@@ -835,7 +956,7 @@ module.exports = grammar({
         [7, choice('^')],                              // exponentiation (right-associative in VB)
         [6, choice('*', '/', '\\', kw('Mod'))],        // multiplication, division, integer division, modulo
         [5, choice('+', '-')],                         // addition and subtraction
-        [4, kw('&')],                                  // string concatenation
+        [4, '&'],                                      // let the longer &= token win
         [3, choice('<<', '>>')],                       // bit shifts
         [2, choice('=', '<>', '<', '>', '<=', '>=', kw('Is'), kw('IsNot'), kw('Like'))],  
         [1, choice(kw('TypeOf'))],                     // TypeOf ... Is ... (treated separately if needed)
@@ -844,7 +965,10 @@ module.exports = grammar({
       ];
       // Build binary expression rules for each operator with correct precedence and associativity
       return choice(...table.map(([precedence, operator]) =>
-        prec.left(precedence, seq(field('left', $.expression), field('operator', operator), field('right', $.expression)))
+        prec.left(precedence, seq(
+          field('left', $.expression), field('operator', operator),
+          optional($._newline), field('right', $.expression)
+        ))
       ));
     },
 
@@ -939,7 +1063,7 @@ module.exports = grammar({
     // Identifiers (case-insensitive, including escaped [bracketed] identifiers and type-char suffix)
     identifier: $ => token(choice(
       // Escaped identifier in [] (can be a keyword inside)
-      /\[(?:[^\]\r\n]+)\]/,
+      escapedIdentifier,
       // Unescaped identifier (start with letter/underscore, followed by letters/digits/underscore, optionally with type character)
       /[A-Za-z_][A-Za-z_0-9]*[$%&@#!]?/   // allow type-declaration suffix in identifier (e.g., foo$, bar!)
     )),
@@ -960,6 +1084,16 @@ module.exports = grammar({
   }
 });
 
+// Implicit continuation inside a parameter or argument list does not
+// consume the statement terminator after the closing parenthesis.
+function parenList($, item) {
+  return seq(
+    '(', optional($._newline),
+    optional(seq(expressionList($, item), optional($._newline))),
+    ')'
+  );
+}
+
 // Helper: comma-separated list (zero or more)
 function commaSep(rule) {
   return optional(commaSep1(rule));
@@ -973,6 +1107,12 @@ function kw(word) {
 // Helper: comma-separated list (one or more), allowing a newline after commas
 function commaSep1(rule) {
   return seq(rule, repeat(seq(token(seq(',', optional(/\r?\n/))), rule)));
+}
+
+// Array bounds and constructor arguments share a prefix. Use the same comma token
+// until the opening brace distinguishes the array after the closing parenthesis.
+function expressionList($, item) {
+  return seq(item, repeat(seq(',', optional($._newline), item)));
 }
 
 // Case-insensitive literal helper: creates a regex that matches the given keyword in any case

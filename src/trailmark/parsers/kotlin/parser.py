@@ -30,6 +30,7 @@ from trailmark.models.nodes import (
     CodeUnit,
     NodeKind,
     Parameter,
+    TypeParameter,
     TypeRef,
 )
 from trailmark.parsers._binding_index import binding_scope
@@ -39,7 +40,6 @@ from trailmark.parsers._common import (
     add_module_node,
     collect_body_info,
     compute_complexity,
-    extract_type_parameters,
     first_child_by_type,
     link_cross_file_calls,
     make_location,
@@ -54,9 +54,11 @@ from trailmark.parsers._declarations import (
     callable_scope,
 )
 from trailmark.parsers._evidence import collect_source_evidence
-from trailmark.parsers._jvm import QualifiedCalls
 from trailmark.parsers._nesting import bounded_nesting
+from trailmark.parsers._nominal import NominalBases
 from trailmark.parsers._walk import walk_owned
+from trailmark.parsers.kotlin._bases import collect_bases
+from trailmark.parsers.kotlin._dispatch import KotlinCalls
 from trailmark.parsers.kotlin._overloads import (
     argument_count,
     positional_arity,
@@ -104,13 +106,15 @@ class KotlinParser:
 
     def parse_file(self, file_path: str) -> CodeGraph:
         """Parse a single Kotlin file into a CodeGraph."""
-        calls = QualifiedCalls()
-        graph = self._parse_file(calls, file_path)
+        bases = NominalBases()
+        calls = KotlinCalls()
+        graph = self._parse_file(calls, bases, file_path)
         calls.link(graph)
+        bases.link(graph)
         return graph
 
     @binding_scope
-    def _parse_file(self, calls: QualifiedCalls, file_path: str) -> CodeGraph:
+    def _parse_file(self, calls: KotlinCalls, bases: NominalBases, file_path: str) -> CodeGraph:
         source = Path(file_path).read_bytes()
         tree = self._parser.parse(source)
         graph = CodeGraph(language="kotlin", root_path=file_path)
@@ -122,19 +126,23 @@ class KotlinParser:
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
         header = first_child_by_type(tree.root_node, "package_header")
         package = first_child_by_type(header, "identifier") if header else None
-        calls.collect(graph, tree.root_node, node_text(package) if package else "")
+        namespace = node_text(package) if package else ""
+        calls.collect(graph, tree.root_node, namespace)
+        collect_bases(bases, graph, module_id, tree.root_node, namespace)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
         """Parse all Kotlin source files under dir_path."""
-        calls = QualifiedCalls()
+        bases = NominalBases()
+        calls = KotlinCalls()
 
         def link(graph: CodeGraph) -> None:
             link_cross_file_calls(graph)
             calls.link(graph)
+            bases.link(graph)
 
         return parse_directory(
-            partial(self._parse_file, calls),
+            partial(self._parse_file, calls, bases),
             "kotlin",
             dir_path,
             _EXTENSIONS,
@@ -195,7 +203,7 @@ def _extract_class_like(
         name=class_name,
         kind=kind,
         location=make_location(node, file_path),
-        type_parameters=extract_type_parameters(node),
+        type_parameters=_declared_type_parameters(node),
         attributes=(
             (
                 "incomplete_overload_scope",
@@ -297,7 +305,7 @@ def _function_unit(
     kind: NodeKind,
 ) -> tuple[CodeUnit, list[tuple[str, Node]], Node | None]:
     params = _extract_parameters(node)
-    return_type = _extract_return_type(node)
+    return_type = _type_after_colon(node)
     body = first_child_by_type(node, "function_body")
     if node.type == "lambda_literal":
         body = first_child_by_type(node, "statements")
@@ -313,7 +321,7 @@ def _function_unit(
         parameters=tuple(params),
         return_type=return_type,
         exception_types=tuple(exception_types),
-        type_parameters=extract_type_parameters(node),
+        type_parameters=_declared_type_parameters(node),
         cyclomatic_complexity=complexity,
         branches=tuple(branches),
         attributes=(("positional_arity", positional_arity(node)),) + _visibility(node),
@@ -377,8 +385,45 @@ def _extract_single_param(decl: Node, params: list[Parameter]) -> None:
         params.append(Parameter(name=name, type_ref=type_ref))
 
 
-def _extract_return_type(node: Node) -> TypeRef | None:
-    """Return type is the type node after the first `:` on the signature."""
+def _declared_type_parameters(node: Node) -> tuple[TypeParameter, ...]:
+    """Read only this declaration's own type parameters and matching bounds."""
+    parameters = first_child_by_type(node, "type_parameters")
+    if parameters is None:
+        return ()
+
+    bounds: dict[str, list[TypeRef]] = {}
+    if constraints := first_child_by_type(node, "type_constraints"):
+        for constraint in constraints.named_children:
+            if constraint.type != "type_constraint":
+                continue
+            name = first_child_by_type(constraint, "type_identifier")
+            bound = _type_after_colon(constraint)
+            if name and bound:
+                bounds.setdefault(node_text(name), []).append(bound)
+
+    result = []
+    for parameter in parameters.named_children:
+        if parameter.type != "type_parameter":
+            continue
+        name = first_child_by_type(parameter, "type_identifier")
+        if name is None or name.is_missing:
+            continue
+        modifiers = first_child_by_type(parameter, "type_parameter_modifiers")
+        variance = first_child_by_type(modifiers, "variance_modifier") if modifiers else None
+        inline = _type_after_colon(parameter)
+        extra = bounds.get(node_text(name), [])
+        result.append(
+            TypeParameter(
+                name=node_text(name),
+                constraints=(inline, *extra) if inline else tuple(extra),
+                variance=node_text(variance) if variance else None,
+            )
+        )
+    return tuple(result)
+
+
+def _type_after_colon(node: Node) -> TypeRef | None:
+    """Read a declared return type or an upper bound at this syntax level."""
     saw_colon = False
     for child in node.children:
         if child.type == ":":

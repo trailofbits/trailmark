@@ -403,7 +403,12 @@ only [typed parameter policies](constraints.md#entailment-and-typed-precondition
 ### Constraint evidence (v0.10.0)
 
 `call_sites(name)` returns source occurrences, operand expressions and labels,
-current target bindings, and explicit gaps. `annotate_constraint(...)` saves a
+current target bindings, and explicit gaps. For C, C++, and Objective-C,
+`bindings[*].conditional_guards` lists the [preprocessor tests](parser-coverage.md#c-family-preprocessing-limitations)
+that select a guarded occurrence. The field is optional. A binding's
+`confidence` describes its target independently of the build configuration.
+
+`annotate_constraint(...)` saves a
 source-bound predicate claim; `constraints_of(name)` includes snapshot-relative
 freshness, `stale_reasons`, and a human-readable `rendered` predicate. The query
 summary also includes `rendered`. Typed predicates remain authoritative; display
@@ -511,9 +516,17 @@ each changed field has `before` and `after` values. Comparison covers:
 - `name`, `kind`, `origin`, `cyclomatic_complexity`, and `line_span`;
 - `parameters` (the ordered parameter names), `parameter_types`, and
   `parameter_defaults` (parallel ordered lists);
+- `parameter_bindings` (the ordered binding profile, when recorded)
 - `return_type`, `exception_types`, `type_parameters`, and `attributes`;
 - `exception_events` (kind, syntax, confidence, expression, type hints and presence of a
   protected region; moving source locations alone does not change this field).
+
+For a declaration present on both sides, `changes.parameter_bindings` reports
+the full `before` and `after` profiles when they differ. Each slot records
+`name`, `kind`, and `value_preserving`. A missing profile appears as `null`.
+A known profile with no parameters appears as `[]`. For example, adding `/`
+after a Python parameter can change its kind from `positional_or_keyword` to
+`positional_only` even when its name, type and default stay the same.
 
 Type references are objects with `name`, `module`, and recursive `generic_args`,
 or `null` for an absent type. Type parameters contain `name`, `constraints`,
@@ -544,6 +557,31 @@ Annotation descriptions and sources remain significant, including preanalysis
 annotations. Subgraph changes include membership and creation or deletion of
 empty named subgraphs. Call-site changes include operands, receiver, execution,
 gaps, target bindings, confidence and edge attributes.
+
+For a shared node, `changes.error_evidence` compares the recorded failure
+operations. The `before` and `after` objects contain the language, execution
+mode, gaps, signals, error returns, result uses, handler exits, diagnostics,
+awaited calls, protected callbacks and lexical regions. The `type_bindings`
+map shows which exception names resolve to a different spelling in the
+trace. Changing a catch alias can change that map even when the handler
+text stays the same. Unused imports do not appear in it. A side with no
+recorded error evidence appears as `null`. Call and callback links use the
+same portable occurrence identities as the evidence sections. A missing
+link target appears as `{"missing": true}`.
+
+Region references use one-based positions within each side's lists.
+`protected_by` and `handler_bodies` refer to exception events. In Java,
+`resource_headers` links a resource specification to its cleanup event.
+Each resource with a recorded close signal has a child region that groups
+its initializer calls with that signal. Moving a call outside the header or
+between resources can change the failure path even if the call stays on
+the same line. The `protected_exits` and `exit_bodies` fields refer to handler exits.
+Each region lists only its direct members. Calls carry their identities,
+while `signals`, `returns`, `diagnostics` and `events` refer to their
+respective lists. A nested region's `parent` points to its enclosing
+region. Thus a call can change handler coverage without changing its
+syntax or destination. The comparison omits namespace and import lookup
+tables and does not run error traces or determine runtime handler matches.
 
 Diffs compare extracted evidence and do not establish semantic equivalence. Comparison ignores
 source bodies, docstrings, branch conditions, absolute positions (except node line

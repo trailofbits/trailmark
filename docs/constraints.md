@@ -170,6 +170,8 @@ Profiles do not resolve runtime dispatch: calls that still target proxies remain
 unknown. Receivers remain separate from the declared formal slots.
 
 Python methods and decorated functions still need explicit mapping assumptions.
+A decorator can reorder arguments even for parameters before `/`. For those
+parameters, `identity_parameter_value` alone cannot establish a mapping.
 Unmodeled formals revoke the entire profile, including unnamed C or Solidity
 parameters, Java varargs, Rust `self` or destructuring, and JavaScript/TypeScript
 destructuring or rest parameters. PHP method profiles require public visibility;
@@ -182,6 +184,11 @@ Boolean and character slots, Java `String` slots, and Solidity integer, Boolean
 and address slots have narrow value profiles. Other typed slots retain conversion
 gaps. JavaScript/TypeScript defaults and typed PHP parameters also retain conversion
 gaps. An identity assumption must cover the actual conversion at that call.
+In Go, a type declaration, alias or type parameter can shadow a predeclared
+name. For example, `type int float32` can cause an integer argument to round.
+Trailmark checks package declarations across inspected files in the same
+directory and package. Shadowed types require an identity attestation even
+when an alias happens to preserve the value.
 These profiles describe the reviewed source; they do not replace a language type checker.
 Unpacking, implicit inputs, defaults without a supplied operand, recovered syntax,
 and missing call evidence retain explicit gaps.

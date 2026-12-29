@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,6 +12,7 @@ from tree_sitter import Node
 from trailmark._paths import lower_suffix
 from trailmark.analysis._callable_references import (
     _PHP_NAME,
+    _PHP_OWNERS,
     _dotted,
     _GraphIndex,
     _php_literal,
@@ -21,6 +23,7 @@ from trailmark.analysis._callable_references import (
     _Target,
 )
 from trailmark.analysis._entrypoint_declarations import DeclarationCache
+from trailmark.analysis._framework_attributes import api_tag
 from trailmark.analysis._python_decorators import (
     _SKIPPED,
     DecoratorFact,
@@ -37,7 +40,7 @@ from trailmark.models.nodes import NodeKind
 from trailmark.parsers._binding_index import syntax_nodes
 from trailmark.parsers._common import make_location, node_text
 from trailmark.parsers._php_names import PHP_SUFFIXES, PhpDeclarations, literal_method, php_key
-from trailmark.parsers.php._callables import unwrap_callable
+from trailmark.parsers.php._callables import acquisition_form, unwrap_callable
 
 # Use resolved import and constructor paths. A method name alone says little about
 # the role of its arguments (e.g. an HTTP client also has a get method).
@@ -69,7 +72,7 @@ _DRF_GENERIC_BASES = {
     "rest_framework.viewsets.ModelViewSet",
     "rest_framework.viewsets.ReadOnlyModelViewSet",
 }
-_LARAVEL_METHODS = {"get", "post", "put", "patch", "delete", "options", "any", "match"}
+_LARAVEL_METHODS = {"get", "post", "put", "patch", "delete", "options", "query", "any", "match"}
 
 
 @dataclass(frozen=True)
@@ -92,6 +95,7 @@ def detect_python_php_entrypoints(
     index = None
     python = None
     php = None
+    symfony: set[str] = set()
     for unit in graph.nodes.values():
         if unit.kind != NodeKind.MODULE:
             continue
@@ -109,8 +113,9 @@ def detect_python_php_entrypoints(
                 s in source for s in (b"django", b"starlette", b"flask", b"fastapi", b"aiohttp")
             )
             guard = b"__name__" in source and b"__main__" in source
+            main_module = Path(path).name == "__main__.py"
             drf = b"rest_framework" in source
-            if not web and not guard and not drf:
+            if not web and not guard and not main_module and not drf:
                 continue
             index = index or _GraphIndex(graph)
             python = python or _PythonProject(index, declarations.syntax_root, strict_imports=True)
@@ -125,20 +130,34 @@ def detect_python_php_entrypoints(
                 if exports:
                     decorators[path] = python_decorators(path, root=root, star_exports=exports)
                 _drf_bases(index, root, path, bases, exports)
-            if guard and (module := python.module(unit.id)) is not None:
-                _record_guarded_calls(module, result)
+            if (guard or main_module) and (module := python.module(unit.id)) is not None:
+                if (
+                    guard
+                    and "__name__" not in module.root_scope.bindings
+                    and "__name__" not in module.root_scope.remote
+                ):
+                    _record_script_calls(module, result, _guard_calls(root), guarded=True)
+                if main_module:
+                    _record_script_calls(module, result, _direct_calls(root), guarded=False)
             if not web:
                 continue
             routes = _python_routes(python, unit.id, path, root, bases)
         else:
             source = source.lower()
-            if not any(s in source for s in (b"route", b"add_action", b"add_filter")):
+            if not any(
+                s in source
+                for s in (b"route", b"add_action", b"add_filter", b"register_shutdown_function")
+            ):
                 continue
             index = index or _GraphIndex(graph)
             php = php or PhpDeclarations(graph, index.container)
-            routes = _php_routes(_PhpFile(index, php, unit.id, path, root))
+            file = _PhpFile(index, php, unit.id, path, root)
+            symfony.update(_symfony_methods(file, declarations))
+            routes = _php_registrations(file)
         for route in routes:
             _record(graph, path, route, result)
+    for owner in sorted(symfony):
+        result[owner] = api_tag("Symfony Route attribute")
     if python is not None:
         _imported_view_bases(python, bases)
     return result
@@ -278,21 +297,23 @@ def _guard_calls(root: Node) -> Iterator[Node]:
             or _string_value(literal) != "__main__"
         ):
             continue
-        for child in body.named_children:
-            if child.type in {"expression_statement", "raise_statement"}:
-                child = child.named_child(0) or child
-            if child.type == "call" and not child.has_error:
-                yield child
+        yield from _direct_calls(body)
 
 
-def _record_guarded_calls(module: _PythonModule, result: dict[str, EntrypointTag]) -> None:
+def _direct_calls(body: Node) -> Iterator[Node]:
+    for child in body.named_children:
+        if child.type in {"expression_statement", "raise_statement"}:
+            child = child.named_child(0) or child
+        if child.type == "call" and not child.has_error:
+            yield child
+
+
+def _record_script_calls(
+    module: _PythonModule, result: dict[str, EntrypointTag], calls: Iterator[Node], *, guarded: bool
+) -> None:
     graph = module.index.graph
-    if "__name__" in module.root_scope.bindings or "__name__" in module.root_scope.remote:
-        return
     callees = [
-        callee
-        for call in _guard_calls(module.root)
-        if (callee := call.child_by_field_name("function")) is not None
+        callee for call in calls if (callee := call.child_by_field_name("function")) is not None
     ]
     for callee, value in expression_bindings(module.root, module.path, callees).items():
         call = callee.parent
@@ -319,11 +340,13 @@ def _record_guarded_calls(module: _PythonModule, result: dict[str, EntrypointTag
             EntrypointEvidence(
                 node_id,
                 "heuristic",
-                "python.main_guard",
+                "python.main_guard" if guarded else "python.main_module",
                 make_location(call, module.path),
                 source_id=module.module_id,
                 symbol=node_text(callee)[:120],
-                unresolved=("runtime_activation",),
+                unresolved=("runtime_activation",)
+                if guarded
+                else ("runtime_activation", "module_selection"),
             )
         )
         if graph.nodes[node_id].name != "main":
@@ -332,7 +355,7 @@ def _record_guarded_calls(module: _PythonModule, result: dict[str, EntrypointTag
                 EntrypointTag(
                     EntrypointKind.USER_INPUT,
                     TrustLevel.TRUSTED_INTERNAL,
-                    "Python script guard",
+                    "Python script guard" if guarded else "Python __main__.py startup",
                     AssetValue.LOW,
                 ),
             )
@@ -489,6 +512,46 @@ def _python_argument(call: Node, position: int, keyword: str) -> Node | None:
     return None
 
 
+# DeclarationCache splits grouped attributes and normalizes owned PHPDoc lines.
+_PHP_ATTRIBUTE = re.compile(r"^#\[\s*([^\s(/\]#]+)")
+_PHP_ANNOTATION = re.compile(r"^\*\s*@([\\\w]+)\s*\(")
+_SYMFONY_ROUTES = {
+    "symfony.component.routing.attribute.route",
+    "symfony.component.routing.annotation.route",
+}
+_SENSIO_ROUTE = "sensio.bundle.frameworkextrabundle.configuration.route"
+
+
+def _symfony_methods(module: _PhpFile, declarations: DeclarationCache) -> Iterator[str]:
+    """Resolve route markers with the class imports visible at each method."""
+    for method in syntax_nodes(module.root, frozenset({"method_declaration"})):
+        owner = module.index.unit_at(module.path, method)
+        if owner is None:
+            continue
+        for marker in declarations.decorators(module.index.graph.nodes[owner]):
+            annotation = _PHP_ANNOTATION.match(marker)
+            match = annotation or _PHP_ATTRIBUTE.match(marker)
+            if not match:
+                continue
+            name = match[1]
+            target = php_key(module.names.class_name(name, method))
+            # Only PHPDoc can use the legacy Sensio annotation class.
+            legacy = annotation is not None and target == _SENSIO_ROUTE
+            # Keep the global shorthand for snippets without an import or local type.
+            if (
+                target in _SYMFONY_ROUTES
+                or legacy
+                or (
+                    name == "Route"
+                    and target == "route"
+                    and not module.names.at(method).name
+                    and "route" not in module.symbols.classes
+                )
+            ):
+                yield owner
+                break
+
+
 def _php_arguments(call: Node) -> list[Node]:
     arguments = call.child_by_field_name("arguments")
     args = []
@@ -502,11 +565,17 @@ def _php_arguments(call: Node) -> list[Node]:
     return args
 
 
-def _php_routes(module: _PhpFile) -> Iterator[_Route]:
+def _php_registrations(module: _PhpFile) -> Iterator[_Route]:
     types = frozenset({"scoped_call_expression", "function_call_expression"})
     for call in syntax_nodes(module.root, types):
+        if call.has_error:
+            continue
+        function = _php_function(module, call)
+        if function == "register_shutdown_function" and function not in module.symbols.functions:
+            _record_shutdown(module, call)
+            continue
         args = _php_arguments(call)
-        if len(args) < 2 or call.has_error:
+        if len(args) < 2:
             continue
         if call.type == "scoped_call_expression":
             method = _laravel_method(module, call)
@@ -527,7 +596,9 @@ def _php_routes(module: _PhpFile) -> Iterator[_Route]:
             else:
                 targets = module.invokable(handler) or module.targets(handler)
             yield _Route("Laravel", call, args[position - 1], handler, targets)
-        elif _wordpress_hook(module, call, args[0]):
+        elif function in {"add_action", "add_filter"} and (_php_literal(args[0]) or "").startswith(
+            ("wp_ajax_", "admin_post_")
+        ):
             yield _Route("WordPress", call, args[0], args[1], module.targets(args[1]))
 
 
@@ -605,13 +676,62 @@ def _laravel_method(module: _PhpFile, call: Node) -> str | None:
     return None
 
 
-def _wordpress_hook(module: _PhpFile, call: Node, hook: Node) -> bool:
+def _php_function(module: _PhpFile, call: Node) -> str:
     function = call.child_by_field_name("function")
     if function is None or function.type not in {"name", "qualified_name"}:
-        return False
+        return ""
     name, fallback = module.names.function_name(node_text(function), call)
     if fallback and php_key(name) not in module.symbols.functions:
         name = node_text(function)
-    return php_key(name) in {"add_action", "add_filter"} and (_php_literal(hook) or "").startswith(
-        ("wp_ajax_", "admin_post_")
-    )
+    return php_key(name)
+
+
+def _record_shutdown(module: _PhpFile, call: Node) -> None:
+    """First-class and partial callable expressions acquire the registrar without invoking it."""
+    args = call.child_by_field_name("arguments")
+    if args is None or acquisition_form(call):
+        return
+    first = next((arg for arg in args.named_children if not arg.is_extra), None)
+    if first is None or first.type != "argument":
+        return
+    name = first.child_by_field_name("name")
+    if name is not None and node_text(name) != "callback":
+        return
+    values = [child for child in first.named_children if not child.is_extra and child != name]
+    if len(values) != 1 or values[0].type == "variadic_unpacking":
+        return
+    handler = unwrap_callable(values[0])
+    graph = module.index.graph
+    source = module.index.owner(call, module.path, module.module_id, _PHP_OWNERS)
+    if source == module.module_id:
+        body = "<template>" if lower_suffix(module.path) == ".phtml" else "<script>"
+        if f"{source}:{body}" in graph.nodes:
+            source = f"{source}:{body}"
+    targets = module.targets(handler)
+    ids = set()
+    for target in targets:
+        if target.node_id is None or target.dispatch:
+            continue
+        unit = graph.nodes[target.node_id]
+        attrs = dict(unit.attributes)
+        if unit.kind == NodeKind.FUNCTION or (
+            unit.kind == NodeKind.METHOD
+            and attrs.get("php_static")
+            and attrs.get("php_visibility") == "public"
+        ):
+            ids.add(unit.id)
+    resolved = bool(ids) and len(targets) == 1
+    for node_id in sorted(ids) or [None]:
+        graph.add_entrypoint_evidence(
+            EntrypointEvidence(
+                node_id,
+                "reference",
+                "php.register_shutdown_function",
+                make_location(call, module.path),
+                source_id=source,
+                symbol=node_text(handler)[:120],
+                binding="resolved" if resolved else "ambiguous" if ids else "unresolved",
+                unresolved=(() if resolved else ("callback_binding",))
+                + ("invocation_context", "callback_execution"),
+            )
+        )

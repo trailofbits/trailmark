@@ -82,6 +82,27 @@ Solidity receiver calls inside comparisons retain the callee text and each call'
 own span, excluding preceding comparison operands. Repeated calls to the same
 unresolved receiver member share a proxy while retaining separate call-site rows.
 
+In Solidity, `import {Base as Parent} from "./Base.sol"` makes `Parent` the
+local name of `Base`. A contract declared `is Parent` can inherit a method
+or apply a modifier such as `Parent.guard(7)`. The qualifier must name the
+current contract or one of its inspected ancestors. Repeated named imports
+of the same declaration keep that binding. Missing, excluded or conflicting
+imports leave the base unresolved, even when another file declares a contract
+named `Parent`. Check `unresolved_relationships()` for the missing endpoint.
+
+Solidity `super.calc()` can reach the nearest implemented `internal` or
+`public` method in a single inheritance chain. Trailmark checks the method
+name and argument count, including unnamed parameters. The inferred edge
+starts at the caller and skips its own override. A directory scan can follow
+named or namespace imports and a single plain import from selected relative
+paths. An unrelated contract with the same name does not establish the base.
+
+Solidity chooses the next implementation using the deployed contract's
+inheritance order. Adding a descendant with multiple bases can therefore
+turn an earlier `super` binding into an uncertain proxy. Missing or cyclic
+bases, named arguments and overloads that require argument types also stay
+unresolved. Private and external functions cannot serve as `super` targets.
+
 The report and `unresolved_calls()` work for every supported language.
 
 ## What unresolved calls mean for results
@@ -114,6 +135,18 @@ not resolved.
 identify a handler even when the framework dispatches it at runtime. A
 Django view, Laravel controller action or Mojolicious controller action
 can receive an entrypoint tag without a call edge from the registration.
+
+## Solidity calls through this
+
+In `this.read()`, the receiver denotes the current contract. Trailmark
+can link the call to a unique `public` or `external` method in that contract
+with inferred confidence. It checks positional argument count, including
+unnamed parameters, and retains the receiver and call site. Moving the call
+into a `try` block can therefore change the failure trace at that site.
+
+This lookup excludes constructors, virtual targets, contracts with base
+classes, named arguments and calls through other receivers. It does not
+predict whether the external call succeeds.
 
 ## C++ out-of-line methods
 
@@ -154,6 +187,26 @@ allows. The limit includes unnamed and defaulted parameters. Variadic
 signatures, parameter packs and unresolved signature macros do not
 supply this limit.
 
+## Java inherited methods
+
+Inside a named Java subclass, a bare call such as `alpha(7)` can reach an
+inspected superclass method with `inferred` confidence. Trailmark searches
+the class chain before falling back to an enclosing method. Matching uses
+fixed positional arity and keeps the nearest override of a known signature.
+A static caller needs a static target. Package access must hold along the
+entire inheritance path.
+
+For `class Pair extends Base`, Trailmark checks enclosing types, explicit
+imports and the current package. A qualified superclass name or a unique
+inspected wildcard import can also identify the base. The same lookup
+governs the superclass edge and explicit `super()` constructor chaining.
+
+This lookup covers top-level and member classes. Competing same-arity
+overloads, varargs, missing ancestors, cycles and interface dispatch can
+leave inherited calls unresolved. An enclosing class’s inherited member
+type can also block an import. The parser does not simulate the classpath,
+infer argument types or select an override at runtime.
+
 ## Java and Kotlin type calls
 
 A simple type name can identify a Java static method or a Kotlin object or
@@ -163,6 +216,35 @@ an explicit import, including a Kotlin import alias. For example,
 accepts one positional argument. These links have `inferred` confidence.
 Local values, competing overloads of the same arity, computed receivers and
 wildcard imports alone cannot establish this binding.
+
+### Kotlin calls on a new instance
+
+For `Box().work()`, Trailmark can infer a call to the member `Box.work` even
+when a top-level extension has the same signature. The extension keeps its own
+declaration. The inner `Box()` keeps its separate call site and can remain
+unresolved.
+
+This rule requires a unique top-level class in the current package or an
+explicit import. The class must have a single accessible primary constructor
+(possibly implicit) and a unique accessible member of the right arity. Both
+calls must use fixed positional parameters. Trailmark accepts empty argument
+lists and matching `String`, `Char`, `Boolean` and decimal `Int` literals.
+Factories with the class name, shadowed names, explicit supertypes, companion
+objects and competing overloads of the same arity can block inference.
+
+### Kotlin delegated properties
+
+Given `val label by D()`, a method that reads `label` or `this.label` can
+contribute an uncertain `references` edge to `D.getValue`. The class must
+have a single visible `operator fun getValue` with an `Any` or `Any?` owner
+and a `KProperty<*>` parameter. Trailmark checks the direct construction of
+`D` under the same restrictions as above. It skips indirect and lazy
+delegates, custom accessors, simple assignments, shadowed reads and possible
+`provideDelegate` redirection.
+
+Inspect `caller_inventory()` for the reading method, the property name and
+the location of each read. An implicit read adds no call site or default
+execution path. A written `getValue(...)` invocation remains a call.
 
 ## Dart explicit receivers
 
@@ -232,6 +314,22 @@ does not qualify.
 See [Rust and Verus](languages.md#rust-and-verus) for the scoping rules that do
 resolve.
 
+## Sway library imports
+
+When parsing a directory, Trailmark follows [Sway `mod` declarations](https://docs.fuel.network/docs/sway/sway-program-types/libraries/).
+For example, `mod lib; use lib::alpha as picked;` lets `picked(7)` reach
+a public one-argument function named `alpha` in `lib.sw`. A child of that
+library lives under `lib/`. Further path components need public submodules.
+Qualified calls, grouped imports, absolute paths in the program root and
+a single wildcard import can select the same declaration. A block import
+applies only within its scope. The link has `inferred` confidence.
+
+An unrelated file cannot provide a missing import. Private functions,
+conflicting aliases and mismatched argument counts leave proxies. An
+imported public trait implemented for `Contract` does not expose its
+methods through the ABI. Trailmark does not evaluate dependency manifests,
+follow re-export chains or check argument types.
+
 ## Julia
 
 The `.jl` frontend extracts modules, structs, abstract and primitive types,
@@ -239,6 +337,19 @@ long and short function definitions, typed/default/variadic parameters, explicit
 return types, branches, and `using`/`import` dependencies. A synthetic
 `file:<script>` function owns top-level calls; module bodies have their own
 script node. Anonymous functions and `do` blocks own their calls and branches.
+
+For `struct Route{T} <: Family{T}`, the type name is `Route`. Changing
+its parent preserves the IDs of its inner constructors and callable
+methods. A bound such as `Route{T<:Integer}` constrains the parameter.
+It does not declare a parent for `Route`.
+
+An inferred `inherits` edge points to a unique, earlier abstract type in
+the same file. The source location covers the supertype expression.
+Trailmark checks the declaring module, explicit module paths and the
+number of type arguments. It treats `Main` as the file's outer scope.
+Nested modules do not inherit unqualified type names. Conditional,
+imported, aliased and computed supertypes can remain unlinked. Dynamic
+loading and skipped macros also prevent inference.
 
 Multiple dispatch is not inferred. Every same-name method survives with an
 `@line_column` ID suffix. Trailmark can infer a single compatible method by
@@ -260,8 +371,12 @@ branches. Calls to conditional definitions remain uncertain. Other macro calls w
 that expansion was skipped and disable local inference; their bodies and macro
 definitions are not expanded. Generated methods, implicit constructors, compiler
 entrypoints, and operator desugaring are not invented. A missing edge is not proof
-of dead code. Trailmark recognizes `main`, a Julia shebang, module-level HTTP.jl registrations
-and listener `do` blocks within functions. See [entrypoints](entrypoints.md#framework-coverage). Syntax errors warn that the graph may be incomplete.
+of dead code. Trailmark recognizes `main`, a Julia shebang, module-level HTTP.jl
+registrations and listener `do` blocks within functions. For example, after
+`import HTTP as H`, `H.listen!(respond, 8080)` can supply `script.handler`
+evidence for a preceding `respond(stream)` definition. The registration
+creates no direct call to `respond`. See [entrypoints](entrypoints.md#framework-coverage).
+Syntax errors warn that the graph may be incomplete.
 
 ## Dart constructors
 
@@ -273,10 +388,22 @@ caller and callee queries. Constructor binding has `inferred` confidence.
 Imported class aliases and inferred receiver types do not participate in
 constructor type lookup.
 
-The parser also retains `const` constructions and initializer arguments.
+The parser retains `const Box(...)`, `new Box(...)`, `Box.new(...)` and
+initializer arguments. A constructor tear-off such as `final create = Box.new`
+does not invoke the constructor.
 An explicit `this(...)` or `this.name(...)` redirect can target a unique
 generative constructor in the same class. A factory or ordinary method
 cannot satisfy a generative redirect.
+
+A redirecting factory such as `factory Box(int n) = Impl.named;` owns a
+separate `= Impl.named` call site. A call to `Box(7)` reaches `Box.Box`,
+then `Impl.Impl.named`. Each hop targets a unique explicit constructor in
+the same file. Missing, imported, ambiguous or shadowed targets remain
+unresolved. The factory keeps its declared parameters. Since the redirect
+forwards arguments implicitly, the site reports `argument_syntax_unavailable`.
+The graph preserves source links even in redirect cycles that Dart rejects.
+Concise constructors such as `factory make()` and `new named()` use the
+same IDs as their full spellings. Dart introduced this syntax in 3.13.
 
 ## Swift self and cleanup
 
@@ -342,7 +469,9 @@ cannot accept the argument count. A unique exact arity can win. A competing
 accessible signature on an inspected base class can prevent a match.
 If the local method cannot take that many arguments, a unique public or
 protected instance method on the direct base class can win by exact
-arity. For a single bare argument, the explicit type of a local or field
+arity. This lookup follows the resolved base class. An ambiguous import
+cannot redirect a call to a global class with the same name.
+For a single bare argument, the explicit type of a local or field
 can keep the call on the derived class. Trailmark treats `T?` and `T` as
 the same type here only when it can identify `T` as a class. These
 inferences do not model implicit conversions or runtime dispatch.
@@ -363,6 +492,9 @@ context, and no uninspected base-class family. Named arguments, generic methods,
 `params`, reference parameters, virtual methods, differing provided types, and
 families spread across declaration contexts remain uncertain. Directory merging
 rechecks the family and can retract an earlier per-file selection.
+The `context` field in `csharp_optional_signature` numbers the parts of
+each type within a file, starting at zero. Adding blank lines or moving
+an unrelated declaration leaves this number unchanged.
 
 ## C++ cast receivers
 

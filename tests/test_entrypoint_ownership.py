@@ -153,9 +153,18 @@ def test_swift_main_uses_owning_type_not_line_distance(
     )
     engine = QueryEngine.from_directory(str(tmp_path), language="swift")
     surface = {entry["node_id"]: entry for entry in engine.attack_surface()}
-    assert set(surface) == {"app:App.main", "app:Other.main"}
+    assert set(surface) == {"app:App.main"}
     assert surface["app:App.main"]["trust_level"] == TrustLevel.UNTRUSTED_EXTERNAL.value
-    assert surface["app:Other.main"]["trust_level"] == TrustLevel.TRUSTED_INTERNAL.value
+    assert not engine.entrypoint_evidence("app:Other.main")
+
+    source = tmp_path / "app.swift"
+    source.write_text(source.read_text().replace("@main", "// @main"))
+    fallback = QueryEngine.from_directory(str(tmp_path), language="swift")
+    assert {e["node_id"]: e["trust_level"] for e in fallback.attack_surface()} == {
+        "app:App.main": TrustLevel.TRUSTED_INTERNAL.value,
+        "app:Other.main": TrustLevel.TRUSTED_INTERNAL.value,
+    }
+    assert [e["rule"] for e in fallback.entrypoint_evidence()] == ["main_name", "main_name"]
 
 
 @pytest.mark.mutation_fast

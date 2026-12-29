@@ -155,6 +155,7 @@ def _extract_field(
         return
     name = node_text(name_node)
     field_id = f"{object_id}.{name}"
+    role = "input_field" if node.type == "input_value_definition" else "field"
     graph.nodes[field_id] = CodeUnit(
         id=field_id,
         name=name,
@@ -162,16 +163,9 @@ def _extract_field(
         location=make_location(node, file_path),
         parameters=_arguments(node, source),
         return_type=_type_ref(node),
-        attributes=(("schema_role", _field_role(object_id)),),
+        attributes=(("schema_role", role),),
     )
     add_contains_edge(graph, object_id, field_id)
-
-
-def _field_role(object_id: str) -> str:
-    parent = object_id.rsplit(":", 1)[-1]
-    if parent in {"Query", "Mutation", "Subscription"}:
-        return "root_operation"
-    return "field"
 
 
 def _arguments(node: Node, source: bytes) -> tuple[Parameter, ...]:
@@ -199,19 +193,21 @@ def _arguments(node: Node, source: bytes) -> tuple[Parameter, ...]:
 
 
 def _type_ref(node: Node) -> TypeRef | None:
-    type_node = first_child_type(node, frozenset({"type"}))
-    if type_node is None:
+    """Build wrappers from syntax so punctuation in comments cannot affect the type."""
+    type_node = first_child_type(node, {"type"})
+    if type_node is None or type_node.has_error:
         return None
-    return _wrapped_type(node_text(type_node))
-
-
-def _wrapped_type(text: str) -> TypeRef:
-    text = "".join(text.split())
-    if text.endswith("!"):
-        return TypeRef(name=text, generic_args=(_wrapped_type(text[:-1]),))
-    if text.startswith("[") and text.endswith("]"):
-        return TypeRef(name=text, generic_args=(_wrapped_type(text[1:-1]),))
-    return TypeRef(name=text)
+    wrappers: list[str] = []
+    for child in descendants(type_node):
+        if child.type in {"non_null_type", "list_type"}:
+            wrappers.append(child.type)
+        elif child.type == "named_type":
+            ref = TypeRef(name=node_text(child))
+            for wrapper in reversed(wrappers):
+                name = f"[{ref.name}]" if wrapper == "list_type" else f"{ref.name}!"
+                ref = TypeRef(name=name, generic_args=(ref,))
+            return ref
+    return None
 
 
 def _assign_roots(graph: CodeGraph) -> None:

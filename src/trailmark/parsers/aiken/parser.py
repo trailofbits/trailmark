@@ -269,8 +269,9 @@ class _Extractor:
             for n in owned
             if n.type in {"if", "when_case", "and", "or"}
         ]
+        validator_member = node.type in {"validator_hook", "validator_fallback"}
         is_handler = name in _HANDLERS and (
-            node.type in {"validator_hook", "validator_fallback"}
+            validator_member
             or (
                 node.type == "function"
                 and self.graph.nodes[owner].kind == NodeKind.CONTRACT
@@ -308,7 +309,9 @@ class _Extractor:
             attributes=attributes,
         )
         add_contains_edge(self.graph, owner, ident)
-        if anonymous_name is None:
+        # Named validators expose handlers through the validator's qualified ID.
+        # Binding a bare purpose here would hide module functions and imports.
+        if anonymous_name is None and not validator_member:
             self.bindings[owner][name] = ident
         self.parents[ident] = owner
         self.bindings[ident] = dict.fromkeys(p.name for p in params)

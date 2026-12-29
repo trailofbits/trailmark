@@ -128,9 +128,13 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/languages.md", "inside quantifiers and closures in a proof or contract"),
     ("docs/parser-coverage.md", "When matching a Kani call or a Verus proof reference"),
     ("docs/languages.md", "use verus as checked;"),
+    ("docs/languages.md", "An earlier invocation keeps its binding"),
+    ("docs/languages.md", "`vstd::prelude::verus!` bypasses textual shadowing"),
+    ("docs/languages.md", "`use {::verus as checked};` bypasses a local `verus` macro"),
     ("docs/languages.md", "`signature`, `axiom` or `assume_specification`"),
     ("docs/languages.md", "Trailmark omits bodyless signatures that lack recognized clauses"),
     ("docs/graph-model.md", "A `specification` node owns source clauses"),
+    ("docs/graph-model.md", "class declares `T` and the method declares `U`"),
     ("docs/python-api.md", "A bodyless Verus declaration can own clauses"),
     ("docs/languages.md", "in the result computation type remain"),
     ("docs/languages.md", "Bare exception lists supply an `exceptional_condition`"),
@@ -140,9 +144,15 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/python-api.md", "A precondition search excludes them"),
     ("docs/python-api.md", "zero-based UTF-8 byte columns"),
     ("docs/graph-model.md", "ignoring both source positions"),
+    ("docs/graph-model.md", "Compound signatures can name more than one local declaration"),
+    ("docs/graph-model.md", "in the nearest enclosing block before the module"),
+    ("docs/graph-model.md", "`rust_scoped_type_names` lists the bare names"),
+    ("docs/graph-model.md", "This lookup skips qualified paths"),
     ("docs/parser-coverage.md", "## Verification clauses"),
     ("docs/parser-coverage.md", "a single direct wildcard import"),
     ("docs/parser-coverage.md", "an identified framework or Kani proof harness"),
+    ("docs/parser-coverage.md", "use kani::contracts::requires as gate;"),
+    ("docs/parser-coverage.md", "Importing `kani::contracts::*` alone does not identify"),
     ("README.md", "Query unresolved contract candidates separately"),
     ("docs/parser-coverage.md", "Move retains `requires` and `ensures`"),
     (
@@ -155,15 +165,34 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/python-api.md", "`verify_sources=True`"),
     ("docs/graph-model.md", "an unavailable or ambiguous Python base never falls back"),
     ("docs/graph-model.md", "Go containment resolves receiver declarations"),
+    ("docs/graph-model.md", "generic parameter hides an unrelated type of the same name"),
+    ("docs/graph-model.md", "FunC atomic and polymorphic types cannot bind to foreign classes"),
     ("docs/parser-coverage.md", "Go gives direct callback arguments to selector calls"),
+    ("docs/parser-coverage.md", "the creator owns the `append` call"),
+    ("docs/parser-coverage.md", "Failure traces stop at this edge with `unknown_execution`"),
     ("docs/parser-coverage.md", "These nodes own their calls and branches"),
     ("docs/parser-coverage.md", "a function literal returned as the sole result"),
     ("docs/parser-coverage.md", "Rust closures inside functions and methods"),
+    ("docs/entrypoint-patterns.md", "including unnamed parameters in C23"),
+    ("docs/entrypoint-patterns.md", "an ellipsis disqualifies the definition"),
     ("docs/call-resolution.md", "the closure owns the call to `render`"),
     ("docs/entrypoints.md", "Unary gRPC methods require an embedded server stub"),
+    ("docs/entrypoints.md", "stable local aliases"),
+    ("docs/entrypoint-patterns.md", "Grouping parentheses preserve the HTTP handler binding"),
+    (
+        "docs/entrypoint-patterns.md",
+        "its address blocks resolution, even inside a branch or closure",
+    ),
     ("docs/entrypoints.md", "`axum.route`, `actix-web.route` and `warp.route`"),
     ("docs/entrypoints.md", "Direct closures bind by source position"),
+    ("docs/entrypoints.md", "An immutable local alias can bind to the named handler"),
+    (
+        "docs/entrypoint-patterns.md",
+        "initializer and keeps `selected` in the registration evidence",
+    ),
+    ("docs/entrypoint-patterns.md", "Mutable bindings, alias chains and computed handler values"),
     ("docs/entrypoints.md", "Ktor requires a routing import"),
+    ("docs/entrypoints.md", "An object or companion method needs [`@JvmStatic`]"),
     ("docs/entrypoint-patterns.md", "a unique top-level extension with a Ktor receiver"),
     (
         "docs/entrypoint-patterns.md",
@@ -182,13 +211,40 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/entrypoints.md", "`ktor.route` evidence records the verb"),
     ("docs/entrypoint-patterns.md", "returning `IActionResult` can match by convention"),
     ("docs/entrypoint-patterns.md", "A field typed `WebApplication` needs a file-level"),
+    ("docs/entrypoints.md", "Apple delegate callbacks require instance methods"),
+    ("docs/entrypoints.md", "`AppKit.NSApplication`, `UIKit.UIApplication` and `UIKit.UIScene`"),
+    ("docs/entrypoints.md", "launch preparation and completion, background fetch"),
+    ("docs/entrypoints.md", "Swift `static`, `class` and `@nonobjc` methods do not qualify"),
     ("docs/entrypoints.md", "tests/fixtures/entrypoints/README.md"),
+    ("docs/entrypoints.md", "rule `python.main_module` identifies the call site and target"),
+    ("docs/entrypoints.md", "a recognized guard keeps `python.main_guard`"),
     ("docs/entrypoints.md", "`vapor.route` checks typed router parameters"),
+    ("docs/entrypoints.md", "`routes.get(use: index)`"),
+    ("docs/entrypoints.md", "For `webSocket`, `onUpgrade:` accepts a closure"),
+    ("docs/entrypoints.md", "method taking `Request` then `WebSocket`"),
+    ("docs/entrypoints.md", "Parentheses can group a callback."),
     ("docs/entrypoints.md", "`swiftui.open_url` binds"),
+    ("docs/entrypoints.md", "only that method keeps the Swift `main_name` fallback"),
+    ("docs/entrypoints.md", "Selecting this default also removes unrelated Swift CLI fallbacks"),
+    ("docs/entrypoints.md", "`swiftui.app` records the attribute on the type"),
+    ("docs/entrypoints.md", "An explicit zero-argument type method `main` takes precedence"),
     ("docs/entrypoints.md", "Regal `report contains` rules"),
+    ("docs/entrypoints.md", "top-level `onRequest` whose first positional parameter"),
+    ("docs/entrypoints.md", "a prefix such as `api` in `api.RequestContext`"),
+    ("docs/entrypoints.md", "[`as _`](https://dart.dev/language/libraries) as a wildcard"),
+    ("docs/entrypoints.md", "[`_middleware.dart`](https://dart-frog.dev/basics/middleware/)"),
     ("docs/entrypoints.md", "`HTTP.listen` or `HTTP.listen!`"),
+    ("docs/entrypoints.md", "`import HTTP as H` and `import HTTP: listen! as start`"),
+    ("docs/entrypoints.md", "one positional request or stream without mandatory"),
+    ("docs/call-resolution.md", "`H.listen!(respond, 8080)` can supply `script.handler`"),
     ("docs/entrypoints.md", "`love.run`, `love.update` and `love.draw`"),
+    ("docs/entrypoints.md", "Here only `game.draw` receives a LÖVE tag."),
+    ("docs/entrypoints.md", "`wheelmoved`, `touchpressed`, `touchreleased` and `touchmoved`"),
+    ("docs/languages.md", "LÖVE 11.5 callbacks"),
     ("docs/entrypoint-patterns.md", "Qualified `Servant.Server` also matches"),
+    ("docs/entrypoint-patterns.md", "a, b :: Config -> (Http.Server Api)"),
+    ("docs/entrypoint-patterns.md", "This table selects `getHealth` and `handlePingR`"),
+    ("docs/entrypoints.md", "flat inline route table"),
     ("docs/entrypoint-patterns.md", "can also export `websocket_handle/2`"),
     ("docs/entrypoint-patterns.md", "io.awspring.cloud.messaging.listener.annotation.SqsListener"),
     ("docs/parser-coverage.md", "Lean can recover a trailing unindented IO definition"),
@@ -197,23 +253,44 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/parser-coverage.md", "Aiken can retry a validator file"),
     ("docs/call-resolution.md", "`Base.Experimental.@sync`"),
     ("docs/languages.md", "including public impl methods"),
+    ("docs/entrypoint-patterns.md", "Unnamed parameters count toward the signature"),
+    ("docs/entrypoint-patterns.md", "Reads take `uv_stream_t *`, `ssize_t` and `const uv_buf_t *`"),
     ("docs/entrypoints.md", "`libuv.stream` rule checks the third argument"),
+    ("docs/entrypoints.md", "C startup names at global scope"),
     ("docs/entrypoints.md", "`qt.connect` matches selected Qt input signals"),
+    ("docs/entrypoints.md", "`c.constructor` and `cpp.constructor` rules"),
+    ("docs/entrypoints.md", "`objc.load` points to the selector"),
+    ("docs/entrypoints.md", "These native hooks leave `runtime_activation` unresolved"),
     ("docs/languages.md", "Qt slots can resolve across C++ files in one directory"),
+    ("docs/entrypoints.md", "Parentheses can group the registrar, signal, context or callback."),
+    ("docs/entrypoints.md", "`&(Window::submit)` for a nonstatic member function."),
+    ("docs/languages.md", "`Sub Push() Implements ILog.Write, ISink.Send` keeps `Push`"),
+    ("docs/languages.md", "type-level `Implements` clause adds interface relationships"),
     ("docs/languages.md", "An axum, actix-web or warp builder"),
     ("docs/entrypoint-patterns.md", "At least one must come from the stub package"),
     ("docs/entrypoint-patterns.md", "Both packages must share the same nearest `go.mod`"),
     ("docs/entrypoint-patterns.md", "A same-file factory can also bind"),
     ("docs/entrypoint-patterns.md", "both branches must lead to a router"),
     ("docs/entrypoint-patterns.md", "single-field tuple struct"),
+    ("docs/entrypoint-patterns.md", "delete|options|query|any|match"),
+    ("docs/entrypoint-patterns.md", "introduced `Route::query` for the HTTP `QUERY` method"),
     ("docs/entrypoint-patterns.md", "`warp::fs::dir`"),
     ("docs/entrypoint-patterns.md", "must start with a warp path or verb filter"),
     ("docs/entrypoint-patterns.md", "Trailmark tags the trailing verb lambda"),
-    ("docs/entrypoint-patterns.md", "An async main attribute"),
+    ("docs/entrypoint-patterns.md", "An async main attribute on `async fn main()`"),
+    ("docs/entrypoint-patterns.md", "`#[actix_rt::main]` and `#[rocket::main]`"),
+    ("docs/entrypoint-patterns.md", r"`Sensio\Bundle\FrameworkExtraBundle\Configuration\Route`"),
+    ("docs/entrypoint-patterns.md", "using that legacy class does not qualify"),
+    ("docs/entrypoint-patterns.md", "use tokio::main as launch;"),
+    ("docs/entrypoint-patterns.md", "A local module can hide a crate name"),
+    ("docs/entrypoint-patterns.md", "launcher supplied only through `cfg_attr`"),
+    ("docs/entrypoints.md", "Grouping parentheses preserve the callback."),
+    ("docs/entrypoints.md", "its own `onOpenURL` in the same file"),
     ("docs/entrypoint-patterns.md", "The second argument supplies buffers"),
     ("docs/entrypoint-patterns.md", "String-based connections and custom signals do not match"),
     ("docs/parser-coverage.md", "at most 64 syntactic source profiles"),
     ("docs/parser-coverage.md", "Function-body calls are never removed as annotations"),
+    ("docs/entrypoints.md", "`main` and `recv_internal` both receive internal messages"),
     ("docs/parser-coverage.md", "4 KiB and 32 parenthesis levels"),
     ("docs/parser-coverage.md", "`trailing_annotation` role"),
     ("docs/parser-coverage.md", "still rejects recovered C++ and Objective-C source"),
@@ -234,16 +311,36 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
         "docs/call-resolution.md",
         "Solidity receiver calls inside comparisons retain the callee text",
     ),
+    ("docs/call-resolution.md", "or apply a modifier such as `Parent.guard(7)`"),
+    ("docs/call-resolution.md", "conflicting imports leave the base unresolved"),
+    ("docs/graph-model.md", "Solidity bases respect [named and namespace imports]"),
+    (
+        "docs/call-resolution.md",
+        "Solidity `super.calc()` can reach the nearest implemented `internal` or `public` method",
+    ),
+    (
+        "docs/call-resolution.md",
+        "Adding a descendant with multiple bases can therefore turn an earlier `super` binding",
+    ),
     (
         "docs/languages.md",
         "The inherited `effect` string is retained on unannotated implementations",
     ),
     ("docs/languages.md", "Routine recovery respects top-level statement boundaries"),
+    ("docs/entrypoint-patterns.md", "### VM entry pragmas"),
+    ("docs/entrypoint-patterns.md", "A literal `false` disables it"),
+    ("docs/entrypoint-patterns.md", "Trailmark accepts `_.pragma` from a core import only if"),
+    ("docs/entrypoint-patterns.md", "`// @dart=3.6` selects Dart 2.12 through 3.6"),
+    ("docs/entrypoint-patterns.md", "`dart.vm_entry_point` candidate with `build_condition`"),
+    ("docs/entrypoint-patterns.md", "Flutter lifecycle methods such as `build`"),
     ("docs/parser-coverage.md", "Inline visibility modifiers"),
     ("docs/languages.md", "Proof expressions keep their computational continuations"),
     ("docs/languages.md", "Recovered Rocq and WhyML declarations and references"),
     ("docs/languages.md", "Thrift service `extends` clauses retain `inherits` edges"),
     ("docs/languages.md", "GraphQL `implements` clauses retain interface"),
+    ("docs/languages.md", "byte order marks inside GraphQL types"),
+    ("docs/languages.md", "A bare carriage return ends a GraphQL comment"),
+    ("docs/languages.md", "Input object fields have `schema_role=input_field`"),
     ("docs/languages.md", "Tact traits retain their method and receiver declarations"),
     ("docs/parser-coverage.md", "Explicit ECMAScript named imports"),
     ("docs/parser-coverage.md", "`constructor_call` metadata"),
@@ -261,6 +358,11 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/parser-coverage.md", "C++ also retains literal namespaces"),
     ("docs/languages.md", "File includes resolve by their exact path"),
     ("docs/languages.md", "Dafny uses Dafny 4 function syntax"),
+    ("docs/entrypoints.md", "groups files in an `include` cycle before identifying roots"),
+    ("docs/entrypoints.md", "Importing a module does not include a file with the same name"),
+    ("docs/entrypoints.md", "Unresolved includes leave visible startup methods eligible"),
+    ("docs/entrypoints.md", "A marked method takes precedence over `Main`"),
+    ("docs/entrypoints.md", "`{:main false}` also marks a method"),
     ("docs/languages.md", "`{:trigger ...}` expressions record proof references"),
     ("docs/languages.md", "Quantifier patterns (`{:pattern ...}`) record proof references"),
     ("docs/languages.md", "Unavailable program callees retain"),
@@ -307,6 +409,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ),
     ("docs/languages.md", "diagnosed once per opaque boundary"),
     ("docs/entrypoints.md", "except declarations explicitly marked non-executable"),
+    ("docs/entrypoints.md", "can receive a `List<String>`, even when that parameter is optional"),
     ("CONTRIBUTING.md", "supplies unstripped symbols only after every executable byte matches"),
     (
         "docs/binaries.md",
@@ -361,29 +464,57 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/entrypoints.md", "Candidate discovery never promotes a reference to an entrypoint"),
     ("docs/entrypoints.md", "terminal names alone never bind a declaration"),
     ("docs/entrypoints.md", "Registration does not create a call edge to the handler"),
-    ("docs/entrypoints.md", "group/guard callback receivers"),
+    ("docs/entrypoints.md", "`postgresql.trigger` evidence to a stored function"),
+    ("docs/entrypoints.md", "Trigger arguments do not select an overload"),
+    ("docs/entrypoints.md", "reparses the top-level trigger statement"),
+    ("docs/entrypoints.md", "Unqualified names retain `search_path` uncertainty"),
+    ("docs/entrypoints.md", "`group(prefix, options, run)`"),
+    ("docs/entrypoints.md", "`guard(options, run)`"),
+    ("docs/entrypoints.md", "Neither the group callback nor a guard hook becomes a handler"),
+    ("docs/entrypoint-patterns.md", "Inline group and guard callbacks receive a child router"),
     ("docs/entrypoint-patterns.md", "### Elysia"),
     ("docs/entrypoints.md", "Elysia HTTP registrations"),
     ("docs/entrypoints.md", "the exact inspected file takes precedence"),
     ("docs/entrypoints.md", "`export const GET = wrap(localHandler)`"),
     ("docs/entrypoints.md", "Legacy Deno standard library `serve` imports"),
+    ("docs/entrypoints.md", "`if (import.meta.main)` guard"),
+    ("docs/entrypoints.md", "`ecmascript.main_guard` evidence links each call site"),
     ("docs/entrypoints.md", "`@MessagePattern` and `@EventPattern` mark `third_party`"),
+    ("docs/entrypoints.md", "Unbound bare names still match by convention"),
+    ("docs/entrypoint-patterns.md", "a type-only import blocks the bare-name convention"),
+    ("docs/entrypoint-patterns.md", "`@nestjs/websockets` for `SubscribeMessage`"),
+    ("docs/entrypoints.md", "argument to `app.openapi` supplies the request handler"),
+    ("docs/entrypoint-patterns.md", "`app.openapi(config, handler, hook)`"),
+    ("docs/entrypoint-patterns.md", "retains the written path template"),
     ("docs/entrypoint-patterns.md", "`http`, `https`, `node:http` and `node:https`"),
     ("docs/entrypoint-patterns.md", "exported handlers in `+server.js` and `+server.ts`"),
     ("docs/entrypoint-patterns.md", "`ExportedHandler` annotation, assertion or `satisfies`"),
     ("docs/languages.md", "parameter typed as `FastifyInstance`, `Hono` or `OpenAPIHono`"),
+    ("docs/languages.md", "`router: (Hono<Env>)`. Union and intersection types stay unresolved"),
+    ("docs/entrypoints.md", "`(app.get)('/ok', serve)` selects the same handler"),
+    ("docs/entrypoints.md", "Computed keys and conditional method selection stay unresolved"),
     ("docs/entrypoints.md", "contract apply to every supported frontend"),
     ("docs/entrypoints.md", "decorated with `pyramid.view.view_config`"),
+    ("docs/entrypoints.md", "Without that table, look for an uppercase initial"),
+    ("docs/entrypoint-patterns.md", "A method listed for another service does not qualify"),
+    ("docs/entrypoint-patterns.md", "Both unary and streaming methods take two positional"),
+    ("docs/entrypoint-patterns.md", "registration function alone does not reveal its RPC names"),
     ("docs/entrypoints.md", "standard methods on `ModelViewSet[Model]`"),
     ("docs/entrypoints.md", "an explicit import can include the package prefix"),
     ("docs/entrypoint-patterns.md", "check its literal `__all__` list or tuple"),
     ("docs/parser-coverage.md", "Python methods under class-level `if`, `elif` and `else`"),
     ("docs/call-resolution.md", "an entrypoint tag without a call edge from the registration"),
     ("docs/entrypoints.md", "Existing `main` and framework tags take precedence"),
+    ("docs/entrypoints.md", "imports visible at the method, including aliases and grouped imports"),
+    ("docs/entrypoint-patterns.md", "within the same namespace block"),
+    ("docs/entrypoint-patterns.md", "in the global namespace remains a convention"),
     ("docs/entrypoints.md", "Callback arrays can use `__CLASS__`"),
     ("docs/entrypoints.md", "After `register Sinatra::Namespace`"),
+    ("docs/entrypoints.md", "invoke protected or private `perform` methods"),
     ("docs/entrypoints.md", "`@MutationMapping` and `@SubscriptionMapping`"),
     ("docs/entrypoints.md", "A `@RabbitHandler` method needs `@RabbitListener`"),
+    ("docs/entrypoints.md", "Plumber route annotations can span blank lines"),
+    ("docs/entrypoint-patterns.md", "the app's server takes precedence"),
     ("docs/entrypoints.md", "`shinyApp`, `shinyServer` and `runGadget`"),
     ("docs/entrypoints.md", "`require_login` from `Dancer2::Plugin::Auth::Extensible`"),
     ("docs/entrypoints.md", "`$self->routes` or a local router"),
@@ -391,6 +522,9 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/entrypoint-patterns.md", "`index` in `Site::Controller::HomePage`"),
     ("docs/languages.md", "servers inside gadget functions"),
     ("docs/languages.md", "Mojolicious and Dancer registrations"),
+    ("docs/languages.md", "A literal qualified code reference"),
+    ("docs/entrypoints.md", "the referenced function need only be loaded"),
+    ("docs/entrypoint-patterns.md", "loads the package at compile time, even below the route"),
     ("docs/entrypoint-patterns.md", "A `views.py` filename alone is insufficient"),
     ("docs/entrypoint-patterns.md", "wrapped call such as `sys.exit(run())`"),
     ("docs/entrypoint-patterns.md", "directly or in a `'uses'` entry"),
@@ -413,10 +547,23 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/parser-coverage.md", "Java constructor binding also runs after the directory merge"),
     ("docs/parser-coverage.md", "Anonymous Java subclasses record source-located base type"),
     ("docs/parser-coverage.md", "Interface default-method dispatch is not resolved"),
+    ("docs/parser-coverage.md", "Named Java subclasses can resolve [bare inherited calls]"),
+    ("docs/call-resolution.md", "an inspected superclass method with `inferred` confidence"),
+    ("docs/call-resolution.md", "Package access must hold along the entire inheritance path"),
+    ("docs/call-resolution.md", "the superclass edge and explicit `super()` constructor chaining"),
     ("docs/languages.md", 'edge_kinds=("calls", "corresponds_to")'),
     ("docs/languages.md", "longer than 63 characters"),
+    ("docs/languages.md", "`sample:Box.Operator CType` owns the explicit calls"),
     ("docs/graph-model.md", "formal signature &rarr; implementation"),
+    ("docs/languages.md", "`tools:App.Item`"),
+    ("docs/languages.md", "Private types remain local to their owner"),
+    ("docs/languages.md", "`New Outer.Item(42)` keeps one constructor site"),
     ("docs/parser-coverage.md", "VB.NET uses a bundled grammar with source-preserving corrections"),
+    ("docs/parser-coverage.md", "Blank lines and comments can precede or separate `Option`"),
+    ("docs/parser-coverage.md", "File headers can contain nested `#Region` blocks of comments"),
+    ("docs/languages.md", "attribute belongs to `value` and cannot mark `Run` as an entrypoint"),
+    ("docs/languages.md", "`AddHandler` and `RemoveHandler` preserve calls in both operands"),
+    ("docs/languages.md", "Inline and multiline `Sub` lambdas own their calls"),
     ("docs/installation.md", "VB.NET also uses a bundled grammar"),
     ("docs/parser-coverage.md", "arrows inherit lexical `this`"),
     ("docs/parser-coverage.md", "`{owner}.{name}@ambiguous`"),
@@ -430,8 +577,17 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
         "dated changelog heading, wheel metadata and root sdist `PKG-INFO` must agree.",
     ),
     ("docs/parser-coverage.md", "Erlang callable IDs include arity: `module:function/2`."),
+    ("docs/parser-coverage.md", "both target `worker:pick/1`."),
+    ("docs/entrypoints.md", "A quoted behaviour such as `-behaviour('gen_server').`"),
+    ("docs/entrypoint-patterns.md", "Redundant atom quotes work in behaviour, export"),
+    ("docs/entrypoint-patterns.md", "`nowarn_export_all` does not enable exports"),
+    ("docs/entrypoints.md", "A literal, unconditional `-compile(export_all).`"),
+    ("docs/parser-coverage.md", "`erlang_export_all=true` unless exported explicitly"),
     ("docs/parser-coverage.md", "singleton methods use `file:Class.self.method`."),
     ("docs/parser-coverage.md", "Receivers stay on the declaring trait"),
+    ("docs/languages.md", "In `CInt(Value())`, only `Value()` is a call"),
+    ("docs/languages.md", "`GetType(Box)` names a type"),
+    ("docs/languages.md", "`New Box(Size()) {}` allocates an array"),
     ("docs/parser-coverage.md", "Logical rules have potential `calls` edges to their clauses"),
     ("docs/parser-coverage.md", "Constructor patterns do not create calls."),
     ("docs/parser-coverage.md", "`parse_incomplete` and `syntax_recovered` attributes"),
@@ -468,6 +624,13 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
         "docs/parser-coverage.md",
         "Known declaration wrappers take precedence over type-like arguments",
     ),
+    ("docs/languages.md", "Grouping a function name preserves the direct target"),
+    ("docs/languages.md", "The call site retains its parentheses"),
+    ("docs/languages.md", "A header alone cannot establish a direct target"),
+    ("docs/languages.md", "empty argument list in `(Name)()` rules out a cast"),
+    ("docs/languages.md", "`(factory())(value)` when the grammar reads it as a cast"),
+    ("docs/languages.md", "The outer call stays indirect"),
+    ("docs/languages.md", "skips cast disambiguation in recovered function bodies"),
     ("docs/languages.md", "disambiguate a parenthesized cast from an indirect call"),
     ("CONTRIBUTING.md", "tests/release_preflight.py --tag vX.Y.Z --dist dist/release"),
     ("CONTRIBUTING.md", "CI tests Python 3.12 through 3.15."),
@@ -489,12 +652,16 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/installation.md", "continues parsing ordinary Rust"),
     ("docs/installation.md", "parses Rust with the language-pack grammar instead"),
     ("docs/exceptions.md", "Only a callable's own signature declares exceptions"),
+    ("docs/exceptions.md", "Zig `pub` preserves error returns"),
     ("docs/exceptions.md", "Python bare raises infer unshadowed builtin exception names"),
     ("docs/parser-coverage.md", "Python module nodes own calls in top-level statements"),
     ("docs/exceptions.md", "they do not make it a raising function"),
     ("docs/exceptions.md", "A bare Ruby `raise` or `fail` is an uncertain `rethrow`"),
     ("docs/exceptions.md", "record the callee name as their expression"),
     ("docs/exceptions.md", "has no error type"),
+    ("docs/exceptions.md", "An implicit close adds no call site"),
+    ("docs/exceptions.md", "A failed initializer includes only earlier resources"),
+    ("docs/graph-model.md", '`reference_context="java_resource_close"`'),
     ("docs/graph-model.md", "Module-level raises remain module events"),
     ("docs/installation.md", "compiled source contents, Python ABI"),
     ("docs/installation.md", "Tree-sitter CLI 0.27.3"),
@@ -541,6 +708,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/python-api.md", "Binary, proxy, and synthetic nodes may retain the line range `(0, 0)`"),
     ("CONTRIBUTING.md", "Shared-helper mutants retain tests from"),
     ("CONTRIBUTING.md", "`--workers=4` already enables parallel"),
+    ("CONTRIBUTING.md", "Each mutant and neutral verification subprocess gets a private pytest"),
     ("CONTRIBUTING.md", "CI runs 32 mutation shards concurrently"),
     (
         "CONTRIBUTING.md",
@@ -597,6 +765,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/constraints.md", "Each candidate includes its current call-site `id`"),
     ("docs/constraints.md", "validation also applies to orphaned records"),
     ("docs/constraints.md", "Schema and provenance validation"),
+    ("docs/constraints.md", "`type int float32` can cause an integer argument to round."),
     ("docs/constraints.md", "unsatisfiable_incoming_constraint"),
     ("docs/constraints.md", "semantic contradictions such as `length == 35`"),
     ("docs/constraints.md", "Every feasible incoming alternative must agree"),
@@ -633,6 +802,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
         "incoming route's predicate, accepted claims, gaps and proposed `unblock` assumptions.",
     ),
     ("docs/constraints.md", "Mapping proposals require particular care with receivers"),
+    ("docs/constraints.md", "A decorator can reorder arguments even for parameters before `/`."),
     ("docs/python-api.md", "`unblock` proposes explicit assumptions for review and reuse"),
     ("docs/graph-model.md", "immutable `SiteContribution` records"),
     ("docs/skills-compatibility.md", "review its proposed `unblock` assumptions"),
@@ -771,17 +941,30 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/languages.md", "opaque macros or function bodies"),
     ("docs/languages.md", "file:<chunk>"),
     ("docs/languages.md", "A shadowed `require` does not create an import"),
+    ("docs/languages.md", "The process working directory determines which file Lua opens"),
+    ("docs/languages.md", "The evidence adds no call to the chunk or entrypoint tag"),
+    ("docs/entrypoints.md", "records `lua.dofile` candidates at direct literal loads"),
     ("docs/languages.md", "syntax errors produce a warning"),
     # Solidity persistent state
+    ("docs/entrypoints.md", "`solidity.getter` evidence on the existing state variable"),
+    ("docs/entrypoints.md", "Public constants, immutables and transient variables"),
+    ("docs/entrypoints.md", "Legacy settings leave `compiler_version` unresolved"),
+    ("docs/entrypoints.md", "`sui.init` rule records a candidate"),
+    ("docs/entrypoints.md", "`move_dialect`, `module_publication`"),
     ("docs/languages.md", "state_variable"),
     ("docs/languages.md", "file:payments.spend"),
+    ("docs/languages.md", "Named validators require a qualifier"),
     ("docs/languages.md", "Aiken can resolve public functions through exact `use` paths"),
     ("docs/languages.md", "An absent edge is not proof"),
     ("docs/languages.md", "storage aliases"),
     ("docs/languages.md", "Other language parsers do not yet emit state-access edges"),
     # Julia dispatch and macro limits
+    ("docs/parser-coverage.md", "Long and short `(@main)(args)` methods"),
+    ("docs/entrypoints.md", "`julia.main` records the first unshadowed `@main`"),
     ("docs/call-resolution.md", "Multiple dispatch is not inferred"),
     ("docs/call-resolution.md", "Anonymous functions and `do` blocks own their calls"),
+    ("docs/call-resolution.md", "For `struct Route{T} <: Family{T}`, the type name is `Route`"),
+    ("docs/languages.md", "modules, types, direct supertypes"),
     # Query semantics
     ("docs/python-api.md", "Path queries return distinct node-ID sequences"),
     ("docs/python-api.md", "exact node ID first"),
@@ -810,6 +993,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/call-resolution.md", "receiver types"),
     ("docs/call-resolution.md", "outside its counts"),
     ("docs/call-resolution.md", "Zero unresolved calls is not proof"),
+    ("docs/call-resolution.md", "In `this.read()`, the receiver denotes the current contract"),
     ("docs/languages.md", "A dynamic `character.only=TRUE` package argument"),
     # Graph model and directory parsing
     ("docs/graph-model.md", "@line_column"),
@@ -1029,7 +1213,13 @@ def test_snapshot_diff_inputs_and_source_selection_are_documented() -> None:
     assert "Snapshot inputs preserve historical evidence" in guide
     assert "The command never reparses a snapshot automatically" in guide
     assert "including temporary git worktrees" in guide
+    assert "parameter or return types, `parameter_bindings`" in guide
     assert "diff snapshots, directories, and git revisions" in _flat("README.md")
+    assert "signatures, parameter bindings" in _flat("README.md")
+    api = _flat("docs/python-api.md")
+    assert "`changes.parameter_bindings` reports the full `before` and `after` profiles" in api
+    assert "A missing profile appears as `null`." in api
+    assert "A known profile with no parameters appears as `[]`." in api
 
 
 # ── Python API ─────────────────────────────────────────────────────────
@@ -1066,11 +1256,27 @@ def test_exception_evidence_contract_is_documented() -> None:
     assert "error_trace(name, *, max_depth=8, max_paths=100)" in _flat("docs/python-api.md")
     assert "--error-trace NAME" in _flat("docs/cli.md")
     assert "CodeGraph.error_evidence" in guide
+    assert "Compare failure evidence with `trailmark diff`" in _flat("README.md")
+    assert "An `error_evidence` change on a modified node" in _flat("docs/cli.md")
+    api = _flat("docs/python-api.md")
+    assert "`changes.error_evidence` compares the recorded failure operations" in api
+    assert "The `type_bindings` map shows which exception names" in api
+    assert "Region references use one-based positions" in api
+    assert "`resource_headers` links a resource specification to its cleanup event" in api
+    assert "groups its initializer calls with that signal" in api
+    assert "Each region lists only its direct members" in api
     trace = _flat("docs/exceptions.md")
+    assert "operations and their handler coverage" in trace
     assert "All built-in frontends" in _flat("README.md")
     for term in (
         "graph_boundary",
         "possible_bypass",
+        "possible_suppressed_close",
+        "unknown_resource_close_target",
+        "unknown_resource_close_effect",
+        "Moving a factory call before `try` can put its failure outside the catch",
+        "a direct `System` exception base can establish a catch",
+        "For FunC, `catch (_, code)` and other simple wildcard handlers",
         "ambient",
         "trigger_error",
         "fmt.Errorf",
@@ -1081,6 +1287,8 @@ def test_exception_evidence_contract_is_documented() -> None:
         "declared_exception",
         "proof_obligation",
         "schema_contract",
+        "`[Item!]` constrains each element and `[Item]!` constrains the list",
+        "Input object fields and arguments do not create result origins",
         "binary_unwind_unknown",
     ):
         assert term in trace
@@ -1200,11 +1408,51 @@ def test_language_keys_match_registry() -> None:
     assert set(keys) == set(supported_languages())
 
 
+def test_android_callback_scope() -> None:
+    assert "use the direct component base and parameter types" in _flat("docs/entrypoints.md")
+    guide = _flat("docs/entrypoint-patterns.md")
+    assert "API 35 overloads with a trailing `ComponentCaller`" in guide
+    assert "except the final `onBind`, plus `onStartJob` and `onStopJob`" in guide
+    assert "This fallback excludes the two job callbacks" in guide
+
+
 def test_entrypoint_coverage_lists_every_frontend() -> None:
     section = _raw("docs/entrypoints.md").split("## Framework coverage", 1)[1].split("###", 1)[0]
     rows = re.findall(r"^\| ([^|]+?) \| (.+) \|$", section, re.MULTILINE)
     languages = [name for name, _ in rows if name not in {"Language", "---"}]
     assert sorted(languages) == sorted(row[0] for row in _language_rows())
+
+
+def test_go_erlang_initialization_evidence() -> None:
+    guide = _flat("docs/entrypoints.md")
+    for text in (
+        "initialization hooks without adding attack-surface tags or caller edges",
+        "`go.init` identifies each package-level `init` declaration",
+        "Receiver methods named `init` do not qualify",
+        "`erlang.on_load` points from a literal `-on_load(Name/0).`",
+        "in the same module, even without an export",
+        "keeps the directive and leaves the target unresolved",
+    ):
+        assert text in guide
+
+
+def test_script_hooks_retain_runtime_uncertainty() -> None:
+    section = (
+        _flat("docs/entrypoints.md")
+        .split("### Script lifecycle hooks", 1)[1]
+        .split("### Startup and callback limits", 1)[0]
+    )
+    assert "Lifecycle evidence adds no entrypoint tags or call edges" in section
+    for rule in (
+        "php.register_shutdown_function",
+        "bash.trap_exit",
+        "ruby.at_exit",
+        "perl.BEGIN",
+        "r.onLoad",
+    ):
+        assert f"`{rule}`" in section
+    assert "`r.onLoad` resolves the binding to a direct, two-parameter `.onLoad`" in section
+    assert "unresolved `package_context` and `namespace_loading`" in section
 
 
 def test_language_extensions_match_registry() -> None:
@@ -1213,6 +1461,15 @@ def test_language_extensions_match_registry() -> None:
         language = key.strip("`")
         expected = set(_LANGUAGE_EXTENSIONS[language]) | _HEADER_EXTENSIONS.get(language, set())
         assert documented == expected, f"Language-guide extensions for {language} drifted"
+
+
+def test_powershell_script_module_export_evidence() -> None:
+    guide = _flat("docs/entrypoints.md")
+    assert "`powershell.implicit_export` records direct functions and filters" in guide
+    assert "`manifest_exports`, `import_selection` and `runtime_activation` unresolved" in guide
+    assert "An empty `Export-ModuleMember` disables default exports" in guide
+    assert "A later declaration of the same kind updates the exported body" in guide
+    assert "Default `.psm1` exports appear as [candidates]" in _flat("docs/languages.md")
 
 
 def test_language_overview_links_to_registry_checked_inventory() -> None:
@@ -1291,6 +1548,16 @@ def test_documented_example_graph(tmp_path: Path) -> None:
     assert [row["target"] for row in unresolved] == ["proxy.unresolved:auth.verify"]
 
 
+def test_active_job_visibility_example(tmp_path: Path) -> None:
+    source = _code_block_after("docs/entrypoint-patterns.md", "### Rails Active Job", "ruby")
+    (tmp_path / "example.rb").write_text(source)
+    engine = QueryEngine.from_directory(str(tmp_path), language="auto")
+    [entry] = engine.attack_surface()
+    assert entry["node_id"] == "example:SendReceipt.perform"
+    assert entry["description"] == "Rails Active Job perform method"
+    assert entry["attributes"]["ruby_visibility"] == "private"
+
+
 def test_shared_route_handler_example(tmp_path: Path) -> None:
     source = _code_block_after("docs/entrypoints.md", "Registrations and bindings", "javascript")
     (tmp_path / "app.js").write_text(source)
@@ -1305,6 +1572,7 @@ def test_shared_route_handler_example(tmp_path: Path) -> None:
     [
         ("### Django REST Framework", "python", "py", "Django REST Framework viewset action"),
         ("combines the literal namespace", "ruby", "rb", "Sinatra route block"),
+        ("### Plumber routes", "r", "R", "Plumber HTTP handler"),
         ("### Shiny gadgets", "r", "R", "Shiny HTTP handler"),
         ("### Mojolicious routers", "perl", "pm", "Mojolicious HTTP handler"),
         ("### Spring GraphQL", "java", "java", "Spring GraphQL handler"),
@@ -1549,7 +1817,10 @@ def test_header_link_provenance_contract() -> None:
         "function declared in an enclosing function",
         "identifier-only initializer arguments",
         "signature-only parameters do not introduce runtime bindings",
-        "Local-class heritage, static blocks, computed keys and field initializers",
+        "the module owns calls made while evaluating a top-level class",
+        "The enclosing callable owns those calls for a local class",
+        "Computed keys run before static fields and blocks",
+        "The class node owns instance field initializers",
         "Repeated TypeScript namespace blocks share a container",
         "splats, double splats",
         "`from typing import overload as ...` aliases",
@@ -1570,6 +1841,13 @@ def test_round5_binding_contracts(marker: str) -> None:
         "Getter and setter bodies",
         "Descendants of C# overloads",
         "different fixed positional arities",
+        "message such as `[Box read]` can link to `Box.+read` with inferred confidence",
+        "distinguish `send::` from `send:`",
+        "parameters introduced by a same-file macro also hide class names inside nested blocks",
+        "the expanded name owns the calls and captured blocks",
+        "as a class message in `.m` and an ivar message in `.mm`",
+        "imported or included with quotes before the send",
+        "conflicting superclass declarations stay unresolved",
         "default property backing ivars",
         "indexed once per body",
         "`$returned@line_column_endbyte`",
@@ -1617,6 +1895,10 @@ def test_zig_typed_local_navigation_contract() -> None:
     assert "unique local variable with an explicit named-container type" in text
     assert "direct `.init()` initializer" in text
     assert "parameters and captures block this inference" in text
+    assert "b: *const Box" in text
+    assert "`b.get()` to `Box.get` with inferred confidence" in text
+    assert "payload captures, imported types and ambiguous declarations" in text
+    assert "leaves mutable pointer receivers outside this inference" in text
 
 
 @pytest.mark.parametrize(
@@ -1627,7 +1909,12 @@ def test_zig_typed_local_navigation_contract() -> None:
         ("parser-coverage", "`call_sites()` retains the file's `source_parse_errors` gap"),
         ("call-resolution", "The limit includes unnamed and defaulted parameters"),
         ("parser-coverage", "restore a getter inside a property"),
+        ("parser-coverage", "Kotlin reads generic parameters from each declaration's own"),
         ("call-resolution", "a Kotlin object or companion method"),
+        ("call-resolution", "For `Box().work()`, Trailmark can infer a call to the member"),
+        ("call-resolution", "An implicit read adds no call site or default execution path"),
+        ("graph-model", '`reference_context="kotlin_delegated_read"` and the `property` name'),
+        ("parser-coverage", "can retain a possible getter as a source reference"),
         (
             "call-resolution",
             "positional argument count, accounting for optional positional defaults",
@@ -1643,9 +1930,14 @@ def test_zig_typed_local_navigation_contract() -> None:
         ("languages", "Unnamed parameters count toward arity"),
         ("languages", "a stable literal `our @EXPORT_OK`"),
         ("languages", "An unmodified local `require` result"),
+        ("languages", "`impl Read for Contract` can implement either an ABI or an ordinary trait"),
+        ("languages", "`service::Read` cannot borrow the local declaration"),
         ("languages", "a sibling file under the same `R/` directory"),
         ("languages", "after an assigned `if` stays in its containing callable"),
         ("languages", "intact ordinary methods can retain bare same-container links"),
+        ("languages", "Local declarations such as `Dim x As New Box(Value())`"),
+        ("languages", "`offset` is a value argument"),
+        ("languages", "the complete concatenation is one argument to `Show`"),
         ("languages", "Custom infix applications and parenthesized operator names"),
         ("languages", "Parenthesized predicates and function terms in equalities"),
         ("parser-coverage", "Python treats that root as a package for relative imports"),
@@ -1655,19 +1947,42 @@ def test_zig_typed_local_navigation_contract() -> None:
         ("parser-coverage", "grouped imports and `use function` aliases"),
         ("parser-coverage", "the namespace gains a `#namespace` suffix"),
         ("parser-coverage", "Union definitions and extensions link each member"),
+        ("parser-coverage", "For SQL and PL/pgSQL functions and procedures"),
+        ("parser-coverage", "looks through `ONLY` and recognizes `USING` sources"),
+        ("parser-coverage", "Each source follows the CTE scope of its own query"),
+        ("parser-coverage", "A common table expression (CTE) can shadow"),
         ("parser-coverage", "SQL can recover grouped joins"),
+        (
+            "parser-coverage",
+            "A bare `syscall.inspect` addresses the kernel export `::$kernel::inspect`.",
+        ),
         ("parser-coverage", "a unique public sibling function"),
         ("parser-coverage", "A `mod.masm` can link to a unique selected child file"),
+        ("languages", "typed procedures, structs, aliases, entrypoints, constants, invocations"),
+        ("parser-coverage", "struct fields link to unique types declared in the same file"),
+        ("parser-coverage", "Trailmark does not infer stack arguments at call sites."),
         ("parser-coverage", "FunC treats `op::item` as one name"),
+        ("parser-coverage", "FunC can recover wildcard catches"),
+        ("parser-coverage", "throughout the file and a clean second parse"),
         ("parser-coverage", "Sway records top-level `use` paths"),
+        ("call-resolution", "An unrelated file cannot provide a missing import"),
+        ("call-resolution", "A child of that library lives under `lib/`"),
         ("parser-coverage", "Erlang can resolve `?MODULE:name(args)`"),
         ("parser-coverage", "Circom records `imports` edges"),
+        ("parser-coverage", "Circom 2.2 buses appear as `struct` nodes"),
+        ("parser-coverage", "Each declaration group keeps its own edge"),
+        ("languages", "templates, functions, signals, buses, components"),
         ("parser-coverage", "Move excludes calls in inline `spec` blocks"),
         ("parser-coverage", "An `extends` function needs a matching receiver type"),
         ("parser-coverage", "Directory linking follows `data` paths and file-local imports"),
         ("parser-coverage", "the static prefix `found.vars` identifies the rule"),
         ("parser-coverage", "Ruby records literal top-level `require_relative` imports"),
+        ("parser-coverage", "a unique public singleton method in the same file"),
+        ("parser-coverage", "A transitive require can invalidate a target"),
+        ("parser-coverage", "A following `def self.run` stays public"),
+        ("parser-coverage", "`private_class_method :run` or `private :run` inside `class << self`"),
         ("parser-coverage", "Haskell links explicit imports to unique source module headers"),
+        ("parser-coverage", "one visible imported function or operator"),
         ("parser-coverage", "unconditional forwarding macro"),
         ("parser-coverage", "`objc_declaration_markers`"),
     ],
@@ -1695,6 +2010,27 @@ def test_swift_self_and_cleanup_resolution_contract() -> None:
     assert "Actual closures nested inside cleanup code keep their own nodes and calls" in text
 
 
+def test_csharp_base_type_contract() -> None:
+    text = _flat("docs/parser-coverage.md")
+    assert "including the first" in text and "`class Item : Marker {}` implements `Marker`" in text
+    assert "An interface uses `inherits` for each explicit base interface" in text
+    assert "Each partial declaration resolves its bases in its own scope" in text
+    assert "ambiguous and uninspected base names in `csharp_bases`" in text
+    assert "`csharp_exception_base` records the qualified name" in text
+    assert "first listed base as `inherits`" not in text
+
+
+def test_mvc_http_attribute_contract() -> None:
+    assert "`NonController` excludes the class" in _flat("docs/entrypoints.md")
+    guide = _flat("docs/entrypoint-patterns.md")
+    assert "A C# class method defaults to private" in guide
+    assert "A VB.NET class method defaults to public" in guide
+    assert "snippets without a controller name or marker" in guide
+    assert "a concrete controller can inherit a public HTTP action" in guide
+    assert "written parameter types and passing modes" in guide
+    assert "Both C# action checks honor aliases for `NonAction` and `NonController`" in guide
+
+
 def test_csharp_constructor_site_contract() -> None:
     text = _flat("docs/call-resolution.md")
     assert "Explicit C# `new Type(...)` expressions retain constructor call sites" in text
@@ -1702,11 +2038,49 @@ def test_csharp_constructor_site_contract() -> None:
     assert "namespace imports block binding to outer namesakes" in text
 
 
+def test_powershell_declared_class_bases() -> None:
+    guide = _flat("docs/languages.md")
+    for phrase in (
+        "an `inferred` `inherits` edge from `Route`",
+        "A later declaration blocks a same-named import",
+        "leading literal `using module ./lib.psm1`",
+        "`Import-Module` does not make classes available",
+        "The first name can itself be an interface",
+        "types and interface implementations unlinked",
+    ):
+        assert phrase in guide
+
+
+def test_java_servlet_version_contract() -> None:
+    assert "Jakarta Servlet 6.1 `doPatch`" in _flat("docs/entrypoints.md")
+    text = _flat("docs/entrypoint-patterns.md")
+    assert "public `service(ServletRequest, ServletResponse)` overload" in text
+    assert "leaves `servlet_version` unresolved" in text
+    assert "`javax.servlet` API has no `doPatch` callback" in text
+
+
 def test_cpp_h_directory_discovery_contract() -> None:
     text = _flat("docs/languages.md")
     assert "C, C++, and Objective-C directory scopes accept `.h` headers" in text
     assert "Objective-C takes precedence when selected, then C++, then C" in text
     assert "`.h` alone does not trigger automatic detection" in text
+
+
+def test_objc_free_function_scope_contract() -> None:
+    text = _flat("docs/languages.md")
+    assert "Calls through pointer variables or captured parameters keep uncertain sites" in text
+    assert "A `static` function in a separate source file cannot satisfy" in text
+    assert "checks quoted `#import` and `#include` paths" in text
+
+
+def test_objc_type_relationship_contract() -> None:
+    guide = _flat("docs/parser-coverage.md")
+    assert "`@interface Dog : Animal <Greeter>` inherits from `Animal` and implements" in guide
+    assert "protocol uses `module:@protocol(Greeter)`" in guide
+    assert "`executable=False` and cannot supply delegate entrypoints" in guide
+    assert "An `@optional` signature has `objc_optional=True`" in guide
+    assert "A forward `@class` declaration cannot supply a superclass" in guide
+    assert "These edges do not imply runtime dispatch" in guide
 
 
 def test_objc_conditional_implementation_contract() -> None:
@@ -1747,17 +2121,38 @@ def test_cpp_identity_and_preprocessing_contracts() -> None:
         "graph locations refer to the generated view",
         "Analyze each relevant configuration in its own graph",
         "report the missing graph coverage explicitly",
+        "For balanced preprocessor groups",
+        "bindings[*].conditional_guards",
+        '{"expression": "defined(LEFT)", "value": false}',
+        '{"expression": "MODE == 2", "value": true}',
+        "Snapshot diffs report a changed guard under `call_sites`",
         "first profile with fewer grammar errors",
         "different owners for the same physical function",
         "at most 64 recovery profile parses",
         "calls stay uncertain after directory linking",
-        "Java record declarations are currently skipped",
-        "Swift class inheritance and protocol-conformance edges are not extracted",
     ):
         assert text in guide
     assert (
         "preprocessing limitations and agent workarounds" in (REPO_ROOT / "AGENTS.md").read_text()
     )
+    assert "bindings[*].conditional_guards" in _flat("docs/python-api.md")
+    assert "preprocessor conditions around C, C++, and Objective-C calls" in _flat("README.md")
+
+
+def test_kotlin_swift_dart_type_hierarchy_contract() -> None:
+    guide = _flat("docs/parser-coverage.md")
+    for text in (
+        "Kotlin, Swift and Dart type hierarchies",
+        "unique inspected declarations with `inferred` confidence",
+        "`Route inherits Base` and `Route implements Port`",
+        "refining a protocol uses `inherits`",
+        "current package and explicit imports",
+        "preserves the original type's location",
+        "heuristic for a module",
+        "plain relative imports, including prefixes",
+        "Missing, ambiguous or inaccessible targets can leave no edge",
+    ):
+        assert text in guide
 
 
 def test_dart_constructor_resolution_contract() -> None:
@@ -1768,6 +2163,11 @@ def test_dart_constructor_resolution_contract() -> None:
         "Imported class aliases and inferred receiver types do not participate in "
         "constructor type lookup."
     ) in text
+    assert "`const Box(...)`, `new Box(...)`, `Box.new(...)`" in text
+    assert "A redirecting factory such as `factory Box(int n) = Impl.named;`" in text
+    assert "separate `= Impl.named` call site" in text
+    assert "forwards arguments implicitly, the site reports `argument_syntax_unavailable`" in text
+    assert "redirect cycles that Dart rejects" in text
 
 
 def test_dart_explicit_receiver_contract() -> None:
@@ -1790,6 +2190,20 @@ def test_csharp_qualified_static_call_contract() -> None:
     assert "later declarations can retract a per-file candidate" in guide
 
 
+def test_csharp_module_initializer_contract() -> None:
+    guide = _flat("docs/entrypoints.md")
+    for text in (
+        "For C# 9+, `csharp.module_initializer` records",
+        "It adds no attack-surface tag or caller edge",
+        "nonvirtual `static void` method with a body and no parameters",
+        "nongeneric and accessible from the module",
+        "explicit aliases and competing source types",
+        "Global imports use the same project groups",
+        "suppressed by `Conditional`",
+    ):
+        assert text in guide
+
+
 def test_csharp_optional_default_tie_contract() -> None:
     guide = _flat("docs/call-resolution.md")
     assert "a unique declaration with every parameter supplied wins" in guide
@@ -1797,6 +2211,8 @@ def test_csharp_optional_default_tie_contract() -> None:
     assert "can retract an earlier per-file selection" in guide
     assert "An apparent recursive call can instead refer to an unseen generic base" in guide
     assert "can block a recursive match, but cannot select a target" in guide
+    assert "This lookup follows the resolved base class" in guide
+    assert "`csharp_optional_signature` numbers the parts of each type within a file" in guide
 
 
 def test_csharp_conditional_recovery_contract() -> None:
@@ -1930,6 +2346,33 @@ def test_parser_plugin_contract_and_example(tmp_path: Path) -> None:
     assert module.location.start_line == module.location.end_line == 1
     assert graph.source_digests == {str(source): hashlib.sha256(source.read_bytes()).hexdigest()}
     QueryEngine.from_snapshot(QueryEngine.from_graph(graph).to_snapshot(), verify_sources=True)
+
+
+def test_java_record_contract() -> None:
+    assert "methods, classes, records, interfaces, enums" in _flat("docs/languages.md")
+    guide = _flat("docs/parser-coverage.md")
+    for text in (
+        "## Java records",
+        "classes with `java_record=true`",
+        "record components in header order",
+        "`java_compact_constructor=true`",
+        "Varargs retain their array type and have no binding profile",
+        "each written `implements` clause",
+        "Generated accessors, fields, constructors and methods have no source nodes",
+        "An explicit accessor named `equals()` has zero arguments",
+        "A wildcard import must yield one accessible declaration",
+        "separate blocks can use the same name",
+        "the record needs an accessible zero-argument constructor",
+    ):
+        assert text in guide
+
+
+def test_dotnet_attribute_resolution_scope() -> None:
+    assert "local namespace and type aliases" in _flat("docs/entrypoints.md")
+    guide = _flat("docs/entrypoint-patterns.md")
+    assert "legacy in-process model uses `Microsoft.Azure.WebJobs.FunctionName`" in guide
+    assert "alias takes precedence over the local spelling" in guide
+    assert "does not reconstruct build-wide imports" in guide
 
 
 def test_javascript_and_typescript_handler_binding_limits() -> None:

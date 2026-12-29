@@ -19,6 +19,7 @@ from trailmark.parsers._common import (
     add_contains_edge,
     add_module_node,
     compute_complexity,
+    first_child_by_type,
     make_location,
     module_id_from_path,
     node_text,
@@ -26,6 +27,7 @@ from trailmark.parsers._common import (
 )
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers.masm._modules import link_module_calls, record_modules
+from trailmark.parsers.masm._types import bindings, declaration, link_types, signature
 
 _BRANCH_NODE_TYPES = frozenset(
     {
@@ -83,8 +85,23 @@ def _visit_module(
 ) -> None:
     """Walk the top-level of a Miden assembly file."""
     add_module_node(root, file_path, module_id, graph)
-    for child in root.children:
+    graph._parse_state.resolved_type_files.add(file_path)
+    names = bindings(root)
+    declarations: dict[str, list[str]] = {}
+    for child in root.named_children:
+        if child.type != "type_decl":
+            continue
+        declared = declaration(child, module_id, file_path, _extract_docstring(child))
+        if declared is None:
+            continue
+        unit, refs = declared
+        if names[unit.name] == 1:
+            declarations[unit.id] = refs
+            graph.nodes[unit.id] = unit
+            add_contains_edge(graph, module_id, unit.id)
+    for child in root.named_children:
         _visit_top_level(child, file_path, module_id, graph)
+    link_types(graph, names, declarations)
 
 
 def _visit_top_level(
@@ -123,19 +140,27 @@ def _extract_procedure(
     complexity = compute_complexity(branches)
     docstring = _extract_docstring(node)
 
-    # Extract num_locals as a synthetic parameter for visibility.
-    params = _extract_num_locals(node)
+    params, result = signature(node)
+    num_locals = _extract_num_locals(node)
+    attrs = [("masm_role", "public" if visibility == "pub" else "private")]
+    if num_locals is not None:
+        if node.child_by_field_name("params") is None:
+            # Preserve the historical representation on untyped procedures.
+            params = (Parameter(name="num_locals", default=num_locals),)
+        else:
+            attrs.append(("masm_num_locals", num_locals))
 
     unit = CodeUnit(
         id=proc_id,
         name=proc_name,
         kind=NodeKind.FUNCTION,
         location=make_location(node, file_path),
-        parameters=tuple(params),
+        parameters=params,
+        return_type=result,
         cyclomatic_complexity=complexity,
         branches=tuple(branches),
         docstring=_prepend_visibility(visibility, docstring),
-        attributes=(("masm_role", "public" if visibility == "pub" else "private"),),
+        attributes=tuple(attrs),
     )
     graph.nodes[proc_id] = unit
     add_contains_edge(graph, module_id, proc_id)
@@ -224,8 +249,8 @@ def _extract_visibility(node: Node) -> str:
     return node_text(vis_node).strip()
 
 
-def _extract_num_locals(node: Node) -> list[Parameter]:
-    """Extract @locals(N) annotation as a synthetic num_locals parameter."""
+def _extract_num_locals(node: Node) -> str | None:
+    """Read the local storage count from @locals(N)."""
     for i, child in enumerate(node.children):
         if node.field_name_for_child(i) == "annotations" and child.type == "annotation":
             name_child = child.child_by_field_name("name")
@@ -237,8 +262,8 @@ def _extract_num_locals(node: Node) -> list[Parameter]:
                         if vc.type == "decimal":
                             text = node_text(vc).strip()
                             if text:
-                                return [Parameter(name="num_locals", default=text)]
-    return []
+                                return text
+    return None
 
 
 def _extract_docstring(node: Node) -> str | None:
@@ -301,9 +326,6 @@ def _walk_body(
                 )
             )
         if child.type == "invoke":
-            opcode = child.child_by_field_name("kind")
-            if opcode is not None and node_text(opcode) == "procref":
-                continue
             name = _invoke_target(child)
             if name:
                 calls.append((name, child))
@@ -325,13 +347,20 @@ def _branch_condition(node: Node) -> str:
 
 
 def _invoke_target(node: Node) -> str:
-    """Extract the invocation target path from an invoke node.
-
-    Invoke nodes have the form: exec.path, call.path, syscall.path, procref.path.
-    """
+    """Resolve a bare syscall in the kernel namespace before local lookup."""
     path_node = node.child_by_field_name("path")
-    if path_node is None:
+    kind = node.child_by_field_name("kind")
+    if path_node is None or kind is None or node_text(kind) == "procref":
         return ""
+    if node_text(kind) == "syscall" and not path_node.has_error:
+        path = first_child_by_type(path_node, "relative_path")
+        if path is not None and path.named_child_count == 1:
+            # A quoted name can itself contain "::". Keep significant quotes.
+            symbol = path.named_children[0]
+            name = _ident_text(symbol)
+            if not (name.isascii() and name.isidentifier()) and name != "$main":
+                name = node_text(symbol)
+            return f"::$kernel::{name}"
     return node_text(path_node).strip()
 
 
@@ -361,6 +390,10 @@ def _add_call_edges(
         target_name = segments[-1]
         qualified = "::" in call_name
         target_id = call_name if qualified else f"{module_id}:{target_name}"
+        target = graph.nodes.get(target_id)
+        non_callable = target is not None and target.kind in {NodeKind.STRUCT, NodeKind.TYPE}
+        if non_callable:
+            target_id = call_name
         opcode = call_node.child_by_field_name("kind")
         graph.edges.append(
             CodeEdge(
@@ -373,7 +406,7 @@ def _add_call_edges(
                 location=make_location(call_node, file_path),
                 attributes=(
                     ("opcode", node_text(opcode) if opcode is not None else ""),
-                    ("binding_blocked", qualified),
+                    ("binding_blocked", qualified or non_callable),
                 ),
             )
         )

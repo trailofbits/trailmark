@@ -22,6 +22,25 @@ def test_nested_comment_scan_resumes_after_the_outer_close() -> None:
 
 
 @pytest.mark.mutation_fast
+def test_line_comment_scan_stops_at_eof_or_resumes_after_newline() -> None:
+    # A missing newline must not restart the scan at offset zero.
+    line = "SELECT -- hidden"
+    tokens, _ = count_work(lambda: list(_tokens(line)), max_work=1_000)
+    assert tokens == [("SELECT", 0, 6)]
+    tokens, _ = count_work(lambda: list(_tokens(line + "\nFROM")), max_work=1_000)
+    assert tokens == [("SELECT", 0, 6), ("FROM", len(line) + 1, len(line) + 5)]
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("closed", [False, True])
+def test_dollar_scan_cannot_revisit_the_opening_tag(closed: bool) -> None:
+    literal = "$q$SELECT" + ("$q$" if closed else "")
+    sql = "AS " + literal
+    tokens, _ = count_work(lambda: list(_tokens(sql)), max_work=1_000)
+    assert tokens == [("AS", 0, 2), (literal, 3, len(sql))]
+
+
+@pytest.mark.mutation_fast
 def test_sql_schema_routines_and_dependencies(tmp_path: Path) -> None:
     source = tmp_path / "schema.sql"
     source.write_text(
@@ -49,6 +68,48 @@ def test_sql_schema_routines_and_dependencies(tmp_path: Path) -> None:
     assert ("schema:app.active", "schema:app.users") in dependencies
     assert ("schema:app.lookup", "schema:app.users") in dependencies
     assert ("schema:app.refresh", "schema:app.users") in dependencies
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("replace", [False, True])
+def test_replacing_quoted_sql_body_keeps_unrelated_view_dependencies(
+    tmp_path: Path, replace: bool
+) -> None:
+    source = tmp_path / "relations.sql"
+    statements = (
+        "CREATE TABLE current_items (id INT);\n"
+        "CREATE TABLE retired_items (id INT);\n"
+        "CREATE VIEW paired AS SELECT a.id FROM current_items a "
+        "JOIN current_items b ON a.id = b.id;\n"
+        "CREATE FUNCTION pick() RETURNS INT LANGUAGE SQL AS 'SELECT id FROM retired_items';\n"
+    )
+    if replace:
+        statements += (
+            "CREATE OR REPLACE FUNCTION pick() RETURNS INT LANGUAGE SQL AS "
+            "'SELECT a.id FROM current_items a JOIN current_items b ON a.id = b.id';\n"
+        )
+    source.write_text(statements)
+    graph = parse_file(str(source), "sql")
+    assert not graph.parse_diagnostics
+    assert graph.nodes["relations:pick"].location.start_line == (5 if replace else 4)
+    assert sorted(
+        edge.target_id
+        for edge in graph.edges
+        if edge.kind == EdgeKind.CONTAINS and edge.source_id == "relations"
+    ) == [
+        "relations:current_items",
+        "relations:paired",
+        "relations:pick",
+        "relations:retired_items",
+    ]
+    assert sorted(
+        (edge.source_id, edge.target_id)
+        for edge in graph.edges
+        if edge.kind == EdgeKind.CORRESPONDS_TO
+    ) == [
+        ("relations:paired", "relations:current_items"),
+        ("relations:pick", "relations:current_items" if replace else "relations:retired_items"),
+    ]
 
 
 def test_sql_is_registered_and_auto_detected(tmp_path: Path) -> None:

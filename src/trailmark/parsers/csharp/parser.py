@@ -39,6 +39,7 @@ from trailmark.parsers._declarations import (
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._nesting import bounded_nesting
 from trailmark.parsers._walk import owned_syntax
+from trailmark.parsers.csharp._bases import BaseScope, BaseTypes
 from trailmark.parsers.csharp._optional_overloads import (
     argument_attributes,
     base_alias_attributes,
@@ -95,33 +96,49 @@ class CSharpParser:
     def __init__(self) -> None:
         self._parser = Parser(get_language("csharp"))
 
-    @binding_scope
     def parse_file(self, file_path: str) -> CodeGraph:
         """Parse a single C# file into a CodeGraph."""
+        return self._parse_file(file_path, None)
+
+    @binding_scope
+    def _parse_file(self, file_path: str, directory: BaseTypes | None) -> CodeGraph:
         source = Path(file_path).read_bytes()
         root = self._parser.parse(source).root_node
         graph = CodeGraph(language="csharp", root_path=file_path)
         module_id = module_id_from_path(file_path)
         add_module_node(root, file_path, module_id, graph)
         root = _recover_conditional_fragments(self._parser, source, root)
+        bases = directory or BaseTypes()
+        bases.scopes[module_id] = BaseScope(bases)
         with callable_scope(graph):
-            _visit_module(root, file_path, module_id, graph)
+            _visit_module(root, file_path, module_id, graph, bases.scopes[module_id])
+        if directory is None:
+            bases.link(graph)
         record_global_usings(root, module_id, graph)
         bind_lexical_calls(graph)
         _bind_constructors(graph)
         bind_static_calls(graph)
         resolve_optional_overloads(graph)
         collect_source_evidence(root, file_path, graph, source=source)
+        if directory is None:
+            bases.link_exceptions(graph)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
         """Parse all .cs files under dir_path into a merged graph."""
+        bases = BaseTypes()
+
+        def link(graph: CodeGraph) -> None:
+            bases.link(graph)
+            bases.link_exceptions(graph)
+            link_calls(graph)
+
         return parse_directory(
-            self.parse_file,
+            lambda path: self._parse_file(path, bases),
             "csharp",
             dir_path,
             _EXTENSIONS,
-            link_calls=link_calls,
+            link_calls=link,
         )
 
 
@@ -188,6 +205,7 @@ def _visit_module(
     file_path: str,
     module_id: str,
     graph: CodeGraph,
+    scope: BaseScope,
 ) -> None:
     """Walk the top-level of a module, extracting nodes and edges.
 
@@ -202,12 +220,14 @@ def _visit_module(
     for child in root.children:
         if child.type == "file_scoped_namespace_declaration":
             ns_id = _create_namespace_unit(child, file_path, module_id, graph)
+            if ns_id is not None:
+                scope = scope.namespace(ns_id)
         elif ns_id is not None:
-            _visit_ns_child(child, file_path, module_id, ns_id, graph)
+            _visit_ns_child(child, file_path, module_id, ns_id, graph, scope)
         elif child.type == "global_statement":
             statements.append(child)
         else:
-            _visit_top_level(child, file_path, module_id, graph)
+            _visit_top_level(child, file_path, module_id, graph, scope)
     if statements:
         _extract_top_level(statements, file_path, module_id, graph)
 
@@ -247,12 +267,13 @@ def _visit_top_level(
     file_path: str,
     module_id: str,
     graph: CodeGraph,
+    scope: BaseScope,
 ) -> None:
     """Dispatch a single top-level node."""
     if child.type == "namespace_declaration":
-        _extract_namespace(child, file_path, module_id, graph)
+        _extract_namespace(child, file_path, module_id, graph, scope)
     elif child.type in _CLASS_NODE_KINDS:
-        _extract_class(child, file_path, module_id, graph)
+        _extract_class(child, file_path, module_id, graph, scope)
     elif child.type in _FUNCTION_TYPES:
         _extract_function(
             child,
@@ -262,6 +283,7 @@ def _visit_top_level(
             graph,
         )
     elif child.type == "using_directive":
+        scope.using(child)
         _extract_import(child, graph)
 
 
@@ -297,6 +319,7 @@ def _extract_namespace(
     file_path: str,
     module_id: str,
     graph: CodeGraph,
+    scope: BaseScope,
     container_id: str | None = None,
 ) -> None:
     """Extract a block-scoped namespace declaration and its children."""
@@ -306,8 +329,9 @@ def _extract_namespace(
     body = node.child_by_field_name("body")
     if body is None:
         return
+    scope = scope.namespace(ns_id)
     for child in body.children:
-        _visit_ns_child(child, file_path, module_id, ns_id, graph)
+        _visit_ns_child(child, file_path, module_id, ns_id, graph, scope)
 
 
 def _visit_ns_child(
@@ -316,12 +340,15 @@ def _visit_ns_child(
     module_id: str,
     ns_id: str,
     graph: CodeGraph,
+    scope: BaseScope,
 ) -> None:
     """Dispatch a child node inside a namespace body."""
     if child.type in _CLASS_NODE_KINDS:
-        _extract_class(child, file_path, module_id, graph, ns_id)
+        _extract_class(child, file_path, module_id, graph, scope, ns_id)
     elif child.type == "namespace_declaration":
-        _extract_namespace(child, file_path, module_id, graph, ns_id)
+        _extract_namespace(child, file_path, module_id, graph, scope, ns_id)
+    elif child.type == "using_directive":
+        scope.using(child)
 
 
 @bounded_nesting
@@ -330,6 +357,7 @@ def _extract_class(
     file_path: str,
     module_id: str,
     graph: CodeGraph,
+    scope: BaseScope,
     container_id: str | None = None,
 ) -> None:
     """Extract a class, interface, struct, or enum declaration."""
@@ -354,8 +382,8 @@ def _extract_class(
     parent = container_id if container_id else module_id
     add_contains_edge(graph, parent, class_id)
 
-    _extract_base_list(node, class_id, module_id, graph)
-    _visit_class_body(node, file_path, module_id, class_id, graph)
+    part = scope.declare(node, class_unit)
+    _visit_class_body(node, file_path, module_id, class_id, graph, scope, part)
 
 
 def _visit_class_body(
@@ -364,6 +392,8 @@ def _visit_class_body(
     module_id: str,
     class_id: str,
     graph: CodeGraph,
+    scope: BaseScope,
+    part: int,
 ) -> None:
     """Visit children of a class/struct/interface body."""
     body = node.child_by_field_name("body")
@@ -371,7 +401,7 @@ def _visit_class_body(
         return
     for child in body.children:
         if child.type in _CLASS_NODE_KINDS:
-            _extract_class(child, file_path, module_id, graph, class_id)
+            _extract_class(child, file_path, module_id, graph, scope, class_id)
         elif child.type in _FUNCTION_TYPES:
             _extract_function(
                 child,
@@ -379,53 +409,8 @@ def _visit_class_body(
                 module_id,
                 class_id,
                 graph,
+                part=part,
             )
-
-
-def _find_base_list(node: Node) -> Node | None:
-    """Find the base_list child node of a class declaration."""
-    for child in node.children:
-        if child.type == "base_list":
-            return child
-    return None
-
-
-def _extract_base_list(
-    node: Node,
-    class_id: str,
-    module_id: str,
-    graph: CodeGraph,
-) -> None:
-    """Extract inheritance/implementation edges from base_list."""
-    base_list = _find_base_list(node)
-    if base_list is None:
-        return
-    first = True
-    for child in base_list.children:
-        base_name = _base_type_name(child)
-        if not base_name:
-            continue
-        base_id = f"{module_id}:{base_name}"
-        edge_kind = EdgeKind.INHERITS if first else EdgeKind.IMPLEMENTS
-        graph.edges.append(
-            CodeEdge(
-                source_id=class_id,
-                target_id=base_id,
-                kind=edge_kind,
-                confidence=EdgeConfidence.INFERRED,
-            )
-        )
-        first = False
-
-
-def _base_type_name(node: Node) -> str:
-    """Extract the type name from a base_list child node."""
-    if node.type in ("identifier", "generic_name"):
-        return node_text(node)
-    for child in node.children:
-        if child.type in ("identifier", "generic_name"):
-            return node_text(child)
-    return ""
 
 
 def _valid_main_signature(node: Node) -> bool:
@@ -471,6 +456,7 @@ def _extract_function(
     graph: CodeGraph,
     *,
     name_override: str | None = None,
+    part: int = 0,
 ) -> None:
     """Extract a method or constructor declaration."""
     func_name = name_override or _get_func_name(node, class_id)
@@ -532,7 +518,7 @@ def _extract_function(
                 )
                 else ()
             ),
-            *signature_attributes(node),
+            *signature_attributes(node, part),
         ),
     )
     if (

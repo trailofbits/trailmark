@@ -79,6 +79,19 @@ def _words(node: Node) -> set[str]:
     return set()
 
 
+def _script_reference(node: Node, root: Node) -> tuple[str, str] | None:
+    """Accept a literal qualified code reference in a top-level expression."""
+    match = re.fullmatch(r"\\&((?:[A-Za-z_]\w*::)*[A-Za-z_]\w*)::([A-Za-z_]\w*)", node_text(node))
+    if not match:
+        return None
+    parent = node.parent
+    while parent and parent.type != "expression_statement":
+        parent = parent.parent
+    if parent and parent.parent == root:
+        return match[1], match[2]
+    return None
+
+
 class _PackageImports:
     def __init__(self) -> None:
         self.modules: dict[str, str | None] = {}
@@ -86,6 +99,7 @@ class _PackageImports:
         self.exports: set[tuple[str, str]] = set()
         self.uses: dict[SourceLocation, str] = {}
         self.calls: dict[SourceLocation, tuple[str, str, bool]] = {}
+        self.references: list[tuple[str, str, str, SourceLocation]] = []
 
     def link(self, graph: CodeGraph) -> None:
         for index, edge in enumerate(graph.edges):
@@ -105,6 +119,13 @@ class _PackageImports:
             if target is not None and target in graph.nodes:
                 graph.edges[index] = replace(
                     edge, target_id=target, confidence=EdgeConfidence.INFERRED
+                )
+
+        for caller, package, name, location in self.references:
+            target = self.definitions.get((package, name))
+            if self.modules.get(package) and target is not None and target in graph.nodes:
+                graph.edges.append(
+                    CodeEdge(caller, target, EdgeKind.REFERENCES, EdgeConfidence.INFERRED, location)
                 )
 
 
@@ -149,6 +170,8 @@ class PerlParser:
         unsafe_provider = root.has_error
         top_level: set[str] = set()
         uses: dict[tuple[str, str], int] = {}
+        loads: dict[str, int] = {}
+        references: list[tuple[str, str, Node]] = []
         disabled: set[tuple[str, str]] = set()
         named: dict[tuple[str, str], set[str]] = defaultdict(set)
         exports: dict[str, set[str]] = {}
@@ -300,6 +323,13 @@ class PerlParser:
                 and node.named_children[0].type == "bareword"
             ):
                 calls.append((caller, package, node.named_children[0]))
+            if (
+                imports is not None
+                and caller == script
+                and node.type == "refgen_expression"
+                and (reference := _script_reference(node, root))
+            ):
+                references.append((*reference, node))
             if node.type == "use_statement":
                 name_node = node.child_by_field_name("module")
                 if name_node is not None:
@@ -311,6 +341,8 @@ class PerlParser:
                         and node.parent == root
                     ):
                         imports.uses[make_location(node, file_path)] = name
+                        # Even an empty import list loads the package at compile time.
+                        loads[name] = 0
                         uses[package, name] = node.end_byte
                         if len(node.named_children) == 2:
                             for word in _words(node.named_children[1]):
@@ -318,7 +350,21 @@ class PerlParser:
                     else:
                         disabled.add((package, name))
             if node.type == "require_expression" and node.named_children:
-                dependency(_literal(node.named_children[0]), node)
+                module_name = node.named_children[0]
+                dependency(_literal(module_name), node)
+                statement = node.parent
+                if (
+                    imports is not None
+                    and module_name.type == "bareword"
+                    and statement is not None
+                    and statement.type == "expression_statement"
+                    and statement.parent == root
+                    and not root.has_error
+                ):
+                    # A direct bareword require loads at runtime and imports no symbols.
+                    name = node_text(module_name)
+                    imports.uses[make_location(node, file_path)] = name
+                    loads.setdefault(name, node.end_byte)
             if node.type == "eval_expression":
                 filename = first_child_type(node, {"filename"})
                 if filename is not None and filename.named_children:
@@ -334,6 +380,17 @@ class PerlParser:
         add_contains_edge(graph, module, script)
         scan_children(root, "main", script)
         if imports is not None:
+            if not mutated and not root.has_error:
+                for package, name, reference in references:
+                    loaded = loads.get(package)
+                    if (
+                        loaded is not None
+                        and loaded <= reference.start_byte
+                        and (package, name) not in declared
+                    ):
+                        imports.references.append(
+                            (script, package, name, make_location(reference, file_path))
+                        )
             for (package, name), ids in bindings.items():
                 if (
                     unsafe_provider

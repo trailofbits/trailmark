@@ -11,6 +11,7 @@ from tree_sitter import Node, Parser
 from tree_sitter_language_pack import get_language
 
 from trailmark._paths import lower_suffix
+from trailmark.analysis._dotnet_attributes import DotnetAttributes
 from trailmark.analysis._ecmascript_routes import wrapped_route_exports
 from trailmark.models._parsing import CDeclarationIndex, CExportFacts
 from trailmark.models.nodes import CodeUnit, SourceLocation
@@ -23,9 +24,13 @@ _LANGUAGES = {
     ".r": "r",
     ".jl": "julia",
     ".hs": "haskell",
+    ".lua": "lua",
     ".erl": "erlang",
     ".pl": "perl",
     ".pm": "perl",
+    ".sh": "bash",
+    ".bash": "bash",
+    ".rb": "ruby",
     ".ps1": "powershell",
     ".psm1": "powershell",
     ".vb": "vb",
@@ -55,7 +60,9 @@ _LANGUAGES = {
     ".hxx": "cpp",
 }
 _CALLABLE_NODES = CALLABLE_NODES
-_JAVA_TYPES = frozenset({"class_declaration", "interface_declaration", "enum_declaration"})
+_JAVA_TYPES = frozenset(
+    {"class_declaration", "record_declaration", "interface_declaration", "enum_declaration"}
+)
 _ATTRIBUTES = frozenset(
     {"decorator", "annotation", "marker_annotation", "attribute", "attribute_item"}
 )
@@ -142,8 +149,10 @@ class DeclarationCache:
         language: str | None = None,
         prepared: Mapping[str, CDeclarationIndex] | None = None,
     ) -> None:
+        self.dotnet = DotnetAttributes()
         self._files: dict[str, dict[tuple[int, int], Node]] = {}
         self._imports: dict[str, dict[str, str | None]] = {}
+        self._type_bindings: dict[str, dict[str, str | None]] = {}
         self._wildcards: dict[str, set[str]] = {}
         self._exports: dict[str, _ModuleExports] = {}
         self._roots: dict[str, Node] = {}
@@ -250,6 +259,26 @@ class DeclarationCache:
             self._load(path)
         return self._imports.get(path, {})
 
+    def jvm_type_bindings(self, path: str) -> Mapping[str, str | None]:
+        """Keep same-file top-level types from matching a platform type by spelling."""
+        if path not in self._type_bindings:
+            imports = dict(self.jvm_imports(path))
+            root = self.syntax_root(path)
+            if root is not None:
+                for declaration in root.named_children:
+                    if declaration.type not in _JAVA_TYPES and declaration.type not in {
+                        "record_declaration",
+                        "object_declaration",
+                        "type_alias",
+                    }:
+                        continue
+                    for name in declaration.named_children:
+                        if name.type in {"identifier", "type_identifier"}:
+                            imports.setdefault(_text(name), None)
+                            break
+            self._type_bindings[path] = imports
+        return self._type_bindings[path]
+
     def jvm_annotations(self, unit: CodeUnit) -> list[str]:
         """Resolve explicit JVM imports and keep bare names for convention matching."""
         markers = self.decorators(unit)
@@ -311,10 +340,12 @@ class DeclarationCache:
             facts = c_export_facts(node) if node is not None else None
         return [] if facts is None else c_export_markers(facts, unit.kind)
 
-    def swift_labels(self, unit: CodeUnit) -> tuple[str, ...]:
-        """Read Swift argument labels, which can differ from local parameter names."""
+    def swift_delegate_labels(self, unit: CodeUnit) -> tuple[str, ...]:
+        """Read external labels only for potential Objective-C instance callbacks."""
+        if "swift_static_labels" in dict(unit.attributes):
+            return ()
         node = self.declaration(unit)
-        if node is None:
+        if node is None or "@nonobjc" in _owned_attributes(node):
             return ()
         labels = []
         for child in node.named_children:
@@ -337,8 +368,8 @@ class DeclarationCache:
         )
 
     def is_swift_main(self, unit: CodeUnit) -> bool:
-        """Match a type main method declared directly inside an @main type."""
-        if unit.name != "main":
+        """Match a zero-argument type method declared directly inside an @main type."""
+        if unit.name != "main" or unit.parameters:
             return False
         node = self.declaration(unit)
         if node is None:

@@ -21,14 +21,14 @@ header handling, and cross-file linking are in [Graph model](graph-model.md).
 | C++ | `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.hxx` | `cpp` | functions, classes, structs, namespaces |
 | C# | `.cs` | `c_sharp` | methods, classes, interfaces, structs, enums, namespaces |
 | PowerShell | `.ps1`, `.psm1` | `powershell` | functions, filters, classes, methods, script blocks, parameters, command calls, imports |
-| Java | `.java` | `java` | methods, classes, interfaces, enums |
+| Java | `.java` | `java` | methods, classes, records, interfaces, enums |
 | VB.NET | `.vb` | `vb` | namespaces, modules, types, methods, constructors/accessors, lambdas, overloads, direct calls |
 | Go | `.go` | `go` | functions, methods, inline callbacks, structs, interfaces |
 | Rust | `.rs` | `rust` | functions, structs, traits, enums, impl blocks, `verus!` blocks |
 | Solidity | `.sol` | `solidity` | contracts, interfaces, libraries, functions, modifiers, structs, enums, state variables |
 | Aiken | `.ak` | `aiken` | validators, handlers, helper functions, custom types, imports, direct and pipeline calls |
 | Cairo | `.cairo` | `cairo` | functions, traits, structs, enums, impl blocks, StarkNet contracts |
-| Circom | `.circom` | `circom` | templates, functions, signals, components |
+| Circom | `.circom` | `circom` | templates, functions, signals, buses, components |
 | Haskell | `.hs` | `haskell` | functions, data types, type classes, instances |
 | Lean 4 | `.lean` | `lean` | definitions, theorems, namespaces, structures, classes, inductive types, imports, term applications, explicit symbol and typed field references |
 | Dafny | `.dfy` | `dafny` | modules, classes, datatypes, functions, methods, lemmas, contracts and explicit references |
@@ -38,9 +38,9 @@ header handling, and cross-file linking are in [Graph model](graph-model.md).
 | TLA+ | `.tla` | `tlaplus` | modules, state variables, operators, assumptions, theorems and specification references |
 | Tamarin | `.spthy` | `tamarin` | rules, function and fact symbols, macros, predicates, includes, conditionals and specification references |
 | ProVerif | `.pv`, `.pvl` | `proverif` | typed pi-calculus functions, events, processes, queries and symbolic references |
-| Julia | `.jl` | `julia` | modules, types, long/short functions, closures, signatures, branches, imports, conservative local calls |
+| Julia | `.jl` | `julia` | modules, types, direct supertypes, long/short functions, closures, signatures, branches, imports, conservative local calls |
 | Erlang | `.erl` | `erlang` | functions, records, behaviours, modules |
-| Miden Assembly | `.masm` | `masm` | procedures, entrypoints, constants, invocations |
+| Miden Assembly | `.masm` | `masm` | typed procedures, structs, aliases, entrypoints, constants, invocations |
 | Swift | `.swift` | `swift` | functions, classes, structs, enums, protocols, extensions |
 | Objective-C | `.m`, `.mm`, `.h` | `objc` | C functions, classes, methods (selector-based naming) |
 | Kotlin | `.kt`, `.kts` | `kotlin` | functions, classes, interfaces, data classes, objects, methods |
@@ -264,8 +264,19 @@ The Rust parser extracts ordinary, `spec`, and `proof` functions with bodies
 from `verus! { ... }` blocks, including qualified invocations such as
 `vstd::prelude::verus!`. An explicit import such as `use verus as checked;`
 or `use vstd::prelude::verus as checked;` also admits `checked! { ... }`
-in the same module. Competing imports, attributes on the import and a
-same-name local macro definition prevent alias resolution.
+in the same module. Competing imports and attributes on the import prevent
+alias resolution.
+
+For unqualified calls, a local `macro_rules!` definition hides the same
+macro name from its declaration through the rest of the module, including
+later inline child modules. An earlier invocation keeps its binding.
+A bare import such as `use skip as verus;` can also bind a local macro.
+Trailmark leaves those invocations opaque. A qualified
+`vstd::prelude::verus!` bypasses textual shadowing. Trailmark also checks
+each path in a grouped import separately. For example, the absolute path
+in Rust 2015's `use {::verus as checked};` bypasses a local `verus` macro.
+This check uses the inspected file and does not expand macros or evaluate
+`cfg`.
 
 - Explicit `requires` and `ensures` clauses retain their text and locations
   as [source contracts](python-api.md#source-contracts). A function with a
@@ -326,6 +337,15 @@ member calls within its lexical block after its declaration. The direct `.init()
 initializer of that typed local can bind to the same container; these bindings
 have `inferred` confidence. Simple pointer annotations are supported. Duplicate
 bindings, parameters and captures block this inference throughout the function.
+
+An unshadowed parameter such as `b: Box` or `b: *const Box` can also bind
+`b.get()` to `Box.get` with inferred confidence. Trailmark requires a unique
+named container in the same file. The method must accept that container by
+value or by read-only pointer as its first parameter, even when the parameter
+is named `_`. It also checks the number of explicit arguments. Local bindings,
+payload captures, imported types and ambiguous declarations block this lookup.
+Trailmark leaves mutable pointer receivers outside this inference.
+
 A literal `const Self = @This()` can identify the current file or named
 container. `Self.helper()` and methods called on a first parameter of that
 type can resolve within it. A read-only receiver cannot supply a mutable
@@ -407,7 +427,9 @@ being promoted to entrypoints. Custom records, enums, type aliases (represented
 as structs with `aiken_type_kind=alias`), and import dependencies are retained.
 
 Direct calls and pipeline stages resolve to known lexical functions or explicit
-same-file validator handlers. Parameters and pattern bindings conservatively
+same-file validator handlers. Named validators require a qualifier such as
+`payments.mint` to call a handler. A bare `mint` can refer to a helper or an
+import even inside the `mint` handler. Parameters and pattern bindings conservatively
 shadow names throughout a function. Anonymous functions get separate nodes
 with byte-offset IDs; their calls and branches belong to those nodes. Editing
 earlier source can change these IDs. Passing a function as an argument does not
@@ -432,8 +454,11 @@ For [HTTP registrations](entrypoints.md#javascript-and-typescript), a
 parameter typed as `FastifyInstance`, `Hono` or `OpenAPIHono` can identify
 the router. Trailmark checks imports from `fastify`, `hono` and
 `@hono/zod-openapi` respectively. Imported aliases and type-only imports
-work for these annotations. A constructor call still requires a runtime
-import. Local types that shadow the imported name block this inference.
+work for these annotations. Parentheses around a router type preserve its
+binding, including in `router: (Hono<Env>)`. Union and intersection types
+stay unresolved. Casting an unknown receiver at the call site does not
+identify a router. A constructor call still requires a runtime import.
+Local types that shadow the imported name block this inference.
 
 ## Perl
 
@@ -452,9 +477,17 @@ scope. A preceding top-level `use` can identify a unique package at its
 matching `.pm` path. Qualified calls can then reach a declared subroutine.
 Bare named imports also require an explicit list, Exporter's `import` and
 a stable literal `our @EXPORT_OK`. Competing imports, dynamic exports,
-typeglob writes and custom import functions block this inference. Coderefs,
-receiver methods and AUTOLOAD remain uncertain. Typeglob assignment,
-subroutine undefinition and `eval` disable local inference throughout the file.
+typeglob writes and custom import functions block this inference.
+
+A literal qualified code reference such as `\&Pages::show` in a top-level
+expression can produce an inferred `references` edge. The package must
+have a unique inspected `.pm` file and the function must have one stable
+top-level definition. Top-level `use Pages ()` loads the package without
+exporting symbols. A direct bareword `require Pages` can also link the
+`imports` edge, but it must precede the code reference to establish its
+target. Indirect calls through code references, receiver methods and
+AUTOLOAD remain uncertain. Typeglob assignment, subroutine undefinition
+and `eval` disable local inference throughout the file.
 Trailmark treats heredoc contents as data and never executes Perl or generated
 assembly. It recognizes a Perl shebang in `.pl` scripts and named `main`
 functions. [Mojolicious and Dancer registrations](entrypoints.md#registrations-and-bindings)
@@ -488,8 +521,19 @@ Custom loaders, competing files, reassignment, escapes
 and dynamic member writes prevent inference. General metatable dispatch and
 callback targets remain uncertain. Named `main` functions follow the generic
 entrypoint rule. A Lua shebang marks the outer chunk. Trailmark recognizes
-selected LÖVE callbacks in `main.lua`. Other host callbacks need overrides. Lua
-syntax errors produce a warning and can leave an incomplete graph.
+[LÖVE 11.5 callbacks](entrypoints.md#löve-callbacks) in `main.lua`. Other host
+callbacks need overrides. Lua syntax errors produce a warning and can leave
+an incomplete graph.
+
+For a direct [`dofile`](https://www.lua.org/manual/5.5/manual.html#pdf-dofile)
+with one plain relative `.lua` path, `lua.dofile` evidence relates the
+written call to a chunk selected under the same source root. For example,
+`src/app.lua` calling `dofile("lib.lua")` can identify `lib.lua` at the
+root. The process working directory determines which file Lua opens. A
+missing or excluded file leaves the target unresolved. A shadowed loader
+does not establish this reference. Escapes, parent paths, computed names
+and arbitrary environment updates are outside the rule. The original call
+stays in the graph. The evidence adds no call to the chunk or entrypoint tag.
 
 ## R
 
@@ -535,21 +579,61 @@ header and `param` parameters, type annotations/defaults, branches, literal
 bodies with byte-offset IDs. An `else` or `elseif` on a new line after an
 assigned `if` stays in its containing callable. Repeated declarations also
 gain offset suffixes.
+
+For `class Route : Base, IDisposable`, Trailmark adds an `inferred` `inherits`
+edge from `Route` to a unique inspected class named `Base`. It checks the first
+simple name only, case-insensitively. A top-level class in the same script
+must precede its use. A later declaration blocks a same-named import.
+Directory parsing also checks leading literal `using module ./lib.psm1`
+directives with exact relative paths to inspected script modules.
+`Import-Module` does not make classes available for this lookup.
+
+The first name can itself be an interface. Trailmark leaves external .NET
+types and interface implementations unlinked. Check the header directly for
+qualified or generic names, nested declarations, ambiguous imports and
+modules loaded by name. A diagnostic in a later interface can coexist
+with an intact class edge.
+
 Unique lexical function names resolve case-insensitively as `inferred`, respecting
 script declaration order. Scoped names, receiver/static method dispatch, aliases,
 call operators and callbacks remain uncertain proxies. Alias/function-provider
 mutation, imports, dot-sourcing and expression evaluation disable local inference
-throughout the file. Dynamic scoping, module exports and session state are not
-evaluated, and manifests (`.psd1`) are not auto-detected. Trailmark recognizes `main` case-insensitively, literal
-`Export-ModuleMember -Function` exports, and scripts with parameters or a
-PowerShell shebang. Syntax errors warn that the graph may be incomplete.
+throughout the file. Trailmark does not evaluate session state or auto-detect
+module manifests (`.psd1`). It recognizes `main` case-insensitively, literal
+`Export-ModuleMember -Function` exports and scripts with parameters or a
+PowerShell shebang. Default `.psm1` exports appear as
+[candidates](entrypoints.md#powershell-script-modules) until another rule
+tags them. Syntax errors warn that the graph may be incomplete.
 
 ## C call extraction
+
+Grouping a function name preserves the direct target. For example,
+`(serve)(value)` calls the function without invoking a function-like macro
+named `serve`. The call site retains its parentheses. A visible object-like
+macro can still replace `serve`, and a local callback can hide the function.
+Both cases block the direct match.
+
+With unresolved preprocessing, `(Name)(value)` could also cast `value` to a
+type supplied by a header. Without a visible declaration in the current
+translation unit, Trailmark keeps an uncertain indirect site and retains
+calls inside the operand. A header alone cannot establish a direct target.
+This ambiguity also applies to `(Name)(x, y)` because a cast can contain a
+comma expression. An extra pair of parentheses in `((Name))(value)` or an
+empty argument list in `(Name)()` rules out a cast.
 
 In C input with no unresolved preprocessing directives, a visible typedef can
 disambiguate a parenthesized cast from an indirect call. GCC diagnostic pragmas
 can remain in a preprocessed translation unit. Calls inside the cast operand
 remain in the graph.
+
+Under the same preprocessing conditions, Trailmark can recover
+`(factory())(value)` when the grammar reads it as a cast. The visible
+function declaration or definition must accept an empty argument list.
+The inner call targets `factory`. The outer call stays indirect and keeps
+its own arguments. A local value or parameter named `factory` blocks this
+recovery. Trailmark skips cast disambiguation in recovered function bodies,
+including bodies reconstructed from conditional compilation profiles.
+Ordinary calls in those bodies can still appear with uncertain confidence.
 
 ## C, C++, and Objective-C headers
 
@@ -572,6 +656,15 @@ It also recognizes spliced block-macro names and comments before directives.
 Recovery retains potentially active C23 `#elifdef` and `#elifndef` arms and native
 `__try`/`__finally` blocks.
 C functions returning function pointers keep their own parameters and callback shadows.
+
+In Objective-C and Objective-C++, a function pointer parameter such as
+`int (*read)(int)` hides a free function named `read`. Calls through pointer
+variables or captured parameters keep uncertain sites in the calling function,
+method or block. Trailmark does not infer which value a pointer holds.
+A `static` function in a separate source file cannot satisfy an unrelated
+external declaration. For static helpers in headers, the Objective-C frontend
+checks quoted `#import` and `#include` paths using the
+[C-family visibility rules](parser-coverage.md#callable-ownership-and-binding).
 
 The C and C++ parsers recover functions inside preprocessor conditional blocks
 and tree-sitter error nodes, so code that does not parse cleanly as a whole
@@ -603,7 +696,28 @@ namespaces, modules, classes/structures/interfaces/enums, methods, constructors,
 property accessor bodies, lambdas, parameters/defaults/types, return types,
 branches and imports. IDs include containers (`file:Demo.App.Main`); overloads
 are distinct nodes with source-position suffixes. Lambdas own their bodies and
-have byte-offset IDs.
+have byte-offset IDs. Method and parameter attributes can appear on the
+same line as their declarations. In `Sub Run(<Input> value As String)`,
+the attribute belongs to `value` and cannot mark `Run` as an entrypoint.
+
+Classes, structures, interfaces and enums nested in a type keep their full
+container path. The same applies to types declared inside a standard module.
+For example, `Class Item` inside `Module App` in `tools.vb` has ID
+`tools:App.Item`. Simple signature types and heritage references use the
+nearest visible declaration, ignoring case. Public module members can also
+be visible by their short name in the containing namespace. A nested class
+outside a module normally needs its container name from another scope.
+Private types remain local to their owner. Conflicting declarations, generic
+parameters and incomplete syntax can prevent a link. This lookup does not
+expand imports, infer type arguments or model inherited nested members.
+`New Outer.Item(42)` keeps one constructor site and its original argument.
+
+A VB.NET [member `Implements` clause](https://learn.microsoft.com/en-us/dotnet/visual-basic/reference/language-specification/type-members#interface-method-implementation)
+can list one or more interface members on a `Sub`, `Function` or `Property`.
+For example, `Sub Push() Implements ILog.Write, ISink.Send` keeps `Push` as
+the caller. Property bodies keep their getter and setter owners. Only a
+type-level `Implements` clause adds interface relationships. Trailmark
+does not validate signature compatibility or infer interface dispatch.
 
 Unique same-container calls and explicit calls through known local modules or
 Shared methods resolve case-insensitively as `inferred`. Parameter/local shadows,
@@ -611,16 +725,46 @@ overloads, unknown receivers, delegates, aliases, inheritance and cross-file
 calls stay uncertain; the compiler's overload/type resolution is not reproduced.
 Calls are extracted from explicit invocations and bare call statements; implicit
 property access and compiler-generated calls are not modeled.
+
+In `CInt(Value())`, only `Value()` is a call. The same rule applies to
+other cast keywords, including `CType`, `DirectCast` and `TryCast`.
+`GetType(Box)` names a type. Escaped or qualified forms such as
+`[CInt](n)` and `obj.GetType()` remain calls.
+
+`New Box(Size()) {}` allocates an array and calls `Size()` without
+calling `Box.New`. Explicit calls in bounds and initializers remain
+visible. `New Box(Size())` constructs an object, including when followed
+by a `With` or `From` initializer.
 Constructor sites retain their arguments. When an unrelated declaration is
 damaged, intact ordinary methods can retain bare same-container links.
 Recovery does not infer qualified, conditional or ambiguous targets.
 
+Classes and structures own their `Operator` methods. For example,
+`sample:Box.Operator CType` owns the explicit calls in its conversion body.
+Overloads keep separate source-position suffixes. Trailmark does not choose
+which operator implements `a = b` or `CType(a, Integer)`.
+
+Local declarations such as `Dim x As New Box(Value())` retain both the
+constructor and the call to `Value`. In `Read(Of Integer)(offset)`, only
+`offset` is a value argument. Parameter and argument lists can break after
+the opening parenthesis, after a comma or before the closing parenthesis.
+Expressions can continue after a binary operator, a local assignment or
+the `:=` in a named argument. In `Show(value:= x &` followed on the next
+line by `Part())`, the complete concatenation is one argument to `Show`.
+
+`AddHandler` and `RemoveHandler` preserve calls in both operands. For example,
+`AddHandler Source(form).Shown, AddressOf Receiver(form).Close` calls
+`Source(form)` and `Receiver(form)`. `AddressOf` takes a method reference
+without calling `Close`. Inline and multiline `Sub` lambdas own their calls,
+including bare calls. The graph marks these callbacks as deferred and does
+not predict when an event will invoke them.
+
 Explicit Main methods are CLI entrypoints when they belong to a Module or are
 Shared, accept no parameters or one String() parameter, and return nothing or
 Integer. Instance Main methods are excluded, including lowercase `main`.
-Generated application-framework entrypoints require overrides. The packaged
-grammar has gaps, including generic method syntax; syntax errors produce an
-incomplete-graph warning even for some valid VB.NET programs.
+Generated application-framework entrypoints require overrides. The grammar
+can still report syntax errors on valid VB.NET programs. Check the
+incomplete-graph warning before relying on recovered calls.
 
 ## Schema frontends and FunC/Sway declarations
 
@@ -660,7 +804,13 @@ directory parses. List/non-null wrappers remain recursive TypeRefs so named
 leaf types retain dependency edges. GraphQL `implements` clauses retain interface
 relationships for object types, interfaces, and SDL extensions.
 GraphQL fields can name custom scalars and unions. Each union member can
-link to a unique inspected object type through `type_uses`.
+link to a unique inspected object type through `type_uses`. Comments, commas
+and byte order marks inside GraphQL types do not change the wrappers or
+named dependencies. A `#` inside a quoted or block string stays part of the
+value. A bare carriage return ends a GraphQL comment. Source locations
+count line feeds and use UTF-8 byte columns.
+Input object fields have `schema_role=input_field` and retain their
+declared types, including non-null constraints.
 Thrift IDs use source-file identity instead
 of the first target-language namespace; namespaces remain metadata. Container
 arguments and declared throws are represented as type references.
@@ -675,6 +825,15 @@ Sway ABI entrypoints use declaration metadata, including implemented methods.
 The parser records `sway_public` on public declarations, including public impl methods. Generic impl methods
 retain their own type containers. Implemented ABI signatures
 are retained with a `#declaration` suffix alongside concrete method bodies.
+
+In a Sway contract, `impl Read for Contract` can implement either an ABI or
+an ordinary trait. Trailmark checks declarations in the same file, including
+those written after the implementation. A local `trait Read` or `pub trait Read`
+does not expose its methods through the contract ABI. The same rule applies
+to `::Read` and generic traits such as `Read<u64>`. A qualified name such as
+`service::Read` cannot borrow the local declaration. If the interface is
+unavailable, Trailmark still treats an implementation on `Contract` as a
+possible API. Check the compiled ABI before relying on that classification.
 
 See [Parser coverage and declaration identity](parser-coverage.md) for callable
 ownership, conservative binding, schema identity changes and pinned grammar limits.

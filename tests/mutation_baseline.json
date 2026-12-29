@@ -181,17 +181,6 @@
       "reason": "Equivalent in the parser workflow: this helper only recurses into itself or supplies _extract_import. A no-match result is propagated unchanged through recursion and tested for truthiness before appending a dependency. Both an empty string and None suppress that append. Nonempty identifier returns and import deduplication have behavioral regressions and are not exempted."
     },
     {
-      "fingerprint": "857b239d4e0d1fdaf55a4e3a77473d767452b907132e4f85a118a1711578ae50",
-      "function": "<module>",
-      "line": 88,
-      "mutated": "False",
-      "operator": "boolean",
-      "original": "True",
-      "path": "src/trailmark/parsers/rust/_scopes.py",
-      "source_hash": "ade527f2c75c7ff9a5d97248ac7a2bb9784af41363edf0e0092b997b5b17fc26",
-      "reason": "The private _Resolution record is initialized once. Callers read its fields, update the referenced graph or build a replacement with dataclasses.replace. No caller rebinds a field, hashes or compares the record, or exposes it outside the resolver. Linking Verus proof references uses the same read-only lookup and appends edges to the graph. Changing the frozen flag therefore has no observable effect on parsing. The fingerprint includes the entire module."
-    },
-    {
       "fingerprint": "a2bb79f1ae7b3acfd41c8887936f84d55e6596d958cdcaafb9535cbea4271fc6",
       "function": "_visible",
       "line": 81,
@@ -300,17 +289,6 @@
       "original": "return (node.start_byte, None)",
       "mutated": "return",
       "reason": "Unreachable defensive fallback through the registered Dart frontend: it emits an argument-selector call edge only after _resolve_dart_callee or the detached-arrow resolver found its adjacent callee prefix. After selector normalization, this helper therefore receives a prefix containing a named primary expression, not an empty or selector-only sequence. Exact bare/member/chained/parenthesized/literal receivers are tested. Arbitrary unbound CST fragments passed directly to this private helper are outside this exception; re-review if the Dart call producer changes. Redirects bypass the selector-only helper. Both selector producers still require an adjacent callee before creating an edge."
-    },
-    {
-      "fingerprint": "aeda6b1546bf225645260dd6975f0727b94d5ee6ab56826690b2acbd2350c0b3",
-      "source_hash": "59c6923419f741b3352e8ce044afc56dc43dc76da7b28f81b18bc7c8e4af2565",
-      "path": "src/trailmark/parsers/c/parser.py",
-      "function": "_extract_function",
-      "line": 434,
-      "operator": "boolean",
-      "original": "False",
-      "mutated": "True",
-      "reason": "Equivalent private default under both parser call paths: visit_c_declaration always passes resolve_casts explicitly. _recover_conditional_definitions omits it but always passes recovered=True, so the cast_shadows condition (resolve_casts and not recovered and not declaration.unresolved) is false with either default. No other production caller exists. Explicit cast-resolution policy, recovered-function metadata, and ordinary typedef-cast binding remain tested and are not exempted. Re-review if a caller begins omitting resolve_casts with recovered=False. Forwarding macros change call targets after cast handling. Both extraction paths still pass the same flags, so the default remains unobservable."
     },
     {
       "fingerprint": "121f63088d29390b7972cb93683409958298d68d1db6ac98b7a9bcea21366281",

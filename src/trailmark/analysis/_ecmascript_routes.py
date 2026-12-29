@@ -1,4 +1,4 @@
-"""Bounded JavaScript and TypeScript route and Worker discovery.
+"""Bounded JavaScript and TypeScript module guard, route and Worker discovery.
 
 Resolve package bindings, runtime globals and explicit API router exports.
 Injected receivers without a proven binding can only supply candidate
@@ -22,7 +22,7 @@ from trailmark.models.entrypoints import EntrypointEvidence
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import CodeUnit, NodeKind
 from trailmark.parsers._binding_index import ScopeIndex, pattern_names, syntax_nodes
-from trailmark.parsers._callable_syntax import unwrap_callable
+from trailmark.parsers._callable_syntax import callable_parent, unwrap_callable
 from trailmark.parsers._common import make_location, node_text
 from trailmark.parsers._ecmascript import CALLABLES
 from trailmark.parsers._ecmascript_imports import import_names, object_fields, string_literal
@@ -62,13 +62,16 @@ _ELYSIA_FLUENT = _METHODS | {
     "onStop",
     "trace",
 }
+_OPENAPI_HONO = "@hono/zod-openapi"
+_HONO_FLUENT = _METHODS | {"use", "route", "basePath"}
 _FLUENT = {
     "elysia": _ELYSIA_FLUENT,
     "express": _METHODS | {"use"},
     "fastify": _METHODS | {"route", "register", "addHook"},
     "koa": {"use"},
     "koa-router": _METHODS | {"use", "del", "prefix"},
-    "hono": _METHODS | {"use", "route", "basePath"},
+    "hono": _HONO_FLUENT,
+    _OPENAPI_HONO: _HONO_FLUENT | {"openapi"},
 }
 _DISPLAY_NAMES = {
     "elysia": "Elysia",
@@ -128,14 +131,14 @@ _EXPORTS = {
     "koa": {"default": "constructor"},
     "koa-router": {"default": "constructor", "Router": "constructor"},
     "hono": {"Hono": "constructor"},
-    "@hono/zod-openapi": {"OpenAPIHono": "constructor"},
+    _OPENAPI_HONO: {"OpenAPIHono": "constructor", "createRoute": "openapi_factory"},
     "http": {"default": "namespace", "createServer": "node_server"},
     "https": {"default": "namespace", "createServer": "node_server"},
 }
 _RECEIVER_TYPES = {
     ("fastify", "FastifyInstance"): "fastify",
     ("hono", "Hono"): "hono",
-    ("@hono/zod-openapi", "OpenAPIHono"): "hono",
+    (_OPENAPI_HONO, "OpenAPIHono"): _OPENAPI_HONO,
 }
 _TYPE_DECLARATIONS = frozenset(
     {
@@ -158,16 +161,19 @@ class _Route:
     unresolved: tuple[str, ...] = ()
 
 
-def detect_ecmascript_routes(
-    graph: CodeGraph, declarations: DeclarationCache
-) -> dict[str, EntrypointTag]:
-    """Tag bound HTTP handlers and retain unresolved registration evidence."""
+def record_ecmascript_entrypoints(
+    graph: CodeGraph, declarations: DeclarationCache, result: dict[str, EntrypointTag]
+) -> None:
+    """Keep explicit HTTP handlers ahead of guarded CLI calls to the same function."""
     files: dict[str, dict[tuple[int, int | None], CodeUnit]] = {}
+    modules = {}
     for unit in graph.nodes.values():
         path = unit.location.file_path
         if lower_suffix(path) in _EXTENSIONS:
             units = files.setdefault(path, {})
-            if unit.kind in {NodeKind.FUNCTION, NodeKind.METHOD}:
+            if unit.kind == NodeKind.MODULE:
+                modules[path] = unit.id
+            elif unit.kind in {NodeKind.FUNCTION, NodeKind.METHOD}:
                 units[(unit.location.start_line, unit.location.start_col)] = unit
 
     def selected_module(path: str, specifier: str) -> str | None:
@@ -210,37 +216,74 @@ def detect_ecmascript_routes(
             path = target
         return None
 
-    result: dict[str, EntrypointTag] = {}
+    def target(path: str, value: _Value) -> CodeUnit | None:
+        if value.kind == "imported":
+            module = selected_module(path, value.package)
+            return direct_exports(module).get(value.exported) if module else None
+        if value.kind == "handler" and value.node is not None:
+            position = value.node.start_point
+            return files[path].get((position.row + 1, position.column))
+        return None
+
     for path in files:
         root = declarations.syntax_root(path)
         if root is None:
             continue
         imports, receiver_types = _imports(root)
-        if (
-            not receiver_types
-            and not any(
+        calls = list(_guard_calls(root)) if path in modules and lower_suffix(path) != ".cjs" else []
+        routes = (
+            bool(receiver_types)
+            or any(
                 value.kind != "imported" or value.exported == "RouteType"
                 for value in imports.values()
             )
-            and not _may_use_runtime(root.text or b"")
-        ):
+            or _may_use_runtime(root.text or b"")
+        )
+        if not routes and not calls:
             continue
         analyzer = _Analyzer(root, imports, receiver_types, partial(imported_route, path))
+        if calls and not _may_change_launch_flag(root):
+            for call, callee, value in analyzer.guarded_targets(calls):
+                unit = target(path, value)
+                if unit is None:
+                    continue
+                # Calling a generator creates an iterator without entering its body.
+                declaration = declarations.declaration(unit)
+                if not declaration or declaration.type not in {
+                    "function_declaration",
+                    "function_expression",
+                    "arrow_function",
+                }:
+                    continue
+                graph.add_entrypoint_evidence(
+                    EntrypointEvidence(
+                        unit.id,
+                        "heuristic",
+                        "ecmascript.main_guard",
+                        make_location(call, path),
+                        source_id=modules[path],
+                        symbol=node_text(callee)[:120],
+                        unresolved=("runtime_activation", "module_loader", "launcher_version"),
+                    )
+                )
+                if unit.name != "main":
+                    result.setdefault(
+                        unit.id,
+                        EntrypointTag(
+                            EntrypointKind.USER_INPUT,
+                            TrustLevel.TRUSTED_INTERNAL,
+                            "ECMAScript module guard",
+                            AssetValue.LOW,
+                        ),
+                    )
+        if not routes:
+            continue
         for site, route in analyzer.registrations(root):
             for handler in route.handlers:
                 value = _UNKNOWN if route.unresolved else analyzer.value(handler)
-                if value.kind == "imported":
-                    module = selected_module(path, value.package)
-                    unit = direct_exports(module).get(value.exported) if module else None
-                elif value.kind == "handler" and value.node is not None:
-                    position = value.node.start_point
-                    unit = files[route.handler_file or path].get(
-                        (position.row + 1, position.column)
-                    )
-                elif value.kind == "unknown":
-                    unit = None
-                else:
+                if value.kind not in {"imported", "handler", "unknown"}:
                     continue  # Static responses and mounted routers have no callable node.
+                unit = target(route.handler_file or path, value)
                 graph.add_entrypoint_evidence(_evidence(path, site, route, handler, unit))
                 if unit is not None:
                     result[unit.id] = EntrypointTag(
@@ -253,7 +296,75 @@ def detect_ecmascript_routes(
                             else f"{_DISPLAY_NAMES[route.framework]} HTTP route handler"
                         ),
                     )
-    return result
+
+
+def _guard_calls(root: Node) -> Iterator[Node]:
+    """Accept direct expression statements in a top-level if (import.meta.main)."""
+    for statement in root.named_children:
+        if statement.type != "if_statement" or statement.has_error:
+            continue
+        condition = statement.child_by_field_name("condition")
+        body = statement.child_by_field_name("consequence")
+        if not condition or not body:
+            continue
+        test = unwrap_callable(condition)
+        owner = test.child_by_field_name("object")
+        prop = test.child_by_field_name("property")
+        if (
+            test.type != "member_expression"
+            or test.child_by_field_name("optional_chain")
+            or not owner
+            or owner.type != "meta_property"
+            or owner.child(0).type != "import"
+            or not prop
+            or prop.text != b"main"
+        ):
+            continue
+        for item in body.named_children if body.type == "statement_block" else [body]:
+            if item.type != "expression_statement":
+                continue
+            expression = next((n for n in item.named_children if not n.is_extra), None)
+            if expression is None:
+                continue
+            call = unwrap_callable(expression)
+            if call.type == "await_expression":
+                argument = next((n for n in call.named_children if not n.is_extra), None)
+                if argument is None:
+                    continue
+                call = unwrap_callable(argument)
+            if call.type == "call_expression" and not any(
+                child.type in {"?.", "optional_chain"} for child in call.children
+            ):
+                yield call
+
+
+def _may_change_launch_flag(root: Node) -> bool:
+    """Decline writes and escapes of the host's mutable import.meta object."""
+    for meta in syntax_nodes(root, frozenset({"meta_property"})):
+        if meta.child(0).type != "import":
+            continue
+        member = callable_parent(meta)
+        if not member or member.type != "member_expression":
+            return True
+        prop = member.child_by_field_name("property")
+        if not prop or prop.text != b"main":
+            continue
+        parent = callable_parent(member)
+        if not parent:
+            continue
+        if parent.type in {"update_expression", "pair_pattern", "array_pattern"}:
+            return True
+        if parent.type == "unary_expression" and parent.child(0).type == "delete":
+            return True
+        if parent.type in {
+            "assignment_expression",
+            "augmented_assignment_expression",
+            "for_in_statement",
+        }:
+            left = parent.child_by_field_name("left")
+            if left and unwrap_callable(left) == member:
+                return True
+    return False
 
 
 def _direct_exports(
@@ -399,6 +510,7 @@ class _Analyzer:
         # A write in any branch makes the name unsafe to resolve through its initializer.
         self.written: set[str] = set()
         self.modified_objects: set[str] = set()
+        self.replaced_openapi: set[str] = set()
         modified_routers: set[str] = set()
         for node in syntax_nodes(
             root,
@@ -430,6 +542,8 @@ class _Analyzer:
                         aliases = self._aliases(obj)
                         self.modified_objects.update(aliases)
                         prop = target.child_by_field_name("property")
+                        if prop is None or node_text(prop) == "openapi":
+                            self.replaced_openapi.update(aliases)
                         if prop is None or node_text(prop) in _METHODS:
                             modified_routers.update(aliases)
         self.custom_router = None
@@ -451,6 +565,30 @@ class _Analyzer:
                 break
             obj = unwrap_callable(value)
         return names
+
+    def guarded_targets(self, calls: list[Node]) -> Iterator[tuple[Node, Node, _Value]]:
+        """Bind immediate calls without following arbitrary expressions or aliases."""
+        ambiguous = {
+            binding.id
+            for scope in self.index.scopes.values()
+            for bindings in scope.declarations.values()
+            if len(bindings) > 1
+            for binding in bindings
+        }
+        for call in calls:
+            function = call.child_by_field_name("function")
+            if not function:
+                continue
+            callee = unwrap_callable(function)
+            name = node_text(callee)
+            if callee.type != "identifier" or name in self.written:
+                continue
+            declaration = self.index.declaration(callee, name, ordered=False)
+            if declaration is None:
+                if (value := self.imports.get(name)) and value.kind == "imported":
+                    yield call, callee, value
+            elif declaration.id not in ambiguous and (callback := self._direct_callback(callee)):
+                yield call, callee, _Value("handler", callback)
 
     def _direct_callback(self, reference: Node) -> Node | None:
         """Resolve one unmodified function declaration or an earlier callable const."""
@@ -594,10 +732,13 @@ class _Analyzer:
                         return _UNKNOWN
                     if binding.type == "identifier":
                         resolved = self.value(value, depth)
-                        if resolved.kind == "object" and name in self.modified_objects:
+                        if (
+                            resolved.kind in {"object", "openapi_schema"}
+                            and name in self.modified_objects
+                        ):
                             return _UNKNOWN
                         if (
-                            resolved.kind in {"object", "custom_router"}
+                            resolved.kind in {"object", "openapi_schema", "custom_router"}
                             and declaration.end_byte > node.start_byte
                         ):
                             return _UNKNOWN
@@ -627,10 +768,12 @@ class _Analyzer:
         annotation = parameter.child_by_field_name("type")
         if binding is None or binding.type != "identifier" or annotation is None:
             return _UNKNOWN
-        types = [child for child in annotation.named_children if not child.is_extra]
-        if len(types) != 1:
-            return _UNKNOWN
-        typ = types[0]
+        typ = annotation
+        while typ.type in {"type_annotation", "parenthesized_type"}:
+            types = [child for child in typ.named_children if not child.is_extra]
+            if typ.has_error or len(types) != 1:
+                return _UNKNOWN
+            typ = types[0]
         if typ.type == "generic_type":
             typ = typ.child_by_field_name("name")
         if (
@@ -642,7 +785,7 @@ class _Analyzer:
         return _UNKNOWN
 
     def _plugin_parameter(self, param: Node, depth: int) -> _Value:
-        """Fastify passes its instance as the first argument of a register callback."""
+        """Bind the first parameter of a recognized inline router callback."""
         fn = param.parent
         if fn is not None and fn.type == "formal_parameters":
             if next((n for n in fn.named_children if not n.is_extra), None) != param:
@@ -658,15 +801,33 @@ class _Analyzer:
                 return _UNKNOWN
         args = fn.parent
         call = args.parent if args and args.type == "arguments" else None
+        if not call or not (member := _member(call)):
+            return _UNKNOWN
+        receiver, method = member
+        if method not in {"register", "group", "guard"}:
+            return _UNKNOWN
+        arguments = _arguments(call)
+        owner = self.value(receiver, depth)
+        if owner.kind != "instance":
+            return _UNKNOWN
+        if method == "register":
+            return owner if owner.package == "fastify" and arguments[:1] == [fn] else _UNKNOWN
         if (
-            call
-            and (member := _member(call))
-            and member[1] == "register"
-            and _arguments(call)[:1] == [fn]
+            owner.package != "elysia"
+            or arguments[-1:] != [fn]
+            or param.type == "optional_parameter"
+            or any(arg.type == "spread_element" for arg in arguments)
+            or any(child.type == "async" for child in fn.children)
         ):
-            owner = self.value(member[0], depth)
-            if owner.kind == "instance" and owner.package == "fastify":
+            return _UNKNOWN
+        # Elysia chooses group(prefix, options, run) only when options is
+        # an object. A function in that slot is itself the group callback.
+        if method == "group":
+            arguments = arguments[1:]
+            if len(arguments) == 1:
                 return owner
+        if len(arguments) == 2 and self.value(arguments[0], depth).kind == "object":
+            return owner
         return _UNKNOWN
 
     def _call(self, call: Node, depth: int) -> _Value:
@@ -677,6 +838,8 @@ class _Analyzer:
             if owner.kind == "express_route" and method in _METHODS:
                 return owner
             if owner.kind == "instance":
+                if method == "openapi" and self.replaced_openapi & self._aliases(receiver):
+                    return _UNKNOWN
                 if owner.package == "express":
                     args = _arguments(call)
                     if method == "route" and len(args) == 1 and args[0].type != "spread_element":
@@ -692,11 +855,15 @@ class _Analyzer:
             return _Value("instance", package=factory.package)
         if factory.kind == "handler" and factory.node is not None:
             return _returned_callback(factory.node)
+        if factory.kind == "openapi_factory":
+            args = _arguments(call)
+            if len(args) == 1 and (config := self.value(args[0], depth)).kind == "object":
+                return _Value("openapi_schema", config.node)
         if factory.kind == "require":
             args = _arguments(call)
             package = string_literal(args[0]) if len(args) == 1 else None
             if package and package != "elysia":
-                name = "$namespace" if package in {"hono", "@hono/zod-openapi"} else "default"
+                name = "$namespace" if package in {"hono", _OPENAPI_HONO} else "default"
                 return _export(package, name)
         return _UNKNOWN
 
@@ -728,7 +895,7 @@ class _Analyzer:
     def route(self, call: Node) -> _Route | None:
         member = _member(call)
         if member is None or member[1] == "createServer":
-            callee = call.child_by_field_name("function")
+            callee = _registration_callee(call)
             if callee is None or callee.type not in {"identifier", "member_expression"}:
                 return None
             kind = self.value(callee).kind
@@ -743,7 +910,7 @@ class _Analyzer:
             # handler first, unlike the Deno.serve(options, handler) global.
             return _Route("deno", "ALL", None, [args[0]])
         receiver, method = member
-        if method not in _METHODS | {"route", "use", "del", "serve"}:
+        if method not in _METHODS | {"route", "use", "del", "serve", "openapi"}:
             return None
         owner = self.value(receiver)
         args = _arguments(call)
@@ -775,6 +942,12 @@ class _Analyzer:
         if owner.kind != "instance":
             return None
         package = owner.package
+        if package == _OPENAPI_HONO:
+            if method == "openapi":
+                if self.replaced_openapi & self._aliases(receiver):
+                    return None
+                return self._openapi_route(args)
+            package = "hono"
         if package == "fastify":
             if method == "route" and len(args) == 1:
                 if self.modified_objects and self._aliases(args[0]) & self.modified_objects:
@@ -802,6 +975,20 @@ class _Analyzer:
         if method not in _METHODS:
             return None
         return _Route(framework, method.upper(), args[0], args[1:])
+
+    def _openapi_route(self, args: list[Node]) -> _Route | None:
+        """OpenAPIHono.openapi(config, handler, hook?) registers only the second argument."""
+        if len(args) not in {2, 3}:
+            return None
+        config = self.value(args[0])
+        if config.kind not in {"object", "openapi_schema"} or config.node is None:
+            return None
+        fields = object_fields(config.node)
+        if not {"method", "path"} <= fields.keys():
+            return None
+        method = string_literal(fields["method"])
+        # Keep the written OpenAPI template, before Hono rewrites path parameters.
+        return _Route("hono", method.upper() if method else "dynamic", fields["path"], [args[1]])
 
     def _injected_wrapper(self, receiver: Node, path: Node, handler: Node) -> bool:
         """Keep a CommonJS route setup candidate without guessing injected values."""
@@ -943,8 +1130,14 @@ def _serve(runtime: str, args: list[Node]) -> _Route | None:
     return None
 
 
-def _member(call: Node) -> tuple[Node, str] | None:
+def _registration_callee(call: Node) -> Node | None:
+    """Keep the original call site while looking through syntax-only wrappers."""
     function = call.child_by_field_name("function")
+    return unwrap_callable(function) if function is not None and not function.has_error else None
+
+
+def _member(call: Node) -> tuple[Node, str] | None:
+    function = _registration_callee(call)
     if function is None or function.type != "member_expression":
         return None
     receiver = function.child_by_field_name("object")
@@ -954,10 +1147,100 @@ def _member(call: Node) -> tuple[Node, str] | None:
     return receiver, node_text(member)
 
 
-def _imports(root: Node) -> tuple[dict[str, _Value], dict[str, str]]:
-    result: dict[str, _Value] = {}
-    types: dict[str, str] = {}
-    seen: set[str] = set()
+_NEST_PACKAGE = {
+    **dict.fromkeys(
+        ("Get", "Post", "Put", "Delete", "Patch", "Options", "Head", "All", "Sse"), "@nestjs/common"
+    ),
+    "SubscribeMessage": "@nestjs/websockets",
+    "MessagePattern": "@nestjs/microservices",
+    "EventPattern": "@nestjs/microservices",
+}
+_NEST_MARKER = re.compile(r"^@\s*([\w$]+)(?:\s*\.\s*([\w$]+))?\s*\(")
+
+
+class NestBindings:
+    """Resolve the package export behind a NestJS method decorator."""
+
+    def __init__(self, root: Node) -> None:
+        self.index = ScopeIndex(
+            root,
+            _SCOPES,
+            _FIELDS
+            + (
+                ("abstract_class_declaration", "name"),
+                ("enum_declaration", "name"),
+                ("internal_module", "name"),
+                ("function_signature", "name"),
+                ("import_require_clause", "name"),
+                ("import_alias", "name"),
+            ),
+        )
+        self.imports: dict[str, tuple[str, str] | None] = {}
+        for local, package, exported, type_only in _import_specifiers(root):
+            self.imports[local] = (
+                None if type_only or local in self.imports else (package, exported)
+            )
+
+    def resolve(self, method: Node, marker: str) -> str | None:
+        match = _NEST_MARKER.match(marker)
+        # The method's own parameters are not in scope at decorator evaluation.
+        body = method.parent
+        if match is None or body is None or body.type != "class_body":
+            return None
+        name, member = match.groups()
+        local = self.index.declaration(body, name, ordered=False)
+        if local is not None:
+            binding = self._require(local, name, body)
+        elif name in self.imports:
+            binding = self.imports[name]
+        else:
+            # Preserve the bare-name convention for snippets without a binding.
+            return name if member is None and name in _NEST_PACKAGE else None
+        if not binding:
+            return None
+        package, exported = binding
+        if member is not None:
+            if exported != "$namespace":
+                return None
+            exported = member
+        return exported if _NEST_PACKAGE.get(exported) == package else None
+
+    def _require(self, local: Node, name: str, body: Node) -> tuple[str, str] | None:
+        """Allow only const bindings to a direct, unshadowed package require."""
+        if (
+            local.type != "variable_declarator"
+            or local.end_byte > body.start_byte
+            or local.parent is None
+            or not any(c.type == "const" for c in local.parent.children)
+            or "require" in self.imports
+            or self.index.declaration(local, "require", ordered=False) is not None
+        ):
+            return None
+        pattern = local.child_by_field_name("name")
+        value = local.child_by_field_name("value")
+        if pattern is None or value is None:
+            return None
+        exported = (
+            "$namespace" if pattern.type == "identifier" else _destructured_key(pattern, name)
+        )
+        if value.type == "member_expression" and pattern.type == "identifier":
+            member = value.child_by_field_name("property")
+            value = value.child_by_field_name("object")
+            if member is None or member.type != "property_identifier":
+                return None
+            exported = node_text(member)
+        if value is None or value.type != "call_expression" or exported is None:
+            return None
+        function = value.child_by_field_name("function")
+        args = _arguments(value)
+        if function is None or node_text(function) != "require" or len(args) != 1:
+            return None
+        package = string_literal(args[0])
+        return (package, exported) if package else None
+
+
+def _import_specifiers(root: Node) -> Iterator[tuple[str, str, str, bool]]:
+    """Yield each local name, package, export and type-only flag."""
     for statement in root.named_children:
         if statement.type != "import_statement":
             continue
@@ -968,15 +1251,23 @@ def _imports(root: Node) -> tuple[dict[str, _Value], dict[str, str]]:
         package = string_literal(source) or ""
         runtime = not any(child.type == "type" for child in statement.children)
         for local, exported, type_only in import_names(clause):
-            if local in seen:
-                types.pop(local, None)
-                result[local] = _UNKNOWN
-                continue
-            seen.add(local)
-            if receiver := _RECEIVER_TYPES.get((package, exported)):
-                types[local] = receiver
-            if runtime and not type_only:
-                result[local] = _export(package, exported)
+            yield local, package, exported, not runtime or type_only
+
+
+def _imports(root: Node) -> tuple[dict[str, _Value], dict[str, str]]:
+    result: dict[str, _Value] = {}
+    types: dict[str, str] = {}
+    seen: set[str] = set()
+    for local, package, exported, type_only in _import_specifiers(root):
+        if local in seen:
+            types.pop(local, None)
+            result[local] = _UNKNOWN
+            continue
+        seen.add(local)
+        if receiver := _RECEIVER_TYPES.get((package, exported)):
+            types[local] = receiver
+        if not type_only:
+            result[local] = _export(package, exported)
     # Ignore ordinary imports unless they shadow a runtime global.
     values = {
         name: value for name, value in result.items() if value != _UNKNOWN or name in _GLOBALS
@@ -1000,8 +1291,6 @@ def _export(package: str, name: str) -> _Value:
     if name == "$namespace":
         return _Value("namespace", package=package)
     kind = _EXPORTS[package].get(name)
-    if package == "@hono/zod-openapi":
-        package = "hono"
     return _Value(kind, package=package) if kind else _UNKNOWN
 
 
@@ -1012,16 +1301,21 @@ def _package_member(receiver: _Value, name: str) -> _Value:
 
 
 def _destructured(binding: Node, local: str, receiver: _Value) -> _Value:
+    key = _destructured_key(binding, local)
+    return _package_member(receiver, key) if key else _UNKNOWN
+
+
+def _destructured_key(binding: Node, local: str) -> str | None:
     """Read only direct package members, e.g. const { Router: R } = require('express')."""
     for field in binding.named_children:
         if field.type == "shorthand_property_identifier_pattern" and node_text(field) == local:
-            return _package_member(receiver, local)
+            return local
         if field.type == "pair_pattern":
             key = field.child_by_field_name("key")
             value = field.child_by_field_name("value")
             if key is not None and value is not None and node_text(value) == local:
-                return _package_member(receiver, node_text(key))
-    return _UNKNOWN
+                return node_text(key)
+    return None
 
 
 def _arguments(call: Node) -> list[Node]:

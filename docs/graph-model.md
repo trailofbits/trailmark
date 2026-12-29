@@ -76,6 +76,12 @@ classDiagram
 Nodes and edges also carry an `attributes` tuple of parser-specific key/value
 pairs, such as Solidity visibility or the raw text of an unresolved call.
 
+`type_parameters` lists the generic parameters declared by that source item.
+For example, in a TypeScript `class Box<T>` with a method `select<U>`, the
+class declares `T` and the method declares `U`. A use such as `Box<number>`
+or a string containing `template<Ghost>` introduces no parameters. A
+declaration can record written bounds and defaults without resolving them.
+
 ## Exception evidence
 
 `CodeUnit.exception_events` retains immutable source occurrences. Each event has
@@ -191,6 +197,11 @@ specification, then a proxy. An exact ID always takes precedence.
 Reachability queries (`ancestors_of`, `reachable_from`, path queries) follow
 only `calls` edges unless a method takes an `edge_kinds` argument.
 
+For a [Kotlin delegated property](call-resolution.md#kotlin-delegated-properties),
+a `references` edge can connect the reading method to a candidate getter.
+Each edge has `uncertain` confidence, the read's source location,
+`reference_context="kotlin_delegated_read"` and the `property` name.
+
 Lean emits `references` for uniquely resolved explicit symbol uses in signatures
 and term bodies, including fields of explicitly typed receivers. These edges
 represent syntactic dependencies, without claiming runtime execution or complete
@@ -198,6 +209,12 @@ proof dependencies. Each occurrence remains a separate edge. JSON exports includ
 an optional `location` on `references`, using the same source-location object as
 `reads` and `writes`; edges without a location omit the key. This is an additive
 export change within schema version 1.
+
+For [Java resource cleanup](exceptions.md#failure-mechanisms), a located
+`references` edge can link the owner to a candidate `close()` implementation.
+It has `uncertain` confidence, `reference_context="java_resource_close"`,
+the `resource` name and a zero-based `close_order` within the resource list.
+Order excludes literal nulls and assumes successful initialization.
 
 ### Import edges
 
@@ -291,6 +308,27 @@ Sway, and Tact are `uncertain`. To find unresolved calls, look for edges to
 `uncertain`. Generic `type_uses` edges are `certain` even though they come from name
 matching. Lean resolves explicit types with its own namespace, import, visibility,
 and declaration-order rules and marks those `type_uses` edges `inferred`.
+
+Compound signatures can name more than one local declaration. For example,
+`fn read(p: Option<&Page>) -> Result<Line, ()>` can link to both `Page`
+and `Line`. The written parameter and result stay intact in `type_references()`.
+A repeated name adds one `type_uses` edge per target and owner.
+
+Within one source file, the parser follows C struct and enum tags, Erlang
+record names in the first specification signature, Go pointers, slices,
+arrays, maps and result lists, Rust references, pointers, tuples, arrays
+and generic type arguments, and Zig pointers, slices, arrays, nullable
+types and error union payloads. This lookup skips qualified paths and
+array length expressions. It does not expand aliases or resolve imported
+types inside these wrappers.
+
+Rust looks up an unqualified signature type in the nearest enclosing
+block before the module. A block item can appear before or after the
+signature. An alias, an import or competing declarations can hide an outer
+type without supplying a target. On affected declarations,
+`rust_scoped_type_names` lists the bare names already checked in lexical
+scope so a later graph merge cannot add a spurious module-level edge.
+The names are sorted and separated by spaces.
 
 Call edge attributes can preserve binding provenance. `import_binding` marks a
 definite Python lexical import binding or a JavaScript/TypeScript literal
@@ -448,13 +486,21 @@ After each file is parsed, Trailmark links the graph by name:
   and competing base methods stay unresolved. A missing external base does not
   discard a unique local or free-function match, but that match is `inferred`.
 - `inherits` and `implements` edges link to unique type declarations within one
-  language before entrypoint detection runs. These links are name-based and
-  `inferred`, except that Python bases use lexical import and local bindings;
-  an unavailable or ambiguous Python base never falls back to an unrelated name.
+  language before entrypoint detection runs. These links generally use names
+  and `inferred` confidence. Python bases use lexical import and local bindings,
+  so an unavailable or ambiguous Python base never falls back to an unrelated name.
+  Solidity bases respect [named and namespace imports](call-resolution.md)
+  and a single plain import. An unavailable or ambiguous import in these cases
+  cannot select an unrelated type by name.
 - `type_uses` edges link type names to type declarations. They are linked
   within each language first; in a polyglot parse, a reference still unmatched
-  after that can link to a same-named type in another language. Lean owns its
+  after that can link to a same-named type in another language. A recorded
+  generic parameter hides an unrelated type of the same name in its own
+  declaration and directly enclosed methods. Written type names remain
+  visible in `type_references()`, including bounds. Receiver-based containment
+  alone does not extend the generic scope. Lean owns its
   type-use resolution and does not take this cross-language fallback.
+  FunC atomic and polymorphic types cannot bind to foreign classes.
 - Calls that need overload resolution stay unresolved and `uncertain`.
   Trailmark does not choose an overload by argument types.
 

@@ -24,6 +24,7 @@ from trailmark.models.nodes import (
 )
 from trailmark.parsers._binding_index import binding_scope, initialize_bindings
 from trailmark.parsers._bindings import guard_call
+from trailmark.parsers._c_conditional_guards import collect_guarded_evidence
 from trailmark.parsers._c_signature_macros import (
     recover_signature_macros,
     signature_attributes,
@@ -41,10 +42,15 @@ from trailmark.parsers._common import (
     parse_directory,
 )
 from trailmark.parsers._declarations import add_callable, add_type, callable_scope
-from trailmark.parsers._evidence import collect_source_evidence
+from trailmark.parsers._signature_types import link_signature_types
 from trailmark.parsers._walk import walk_owned
 from trailmark.parsers.c._callbacks import resolve_constant_callbacks
-from trailmark.parsers.c._calls import syntax_error_context, typedef_cast
+from trailmark.parsers.c._calls import (
+    grouped_identifier,
+    ordinary_declaration,
+    syntax_error_context,
+    typedef_cast,
+)
 from trailmark.parsers.c._conditional import conditional_views
 from trailmark.parsers.c._headers import HeaderSources
 from trailmark.parsers.c._macros import DeclarationMacros, MacroSignature
@@ -127,7 +133,8 @@ class CParser:
                     source, file_path, module_id, graph, macros, self._parser
                 )
             collect_function_references(tree.root_node, module_id, graph)
-            collect_source_evidence(tree.root_node, file_path, graph, source=source)
+            link_signature_types(tree.root_node, module_id, graph)
+            collect_guarded_evidence(tree.root_node, file_path, graph, source=source)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
@@ -168,7 +175,15 @@ def _recover_conditional_definitions(
                 location = make_location(node, path)
                 if location in original:
                     continue
-                _extract_function(node, path, module, recovered, macros=macros, recovered=True)
+                _extract_function(
+                    node,
+                    path,
+                    module,
+                    recovered,
+                    macros=macros,
+                    recovered=True,
+                    resolve_casts=False,
+                )
         renamed = {}
         for key, unit in recovered.nodes.items():
             existing = next(
@@ -273,14 +288,15 @@ def visit_c_declaration(
 ) -> None:
     """Dispatch a single top-level C node."""
     if child.type == "function_definition":
+        is_recovered = child.start_byte in recovered
         _extract_function(
             child,
             file_path,
             module_id,
             graph,
             macros=macros,
-            recovered=child.start_byte in recovered,
-            resolve_casts=resolve_casts,
+            recovered=is_recovered,
+            resolve_casts=resolve_casts and not is_recovered,
         )
     elif child.type == "preproc_include":
         _extract_include(child, graph)
@@ -431,7 +447,7 @@ def _extract_function(
     *,
     macros: DeclarationMacros | None = None,
     recovered: bool,
-    resolve_casts: bool = False,
+    resolve_casts: bool,
 ) -> None:
     """Extract one declaration and its own call occurrences."""
     declaration = _function_declaration(node, macros)
@@ -440,7 +456,7 @@ def _extract_function(
     parameters = _declaration_parameters(node, declaration, macros)
     cast_shadows = (
         frozenset(parameter.name for parameter in parameters)
-        if resolve_casts and not recovered and not declaration.unresolved
+        if resolve_casts and not declaration.unresolved
         else None
     )
     branches, exceptions, calls = _body_info(
@@ -460,8 +476,15 @@ def _extract_function(
     func_id = add_callable(graph, unit)
     add_contains_edge(graph, module_id, func_id)
     for call_name, site in calls:
+        # Keep the original spelling for macro forwarding. A closing parenthesis
+        # after an identifier suppresses invocation of a function-like macro.
+        target = call_name
+        if call_name.startswith("(") and not recovered and not declaration.unresolved:
+            name = grouped_identifier(site, resolve_casts=resolve_casts)
+            if name is not None and (macros is None or not macros.blocks_grouped_call(site, name)):
+                target = name
         edge = _call_edge(
-            call_name,
+            target,
             site,
             func_id,
             module_id,
@@ -537,6 +560,59 @@ def _function_unit(
     )
 
 
+def _grouped_result_calls(site: Node, parameters: frozenset[str]) -> list[tuple[str, Node]]:
+    """Disambiguate (factory())(args) when C parses the producer as a function type."""
+    descriptor = site.child_by_field_name("type")
+    value = site.child_by_field_name("value")
+    if (
+        descriptor is None
+        or value is None
+        or value.type != "parenthesized_expression"
+        or syntax_error_context(site)
+    ):
+        return []
+    identifier = descriptor.child_by_field_name("type")
+    abstract = descriptor.child_by_field_name("declarator")
+    if (
+        identifier is None
+        or identifier.type != "type_identifier"
+        or abstract is None
+        or abstract.type != "abstract_function_declarator"
+        or abstract.child_by_field_name("declarator") is not None
+        or any(c not in (identifier, abstract) for c in descriptor.named_children if not c.is_extra)
+    ):
+        return []
+    args = abstract.child_by_field_name("parameters")
+    if args is None or any(not c.is_extra for c in args.named_children):
+        return []
+    name = node_text(identifier)
+    if name in parameters:
+        return []
+    declaration = ordinary_declaration(site, name)
+    if declaration is None or declaration.type not in {
+        "function_declarator",
+        "function_definition",
+    }:
+        return []
+    enclosing = site.parent
+    while enclosing is not None and enclosing.type != "function_definition":
+        if enclosing.type in {"sizeof_expression", "alignof_expression", "generic_expression"}:
+            return []
+        enclosing = enclosing.parent
+    function = _find_func_declarator(declaration)
+    if (
+        function is None
+        or (callee := function.child_by_field_name("declarator")) is None
+        or node_text(callee) != name
+        or (params := function.child_by_field_name("parameters")) is None
+        or [node_text(c) for c in params.named_children if not c.is_extra] not in ([], ["void"])
+    ):
+        return []
+    # Both nodes span the original source exactly. The returned function pointer
+    # has no proven target, even when the producer does.
+    return [(name, descriptor), (f"({node_text(descriptor)})", site)]
+
+
 def _body_info(
     body: Node | None, file_path: str, *, cast_shadows: frozenset[str] | None = None
 ) -> tuple[list[BranchInfo], list[TypeRef], list[tuple[str, Node]]]:
@@ -545,6 +621,8 @@ def _body_info(
     calls: list[tuple[str, Node]] = []
     if body is not None:
         for site in walk_owned(body):
+            if site.type == "cast_expression" and cast_shadows is not None:
+                calls.extend(_grouped_result_calls(site, cast_shadows))
             if site.type in _BRANCH_NODE_TYPES:
                 condition = site.child_by_field_name("condition")
                 branches.append(
@@ -777,6 +855,24 @@ def _find_func_declarator(node: Node | None) -> Node | None:
             )
         node = declarator
     return result
+
+
+def fixed_parameter_count(node: Node, named_count: int) -> int | None:
+    """Count C23 unnamed parameters without adding synthetic names to the graph."""
+    declarator = _find_func_declarator(node.child_by_field_name("declarator"))
+    params = declarator.child_by_field_name("parameters") if declarator else None
+    if params is None or params.has_error:
+        return None
+    fields = [p for p in params.named_children if not p.is_extra]
+    if any(p.type != "parameter_declaration" for p in fields):
+        return None
+    if len(fields) == 1:
+        # A whole parameter-list macro looks like one type in unexpanded source.
+        if named_count > 1:
+            return named_count
+        if fields[0].text == b"void":
+            return 0
+    return len(fields)
 
 
 def _parse_param_declaration(node: Node) -> Parameter | None:

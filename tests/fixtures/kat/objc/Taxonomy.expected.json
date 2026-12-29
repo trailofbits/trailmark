@@ -4,6 +4,18 @@
       "confidence": "certain",
       "kind": "contains",
       "source": "Taxonomy",
+      "target": "Taxonomy:@protocol(Greeter)"
+    },
+    {
+      "confidence": "certain",
+      "kind": "contains",
+      "source": "Taxonomy:@protocol(Greeter)",
+      "target": "Taxonomy:@protocol(Greeter).greet:"
+    },
+    {
+      "confidence": "certain",
+      "kind": "contains",
+      "source": "Taxonomy",
       "target": "Taxonomy:Animal"
     },
     {
@@ -180,6 +192,24 @@
     },
     {
       "attributes": {
+        "exact_target": true
+      },
+      "confidence": "inferred",
+      "kind": "inherits",
+      "source": "Taxonomy:Dog",
+      "target": "Taxonomy:Animal"
+    },
+    {
+      "attributes": {
+        "exact_target": true
+      },
+      "confidence": "inferred",
+      "kind": "implements",
+      "source": "Taxonomy:Dog",
+      "target": "Taxonomy:@protocol(Greeter)"
+    },
+    {
+      "attributes": {
         "type_name": "Dog"
       },
       "confidence": "certain",
@@ -221,6 +251,63 @@
       "name": "Taxonomy",
       "parameters": [],
       "return_type": null
+    },
+    "Taxonomy:@protocol(Greeter)": {
+      "attributes": {
+        "objc_protocol": true
+      },
+      "branches": [],
+      "cyclomatic_complexity": null,
+      "docstring": null,
+      "exception_types": [],
+      "id": "Taxonomy:@protocol(Greeter)",
+      "kind": "interface",
+      "location": {
+        "end_col": 4,
+        "end_line": 9,
+        "file_path": "Taxonomy.m",
+        "start_col": 0,
+        "start_line": 7
+      },
+      "name": "Greeter",
+      "parameters": [],
+      "return_type": null
+    },
+    "Taxonomy:@protocol(Greeter).greet:": {
+      "attributes": {
+        "executable": false,
+        "objc_method_definition": false
+      },
+      "branches": [],
+      "cyclomatic_complexity": 1,
+      "docstring": null,
+      "exception_types": [],
+      "id": "Taxonomy:@protocol(Greeter).greet:",
+      "kind": "method",
+      "location": {
+        "end_col": 37,
+        "end_line": 8,
+        "file_path": "Taxonomy.m",
+        "start_col": 0,
+        "start_line": 8
+      },
+      "name": "greet:",
+      "parameters": [
+        {
+          "default": null,
+          "name": "name",
+          "type_ref": {
+            "generic_args": [],
+            "module": null,
+            "name": "NSString *"
+          }
+        }
+      ],
+      "return_type": {
+        "generic_args": [],
+        "module": null,
+        "name": "NSString *"
+      }
     },
     "Taxonomy:Animal": {
       "attributes": {
@@ -874,7 +961,7 @@
       "Foundation"
     ],
     "entrypoints": 0,
-    "functions": 8,
+    "functions": 9,
     "languages": [
       "objc"
     ],
@@ -884,7 +971,7 @@
       "objc": 1
     },
     "source_files": 1,
-    "total_nodes": 19
+    "total_nodes": 21
   },
   "trailmark_version": "<trailmark-version>"
 }

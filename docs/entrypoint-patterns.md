@@ -210,9 +210,18 @@ class GreeterServicer(greeter_pb2_grpc.GreeterServicer):
 
 - **Scope:** class method
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- Match a generated `*_pb2_grpc` servicer base and a method whose name starts
-  with an uppercase letter. Check for two arguments after `self` and a final
-  context parameter.
+- For a resolved `*_pb2_grpc` base, Trailmark checks the selected module's
+  [generated registration function](https://grpc.io/docs/languages/python/generated-code/).
+  The `add_<Service>Servicer_to_server` table must bind each RPC name to the
+  corresponding method on that servicer. A method listed for another service
+  does not qualify. Both unary and streaming methods take two positional
+  arguments after binding. The first receives a request or request iterator,
+  the second receives the context. Parameter names and RPC capitalization
+  can vary.
+- Without a recognized table, Trailmark uses the uppercase initial and
+  [context name convention](entrypoints.md#framework-coverage). Calling the
+  registration function alone does not reveal its RPC names. Trailmark
+  does not infer handlers on unrelated classes or verify server activation.
 - **Source:** <https://grpc.io/docs/languages/python/basics/>
 
 ### `if __name__ == "__main__"` block
@@ -245,17 +254,22 @@ remains unresolved.
 import { Elysia as Web } from 'elysia';
 const app = new Web();
 app.get('/health', () => ({ ok: true }));
+function status() { return 'ok'; }
+app.group('/v1', child => child.guard({}, router => router.get('/status', status)));
 ```
 
 - **Scope:** the handler callable, including inline arrows/function expressions
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
 - **Pattern:** HTTP method calls on receivers traced through local `const`
   bindings and known builder chains to an Elysia ES import and construction.
+  Inline group and guard callbacks receive a child router. The example
+  records `/status` at the inner `get` call without expanding the `/v1` prefix.
 - **Gotcha:** matching `.get`/`.post` alone also matches HTTP clients and other
   libraries. Respect lexical shadowing, and do not treat plugin callbacks or
   static response values as HTTP handlers. Registration is not a call edge.
 - **Coverage:** see [Elysia detection limits](entrypoints.md#elysia).
-- **Source:** <https://elysiajs.com/essential/route>
+- **Source:** [Routing](https://elysiajs.com/essential/route) and
+  [grouped guards](https://elysiajs.com/essential/plugin)
 
 ### Express
 
@@ -361,6 +375,29 @@ Verb and middleware callbacks receive `api`, `untrusted_external`, `high`.
 Mounting a router with `app.route(path, child)` does not register the child
 object as a handler.
 
+With `OpenAPIHono`, Trailmark also recognizes the second argument of
+`app.openapi(config, handler, hook)`. The optional validation hook and
+middleware inside the configuration receive no tag from this rule.
+
+```ts
+import { OpenAPIHono, createRoute } from "@hono/zod-openapi";
+const app = new OpenAPIHono();
+const route = createRoute({
+  method: "get", path: "/users/{id}", responses: { 200: { description: "OK" } }
+});
+app.openapi(route, c => c.text("ok"));
+```
+
+The configuration must expose `method` and `path` in a local object literal
+or a call to the imported `createRoute` helper. Both forms can use an
+unmodified local `const`. The `hono.route` evidence retains the written path
+template before Hono rewrites parameters or adds a base path. It marks
+dynamic methods and paths as uncertain. Imported configurations, spreads,
+computed keys and `openapiRoutes` batches are outside this rule.
+
+See the [OpenAPIHono example](https://hono.dev/examples/hono-openapi)
+and [registration implementation](https://github.com/honojs/middleware/blob/main/packages/zod-openapi/src/index.ts).
+
 ### Node.js HTTP and HTTPS
 
 Trailmark recognizes `createServer` from `http`, `https`, `node:http` and
@@ -425,8 +462,19 @@ excludes `+page.server.*` modules and unexported helpers.
 
 ### NestJS
 
-Trailmark reads decorators on the method declaration. It does not check
-the enclosing class for `@Controller()` or resolve decorator imports.
+Trailmark reads decorators on the method declaration. It follows named
+imports, aliases and namespace imports from `@nestjs/common` for HTTP and
+server-sent events, `@nestjs/websockets` for `SubscribeMessage` and
+`@nestjs/microservices` for message and event patterns. The imported
+export determines the handler kind, even if the local alias names a
+different decorator.
+
+A direct `const` binding to a literal `require` can also select a namespace,
+a property or a destructured name. A local binding or a type-only import
+blocks the bare-name convention. A method parameter does not shadow its
+own decorator. Trailmark does not follow re-exports or require the enclosing
+class to have `@Controller()`. A source match does not establish that the
+compiler emits the legacy decorators NestJS expects.
 
 ```ts
 @Controller("users")
@@ -497,6 +545,46 @@ export default {
 
 ---
 
+## Dart
+
+### VM entry pragmas
+
+An enabled [Dart VM entry pragma](https://github.com/dart-lang/sdk/blob/main/runtime/docs/compiler/aot/entry_point_pragma.md)
+marks the function or method it annotates as an external API callback.
+Trailmark preserves `runtime_activation` uncertainty. Retention in an AOT
+snapshot alone cannot establish that a host invokes the callback.
+
+```dart
+@pragma('vm:entry-point', /* disabled */ false)
+void disabled() {}
+
+@pragma('vm:entry-point', const bool.fromEnvironment('ENABLE'))
+void conditional() {}
+```
+
+For ordinary procedures, omitting the second argument or supplying `null`,
+`true`, `'get'` or `'call'` enables the marker. A literal `false` disables it.
+Trailmark accepts raw and adjacent plain strings, comments, parentheses,
+Boolean negation and simple `&&` or `||` expressions. A top-level function
+can also use a file-local constant with a literal value. Explicit
+`dart:core` prefixes, `show`, `hide` and local types can change which
+`pragma` a name denotes. From Dart 3.7, [`as _`](https://dart.dev/language/libraries)
+is a wildcard. Trailmark accepts `_.pragma` from a core import only if a
+leading [language version comment](https://dart.dev/language/versioning)
+such as `// @dart=3.6` selects Dart 2.12 through 3.6. It does not read
+the package's default language version.
+
+When the marker name is known but the option depends on a build flag
+or an unsupported expression, the annotation produces a
+`dart.vm_entry_point` candidate with `build_condition` or
+`unsupported_expression`. The candidate identifies the declaration.
+Imported constant evaluation, interpolation, class-member constants
+and full library resolution remain outside this check. Flutter lifecycle
+methods such as `build`, `initState` and `dispose` need independent entry
+evidence or an explicit override.
+
+---
+
 ## PHP
 
 ### Laravel
@@ -510,8 +598,12 @@ Route::get('/users/{id}', [UserController::class, 'show']);
 
 - Match the controller method, invokable controller or closure at the registration.
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- Search for `Route::(get|post|put|patch|delete|options|any|match)\s*\(`.
+- Search for `Route::(get|post|put|patch|delete|options|query|any|match)\s*\(`.
   A bare facade alias is recognized in `routes/web.php` and `routes/api.php`.
+- Laravel [13.35.0](https://github.com/laravel/framework/releases/tag/v13.35.0)
+  introduced `Route::query` for the HTTP `QUERY` method. Trailmark records
+  the source registration without checking the installed Laravel version
+  or whether the application loads the route.
 - A literal `'Home@index'` can appear directly or in a `'uses'` entry.
   Trailmark combines literal `namespace` options on enclosing `Route::group`
   calls to find a unique public method. Dynamic namespaces and duplicate
@@ -521,17 +613,34 @@ Route::get('/users/{id}', [UserController::class, 'show']);
 
 ### Symfony
 
-Controller classes with `#[Route('/path', methods: ['GET'])]` attributes (PHP 8+) or annotations (`@Route(...)`) on older versions.
+Trailmark resolves PHP 8 route attributes and legacy `@Route` annotations
+on controller methods using PHP class imports. An alias applies only after
+its import and within the same namespace block.
 
 ```php
-#[Route('/products', methods: ['GET'])]
-public function list(): Response { ... }
+use Symfony\Component\Routing\Attribute\Route as Endpoint;
+
+class Products {
+    #[Endpoint('/products', methods: ['GET'])]
+    public function list(): Response { ... }
+}
 ```
 
 - **Scope:** class method
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** `^\s*#\[\s*Route\s*\(` (attributes) or `^\s*\*\s*@Route\s*\(` (annotations).
-- **Source:** <https://symfony.com/doc/current/routing.html>
+- **Pattern:** `Symfony\Component\Routing\Attribute\Route` or the older
+  `Symfony\Component\Routing\Annotation\Route`. Grouped imports and
+  qualified names work for attributes and `@Route(...)` annotations.
+  In PHPDoc, Trailmark also recognizes the legacy
+  [Sensio annotation](https://symfony.com/bundles/SensioFrameworkExtraBundle/current/annotations/routing.html)
+  `Sensio\Bundle\FrameworkExtraBundle\Configuration\Route`. A PHP 8 attribute
+  using that legacy class does not qualify.
+  A bare `Route` in the global namespace remains a convention unless an
+  import or a declared type identifies another class. A class attribute
+  alone does not mark its methods.
+- **Sources:** [Symfony routing](https://symfony.com/doc/current/routing.html),
+  [Symfony 5.x routing](https://symfony.com/doc/5.x/routing.html) and
+  [PHP name resolution](https://www.php.net/manual/en/language.namespaces.rules.php)
 
 ### WordPress hooks
 
@@ -620,9 +729,10 @@ end
 
 ### Sidekiq worker
 
-Classes including `Sidekiq::Worker` or `Sidekiq::Job` expose the public instance
-method `perform`. Rails Active Job uses the same method on subclasses of
-`ApplicationJob` or `ActiveJob::Base`.
+Classes including `Sidekiq::Worker` or `Sidekiq::Job` expose the public
+instance method `perform`. The
+[Sidekiq processor](https://github.com/sidekiq/sidekiq/blob/v8.1.8/lib/sidekiq/processor.rb#L227-L229)
+calls `instance.perform` from outside the worker.
 
 ```ruby
 class SendEmailJob
@@ -638,6 +748,29 @@ end
 - **Pattern:** class body contains `include\s+Sidekiq::(Worker|Job)`.
 - **Source:** <https://github.com/sidekiq/sidekiq/wiki/Getting-Started>
 
+### Rails Active Job
+
+[Active Job](https://github.com/rails/rails/blob/v8.1.4.1/activejob/lib/active_job/execution.rb#L65-L69)
+calls `perform` on the current job instance. Public, protected and private
+definitions qualify. Singleton methods do not.
+
+```ruby
+class SendReceipt < ActiveJob::Base
+  private
+
+  def perform(order_id)
+    deliver(order_id)
+  end
+end
+```
+
+Trailmark follows a unique chain of inspected base classes. It recognizes
+`ActiveJob::Base` and the conventional `ApplicationJob` when the base lies
+outside the inspected source. An unresolved qualified name such as
+`Other::ApplicationJob` is insufficient. The method receives `third_party`,
+`semi_trusted_external` and `medium`. This identifies a callback without
+establishing whether a job is enqueued.
+
 ### Rack middleware
 
 Classes with `call(env)` method. Any Rack app's top-level `call` is the request entrypoint.
@@ -651,14 +784,38 @@ Classes with `call(env)` method. Any Rack app's top-level `call` is the request 
 
 ## R
 
-Plumber binds a contiguous verb comment such as `#* @get /status` to the
-next file-level function. A blank line breaks the association.
+### Plumber routes
+
+Begin [Plumber annotations](https://www.rplumber.io/articles/annotations.html)
+with `#*` or `#'` in column one. A verb such as `@get` or `@post` needs a
+path. Use `@use` for all supported HTTP methods. Blank lines and comments
+starting in column one can separate the annotations from a file-level
+function. An intervening expression or indented comment ends the block.
+
+```r
+#* @get /status
+
+#' @post /check
+status <- function() 'ok'
+```
+
+Both annotations identify `status`. Check `script.handler` evidence for
+the two source locations. Trailmark skips mixed endpoint and filter, asset
+or router modifier annotations. It does not evaluate expressions to find
+dynamically constructed handlers.
 
 ### Shiny gadgets
 
 A gadget can define its own server and pass it to `shinyApp` or directly
 to `runGadget`. The server receives `api`, `untrusted_external`, `high`.
 The enclosing function and UI receive no tag from this registration.
+
+Trailmark matches named arguments before positional ones, including
+unambiguous partial names. Calls with ambiguous or repeated names,
+omitted slots or forwarded `...` remain unresolved. When
+[`runGadget`](https://shiny.posit.co/r/reference/shiny/latest/rungadget.html)
+receives an existing `shinyApp`, the app's server takes precedence over
+any separate `server` argument. The inner call supplies the source site.
 
 ```r
 launch <- function(ui) {
@@ -672,8 +829,23 @@ launch <- function(ui) {
 ## Perl
 
 Dancer, Dancer2 and Mojolicious::Lite require a framework import in the
-declaring package. For a qualified callback such as `\&Pages::show`, a
-preceding `use Pages` must resolve to a unique package and subroutine.
+declaring package. A qualified callback can refer to an inspected package
+without importing its symbols.
+
+```perl
+use Dancer2;
+use Pages ();
+get '/status' => \&Pages::show;
+```
+
+With one `Pages.pm` declaring `package Pages` and one `sub show` body,
+`script.handler` points to the route and a `references` edge points from
+the script to `Pages::show`. A top-level [`use`](https://perldoc.perl.org/functions/use)
+loads the package at compile time, even below the route. A direct
+[`require Pages`](https://perldoc.perl.org/functions/require) must appear
+before the reference. Trailmark cannot determine whether a later runtime
+load completes before the callback runs. An empty import list on the
+framework itself, as in `use Dancer2 ()`, does not import the route verbs.
 
 ### Mojolicious routers
 
@@ -708,6 +880,11 @@ Trailmark recognizes free functions named `main` or `wmain` and four-argument
 `WinMain` or `wWinMain` functions. The startup tag defaults to `user_input`,
 `trusted_internal`, `low`.
 
+For C definitions of `WinMain` and `wWinMain`, Trailmark counts all four
+parameters, including unnamed parameters in C23. A fifth parameter or
+an ellipsis disqualifies the definition. This source rule leaves the
+calling convention, subsystem and actual startup selection to the build.
+
 - **Scope:** function
 - **Pattern:** `^\s*int\s+main\s*\(` at file scope.
 - **Source:** C11 §5.1.2.2.1
@@ -733,13 +910,16 @@ int my_api_call(const char *input, size_t len);
 `uv_read_start(stream, allocate, on_read)` registers `on_read` for incoming
 data. The second argument supplies buffers.
 `uv_listen(stream, backlog, on_connection)` registers a connection callback.
-Both accept a direct function name or its address.
+Both accept a direct function name or its address, including a grouped
+expression such as `(&on_read)`.
 
-The `libuv.stream` rule checks for a unique same-file `void` function.
-The parameter type names must be `uv_stream_t`, `ssize_t` and `uv_buf_t`
-for reads, or `uv_stream_t` and `int` for connections. Matching handlers
-receive `api`, `untrusted_external`, `high`. Indirect callback values and
-cross-file definitions stay unresolved.
+The `libuv.stream` rule checks for a unique same-file `void` function with a
+fixed parameter list. Unnamed parameters count toward the signature.
+Reads take `uv_stream_t *`, `ssize_t` and `const uv_buf_t *`. Connections take
+`uv_stream_t *` and `int`. The check also accepts equivalent array parameters.
+Matching handlers receive `api`, `untrusted_external`, `high`. Indirect
+callback values and cross-file definitions stay unresolved. The source
+registration alone cannot establish runtime activation.
 
 ### Qt user actions
 
@@ -778,12 +958,35 @@ Functions of shape `long my_ioctl(struct file *, unsigned int cmd, unsigned long
 
 ### ASP.NET Core controllers
 
+For an HTTP attribute, Trailmark checks the declaring class and method
+in C# and VB.NET. A [`NonController` class](https://learn.microsoft.com/en-us/dotnet/api/microsoft.aspnetcore.mvc.noncontrollerattribute)
+and a [`NonAction` method](https://learn.microsoft.com/en-us/dotnet/api/microsoft.aspnetcore.mvc.nonactionattribute)
+are excluded. The detector skips nested, explicitly internal and open
+generic controllers, generic methods and explicitly nonpublic or static
+methods. An abstract class cannot serve as the concrete controller.
+
+For a class whose name ends in `Controller` or that has a `Controller` or
+`ApiController` attribute, the class and action must be public. A C# class
+method defaults to private. A VB.NET class method defaults to public.
+A partial class can declare its visibility in a different file. Standalone
+HTTP attributes in snippets without a controller name or marker retain
+their heuristic tags when visibility is omitted.
+
+In C#, a concrete controller can inherit a public HTTP action from an
+inspected base class. The tag stays on the declaring method unless a
+matching override supplies the action. Trailmark compares the method
+name, written parameter types and passing modes. If `UsersController`
+inherits `List` from an abstract `CrudController`, look for the tag on
+`CrudController.List`. Several controllers can expose the same source
+method, which gets one tag. Ambiguous or generic base classes, custom
+controller discovery and deployed routes require separate checks.
+
 A public instance method returning `IActionResult` can match by convention.
 The file must import `Microsoft.AspNetCore.Mvc`. The enclosing public
 top-level class must end in `Controller` and its first base must be
-`ControllerBase` or have a controller class name. Abstract and generic
-declarations, `NonController` classes and `NonAction` methods do not
-qualify for this rule. Trailmark does not infer a route from the name.
+`ControllerBase` or have a controller class name. A concrete controller
+can inherit this method too. Both C# action checks honor aliases for `NonAction`
+and `NonController`. Trailmark does not infer a route from the name.
 
 `[ApiController]` + `[Route(...)]` on classes; `[HttpGet]`, `[HttpPost]`, `[HttpPut]`, `[HttpDelete]`, `[HttpPatch]`, `[Route]` on methods.
 
@@ -821,19 +1024,36 @@ app.MapGet("/hello", () => "Hello World!");
 
 ### Azure Functions
 
-`[FunctionName("X")]` attribute or `[Function("X")]` (isolated model) on a method.
+The isolated worker uses `Microsoft.Azure.Functions.Worker.Function`.
+The legacy in-process model uses `Microsoft.Azure.WebJobs.FunctionName`.
+The two names are specific to their namespaces.
+
+C# and VB.NET method attributes can use a namespace or type alias in the
+same file. This also applies to ASP.NET method attributes. A known
+alias takes precedence over the local spelling. For example, an alias
+named `HttpGet` that points to `FunctionAttribute` marks an Azure method.
+VB.NET names are case-insensitive and can use brackets such as
+`<[Function]("run")>`.
 
 ```csharp
-public class HttpTrigger {
-    [Function("GetUser")]
-    public HttpResponseData Run([HttpTrigger(...)] HttpRequestData req) { ... }
+using Microsoft.Azure.Functions.Worker;
+using Entry = Microsoft.Azure.Functions.Worker.FunctionAttribute;
+
+public class UserFunctions {
+    [Entry("GetUser")]
+    public string Run([HttpTrigger(AuthorizationLevel.Anonymous, "get")] string req) => "ok";
 }
 ```
 
 - **Scope:** class method
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** `^\s*\[\s*Function(Name)?\s*\(`.
-- **Source:** <https://learn.microsoft.com/en-us/azure/azure-functions/functions-reference-csharp>
+- **Source:** [Isolated worker guide](https://learn.microsoft.com/en-us/azure/azure-functions/dotnet-isolated-process-guide)
+
+A bare name can still match by convention. An inspected
+`FunctionAttribute` class in an imported namespace blocks that
+assumption. Trailmark does not reconstruct build-wide imports, project
+references or generated metadata. A method marker alone does not establish
+public accessibility, a valid trigger or deployment.
 
 ---
 
@@ -898,12 +1118,26 @@ public class UserResource {
 ### Servlets
 
 Java checks the declaring class and its resolved bases for `HttpServlet`.
-The callback must be a non-private instance method returning `void` with
-`HttpServletRequest` and `HttpServletResponse` parameters in that order.
+HTTP callbacks must be public or protected instance methods returning
+`void`, with `HttpServletRequest` and `HttpServletResponse` parameters in
+that order. Both Java EE and Jakarta EE also dispatch through the public
+`service(ServletRequest, ServletResponse)` overload.
+
+Trailmark checks the base and parameter namespaces separately. An explicit
+import or a qualified type takes precedence over a wildcard. A visible
+source type or type parameter can hide a platform type. Simple parameter
+names with no conflicting declaration still match by convention.
+
+[Jakarta Servlet 6.1](https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1)
+added `PATCH` dispatch. Trailmark tags `doPatch` on a Jakarta servlet
+and leaves `servlet_version` unresolved. The same source can compile
+against Jakarta Servlet 6.0 without handling PATCH requests. The legacy
+`javax.servlet` API has no `doPatch` callback. Trailmark does not inspect
+the deployed classpath or container routing.
 
 - **Scope:** class method
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- Look for `service` or `do(Get|Post|Put|Delete|Head|Options|Trace)`.
+- Look for `service` or `do(Get|Post|Put|Delete|Head|Options|Trace|Patch)`.
 - **Source:** <https://jakarta.ee/specifications/servlet/>
 
 ### Spring messaging listeners
@@ -930,6 +1164,43 @@ class Worker {
 - **Scope:** method
 - **Kind:** `third_party` · **Trust:** `semi_trusted_external` · **Asset:** `medium`
 - **Source:** <https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/listener-annotation.html>
+
+### Android component callbacks
+
+Trailmark checks the direct component base, method visibility and
+parameter list in Java and Kotlin. Qualified types, explicit imports and
+Kotlin aliases can identify a platform type. A same-file top-level type
+can rule out a match on a bare name. In this example, only the first
+method receives the Android tag.
+
+```kotlin
+import android.app.Activity as Screen
+import android.content.Intent
+
+class Detail : Screen() {
+    override fun onNewIntent(intent: Intent) {}
+    fun onResume(count: Int) {}
+}
+```
+
+| Direct component | Callbacks |
+| --- | --- |
+| [Activity](https://developer.android.com/reference/android/app/Activity), ComponentActivity, AppCompatActivity, FragmentActivity | `onCreate`, `onStart`, `onResume`, `onNewIntent`, `onActivityResult` |
+| [Service](https://developer.android.com/reference/android/app/Service) | `onCreate`, `onStart`, `onStartCommand`, `onBind` |
+| IntentService | Service callbacks and `onHandleIntent` |
+| [JobService](https://developer.android.com/reference/android/app/job/JobService) | Service callbacks except the final `onBind`, plus `onStartJob` and `onStopJob` |
+| BroadcastReceiver | `onReceive(Context, Intent)` |
+| Application, ContentProvider | `onCreate()` |
+
+The Activity rule includes the API 35 overloads with a trailing
+`ComponentCaller`. The source alone cannot establish the runtime API
+level, manifest registration or actual dispatch. Trailmark does not
+validate return types or follow arbitrary component hierarchies.
+
+When a component base is unknown, the legacy class-name convention can
+still tag instance methods on classes ending in `Activity` by name alone.
+This fallback excludes the two job callbacks. Check the declaration
+before relying on a name-only match.
 
 ### Ktor server routes
 
@@ -998,6 +1269,14 @@ assignment such as `r = gin.Default()`.
 A direct inline callback binds by its source position. A bare function
 name resolves in the same package and directory.
 
+Grouping parentheses preserve the HTTP handler binding. Trailmark also
+follows one local alias such as `h := serve` or `var h http.HandlerFunc = serve`.
+The initializer must name a function or method value. Evidence keeps the
+written argument and registration span. A write to the alias or taking
+its address blocks resolution, even inside a branch or closure. Package
+variables, alias chains and custom named function types remain unresolved.
+A local type or alias cannot supply the fields or methods of a package namesake.
+
 For an exported function such as `pages.Show`, Trailmark checks the import
 path against the inspected package's directory and module name. It honors
 import aliases. Both packages must share the same nearest `go.mod` within
@@ -1056,13 +1335,29 @@ that chooses between callbacks stays unresolved.
 ### `main`
 
 The file-level `fn main()` receives `user_input`, `trusted_internal`, `low`
-by default. An async main attribute such as
-`#[tokio::main(flavor = "current_thread")]` changes the trust and asset
-values to `untrusted_external` and `high`.
+by default. An async main attribute on `async fn main()` changes the trust
+level to `untrusted_external` and the asset value to `high`.
+Trailmark recognizes the `main` macros from [Tokio](https://docs.rs/tokio/latest/tokio/attr.main.html),
+[async-std](https://docs.rs/async-std/latest/async_std/attr.main.html),
+[Actix Web](https://docs.rs/actix-web/latest/actix_web/attr.main.html),
+[Actix Runtime](https://docs.rs/actix-rt/latest/actix_rt/attr.main.html)
+and [Rocket](https://docs.rs/rocket/latest/rocket/attr.main.html).
+`#[actix_rt::main]` and `#[rocket::main]` follow the same binding rules.
+For example, `#[::tokio::main(flavor = "current_thread")]` and the alias below
+both select the Tokio policy.
 
-- **Scope:** function
-- **Pattern:** `^(?:\s*#\[[^\]]+\]\s*)*\s*(?:async\s+)?fn\s+main\s*\(`.
-- **Source:** Rust Book ch. 1.
+```rust
+use tokio::main as launch;
+
+#[launch(flavor = "current_thread")]
+async fn main() {}
+```
+
+Trailmark follows qualified paths, visible imports and aliases in the same
+file. A local module can hide a crate name. An absolute path beginning with
+`::` bypasses that shadow. An unrelated attribute, an ambiguous import or a
+launcher supplied only through `cfg_attr` leaves the default policy in place.
+Trailmark does not expand macros or evaluate build configuration.
 
 ### axum
 
@@ -1139,6 +1434,11 @@ iterator's `.map(handler)` is insufficient.
   uses its own directory. Custom target paths in Cargo manifests are
   outside this rule.
   Direct closures inside functions bind by source position.
+  Grouping parentheses around a handler or route builder preserve the
+  written registration. For a single immutable local such as
+  `let selected = page::show;`, Trailmark resolves `page::show` at the
+  initializer and keeps `selected` in the registration evidence. Mutable
+  bindings, alias chains and computed handler values stay unresolved.
 - **Source:** <https://docs.rs/warp/latest/warp/>
 
 ### clap derive
@@ -1258,20 +1558,40 @@ API types in a DSL (`type API = "users" :> Capture "id" Int :> Get '[JSON] User`
 
 - **Scope:** function (the handler)
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- A Servant import and a `Server` or `ServerT` result identify the server binding.
-  Qualified `Servant.Server` also matches. Resolving individual endpoints
-  inside the composed server would require more type information.
+- A result of type `Server api` or `ServerT api m` identifies the server
+  binding when the module imports that type from `Servant`, `Servant.Server`
+  or `Servant.Server.Internal`. Qualified `Servant.Server` also matches
+  when the import exposes it. Trailmark follows aliases, explicit import
+  lists, `hiding`, grouping parentheses and shared signatures. For example,
+  after `import qualified Servant as Http`, both names in
+  `a, b :: Config -> (Http.Server Api)` match. A server in argument position
+  does not. Trailmark does not expand type synonyms or project re-exports
+  or resolve individual endpoints inside a composed server.
 - **Source:** <https://docs.servant.dev/>
 
 ### Yesod
 
-Handlers follow the naming convention `get<Resource>R`, `post<Resource>R`, etc.
-Trailmark checks for a Yesod import. In modules under `Handler.*` that
-import the project prelude `Import`, it also checks for a `Handler` result.
+For a single inline `mkYesod` declaration with a flat `parseRoutes` table,
+Trailmark uses the listed resources and methods. A route without a method
+uses the `handle` prefix. Resource names need no final `R`.
+
+```haskell
+import Yesod.Core
+mkYesod "Site" [parseRoutes|
+/health Health GET
+/ping   PingR
+|]
+```
+
+This table selects `getHealth` and `handlePingR`. A helper named `getPingR`
+does not match. With an external route file, subsites, multiple splices or
+an unsupported table, Trailmark falls back to the verb naming convention
+and a Yesod import. In modules under `Handler.*` that import the project
+prelude `Import`, it also checks for a `Handler` result.
 
 - **Scope:** function
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** functions named `(get|post|put|delete|patch)\w+R\b` in a Yesod app.
+- **Fallback pattern:** functions named `(get|post|put|delete|patch|head|options)[A-Z]\w*R`.
 - **Source:** <https://www.yesodweb.com/book/routing-and-handlers>
 
 ---
@@ -1281,6 +1601,11 @@ import the project prelude `Import`, it also checks for a `Handler` result.
 ### `-export`
 
 Module-level `-export([fn/arity, ...]).` declarations mark functions callable externally.
+An unconditional [compiler option](https://www.erlang.org/doc/apps/compiler/compile.html)
+such as `-compile([debug_info, export_all]).` exports each unguarded function
+definition. Nested literal option lists also work. A warning setting such
+as `nowarn_export_all` does not enable exports. Trailmark does not evaluate
+compile options supplied by macros, build scripts or command-line flags.
 
 ```erlang
 -module(auth).
@@ -1298,8 +1623,9 @@ Modules implementing `gen_server` behaviour have callbacks `init/1`, `handle_cal
 
 - **Scope:** function
 - **Kind:** `third_party` · **Trust:** `semi_trusted_external` · **Asset:** `medium`
-- **Pattern:** module contains `-behaviour(gen_server).` and functions named `handle_call` or `handle_cast`.
-- **Source:** <https://www.erlang.org/doc/design_principles/gen_server_concepts.html>
+- The module declares `gen_server` and exports `handle_call/3`, `handle_cast/2` or `handle_info/2`.
+- Redundant atom quotes work in behaviour, export and function declarations.
+- **Source:** <https://www.erlang.org/doc/apps/stdlib/gen_server.html>
 
 ### Cowboy handlers
 

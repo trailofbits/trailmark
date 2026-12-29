@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from tree_sitter import Node
 
-from trailmark.analysis._entrypoint_declarations import DeclarationCache, _owned_attributes
+from trailmark.analysis._android import ANDROID_METHODS, android_callback
+from trailmark.analysis._entrypoint_declarations import (
+    DeclarationCache,
+    _attribute_texts,
+    _owned_attributes,
+)
 from trailmark.models.annotations import AssetValue, EntrypointKind, EntrypointTag, TrustLevel
 from trailmark.models.entrypoints import EntrypointEvidence
 from trailmark.models.nodes import CodeUnit, NodeKind
@@ -27,29 +32,6 @@ _LISTENERS = {
     "JmsListener": ("org.springframework.jms.annotation", "JMS listener"),
     "SqsListener": ("io.awspring.cloud.sqs.annotation", "SQS listener"),
 }
-_ANDROID_METHODS = {
-    "onCreate",
-    "onStart",
-    "onResume",
-    "onNewIntent",
-    "onActivityResult",
-    "onReceive",
-    "onBind",
-    "onHandleIntent",
-    "onStartCommand",
-}
-_ANDROID_BASES = {
-    "Activity",
-    "ComponentActivity",
-    "AppCompatActivity",
-    "FragmentActivity",
-    "Service",
-    "IntentService",
-    "JobService",
-    "BroadcastReceiver",
-    "Application",
-    "ContentProvider",
-}
 _HTTP = {
     "HttpGet",
     "HttpPost",
@@ -62,7 +44,7 @@ _HTTP = {
     "AcceptVerbs",
 }
 _MVC = {"Microsoft.AspNetCore.Mvc", "System.Web.Http", "System.Web.Mvc"}
-_AZURE = {"Microsoft.Azure.WebJobs", "Microsoft.Azure.Functions.Worker"}
+_AZURE = {"FunctionName": "Microsoft.Azure.WebJobs", "Function": "Microsoft.Azure.Functions.Worker"}
 
 
 def api_tag(description: str) -> EntrypointTag:
@@ -107,9 +89,9 @@ def jvm_handler(cache: DeclarationCache, unit: CodeUnit, *, kotlin: bool) -> Ent
                     AssetValue.MEDIUM,
                 )
     if (
-        unit.name in _ANDROID_METHODS
+        unit.name in ANDROID_METHODS
         and unit.kind == NodeKind.METHOD
-        and _android_component(cache, unit)
+        and _android_component(cache, unit, kotlin=kotlin)
     ):
         return api_tag("Android component lifecycle method")
     return None
@@ -308,29 +290,25 @@ def ktor_route(
     return None
 
 
-def _android_component(cache: DeclarationCache, unit: CodeUnit) -> bool:
-    """Require an instance method in a component or a conventionally named class."""
-    attributes = dict(unit.attributes)
-    if attributes.get("java_static") or attributes.get("java_private"):
+def _android_component(cache: DeclarationCache, unit: CodeUnit, *, kotlin: bool) -> bool:
+    flags = dict(unit.attributes)
+    if flags.get("java_static") or flags.get("java_private") or flags.get("java_package_private"):
         return False
     method = cache.declaration(unit)
     if method is None or method.parent is None or method.parent.type != "class_body":
         return False
-    if "private" in _modifiers(method):
+    modifiers = _modifiers(method)
+    if modifiers & {"private", "suspend", "internal"}:
         return False
     owner = method.parent.parent
-    if owner is None:
-        return False
-    for child in owner.named_children:
-        if child.type in {"identifier", "type_identifier"} and node_text(child).endswith(
-            "Activity"
-        ):
-            return True
-        if child.type in {"superclass", "delegation_specifier"}:
-            base = node_text(child).removeprefix("extends ").split("(", 1)[0].strip()
-            if base.rsplit(".", 1)[-1] in _ANDROID_BASES:
-                return True
-    return False
+    return owner is not None and android_callback(
+        unit,
+        method,
+        owner,
+        cache.jvm_type_bindings(unit.location.file_path),
+        kotlin=kotlin,
+        protected="protected" in modifiers or bool(flags.get("java_protected")),
+    )
 
 
 def _modifiers(method: Node) -> set[str]:
@@ -342,38 +320,82 @@ def _modifiers(method: Node) -> set[str]:
     }
 
 
-_FUNCTIONS = {"Function", "FunctionName"}
-_VB_NAMES = {s.casefold(): s for s in _HTTP | _FUNCTIONS | {"NonAction"}}
-_VB_PACKAGES = {s.casefold(): s for s in _MVC | _AZURE}
+_FUNCTIONS = set(_AZURE)
+_CONTROLLERS = {"Controller", "ApiController"}
+_VB_NAMES = {
+    s.casefold(): s for s in _HTTP | _FUNCTIONS | _CONTROLLERS | {"NonAction", "NonController"}
+}
+_VB_PACKAGES = {s.casefold(): s for s in _MVC | set(_AZURE.values())}
+
+
+def _dotnet_names(
+    cache: DeclarationCache, method: Node, markers: list[str], *, vb: bool
+) -> set[str]:
+    names = set()
+    for marker in markers:
+        qualified = cache.dotnet.resolve(marker, method, vb=vb)
+        if not qualified:
+            continue
+        package, _, name = qualified.rpartition(".")
+        if vb:
+            name = _VB_NAMES.get(name.removesuffix("attribute"), "")
+            package = _VB_PACKAGES.get(package, package)
+        else:
+            name = name.removesuffix("Attribute")
+        if not package or (package == _AZURE[name] if name in _FUNCTIONS else package in _MVC):
+            names.add(name)
+    return names
+
+
+def _vb_mvc_action(cache: DeclarationCache, method: Node) -> bool:
+    """VB class methods default to Public. A class marker can precede the declaration."""
+    if _modifiers(method) & {"private", "protected", "friend", "shared"}:
+        return False
+    if first_child_type(method, {"type_parameters"}):
+        return False
+    owner = method.parent
+    if not owner or owner.type != "class_block" or first_child_type(owner, {"type_parameters"}):
+        return False
+    access = _modifiers(owner)
+    if access & {"mustinherit", "friend"}:
+        return False
+    declaration = (
+        owner.parent if owner.parent and owner.parent.type == "type_declaration" else owner
+    )
+    container = declaration.parent
+    if container and container.type in {
+        "class_block",
+        "structure_block",
+        "interface_block",
+        "module_block",
+    }:
+        return False
+    markers = _owned_attributes(owner)
+    previous = declaration.prev_named_sibling
+    while previous and previous.type in {"attribute_block", "comment", "blank_line"}:
+        if previous.type == "attribute_block":
+            markers.extend(_attribute_texts(previous))
+        previous = previous.prev_named_sibling
+    names = _dotnet_names(cache, method, markers, vb=True)
+    if "NonController" in names:
+        return False
+    name = child_text(owner, {"identifier"})
+    if not name.casefold().endswith("controller") and not names & _CONTROLLERS:
+        return True
+    return "public" in access or "partial" in access
 
 
 def dotnet_handler(cache: DeclarationCache, unit: CodeUnit, *, vb: bool) -> EntrypointTag | None:
     """Recognize grouped attributes and the optional Attribute suffix."""
     if unit.kind != NodeKind.METHOD:
         return None
-    names = set()
-    for marker in cache.decorators(unit):
-        qualified = marker.removeprefix("[").partition("(")[0].removesuffix("]").strip()
-        qualified = qualified.removeprefix("global::").removeprefix("Global.")
-        package, _, name = qualified.rpartition(".")
-        if vb:
-            name = _VB_NAMES.get(name.casefold().removesuffix("attribute"), "")
-            package = _VB_PACKAGES.get(package.casefold(), package)
-        else:
-            name = name.removesuffix("Attribute")
-        if not package or package in (_AZURE if name in _FUNCTIONS else _MVC):
-            names.add(name)
+    method = cache.declaration(unit)
+    if method is None or (not vb and not first_child_type(method, {"attribute_list"})):
+        return None
+    names = _dotnet_names(cache, method, cache.decorators(unit), vb=vb)
     if names & _FUNCTIONS:
         return api_tag("Azure Function")
-    if "NonAction" not in names and names & _HTTP:
-        method = cache.declaration(unit)
-        if method is not None and not _modifiers(method) & {
-            "private",
-            "protected",
-            "internal",
-            "friend",
-            "static",
-            "shared",
-        }:
-            return api_tag("ASP.NET Core HTTP handler")
+    # C# MVC checks inherited attributes and convention candidates together.
+    if vb and "NonAction" not in names and names & _HTTP and _vb_mvc_action(cache, method):
+        return api_tag("ASP.NET Core HTTP handler")
     return None

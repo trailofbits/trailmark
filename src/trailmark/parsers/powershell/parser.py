@@ -6,6 +6,7 @@ import logging
 import re
 from collections import defaultdict
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 from tree_sitter import Node, Parser
@@ -17,6 +18,7 @@ from trailmark.models.nodes import BranchInfo, CodeUnit, NodeKind, Parameter, Ty
 from trailmark.parsers._common import (
     add_contains_edge,
     add_module_node,
+    link_cross_file_calls,
     make_location,
     module_id_from_path,
     node_text,
@@ -25,6 +27,7 @@ from trailmark.parsers._common import (
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._simple import first_child_type
 from trailmark.parsers._walk import walk_owned
+from trailmark.parsers.powershell._bases import ClassBases
 
 _LOG = logging.getLogger(__name__)
 _BRANCHES = {
@@ -168,9 +171,27 @@ class PowerShellParser:
         self._parser = Parser(get_language("powershell"))
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
-        return parse_directory(self.parse_file, "powershell", dir_path, (".ps1", ".psm1"))
+        bases = ClassBases()
+
+        def link(graph: CodeGraph) -> None:
+            link_cross_file_calls(graph)
+            bases.link(graph)
+
+        return parse_directory(
+            partial(self._parse_file, bases),
+            "powershell",
+            dir_path,
+            (".ps1", ".psm1"),
+            link_calls=link,
+        )
 
     def parse_file(self, file_path: str) -> CodeGraph:
+        bases = ClassBases()
+        graph = self._parse_file(bases, file_path)
+        bases.link(graph)
+        return graph
+
+    def _parse_file(self, bases: ClassBases, file_path: str) -> CodeGraph:
         root = self._parser.parse(Path(file_path).read_bytes()).root_node
         if root.has_error:
             _LOG.warning("PowerShell syntax errors in %s; graph may be incomplete", file_path)
@@ -179,6 +200,8 @@ class PowerShellParser:
         add_module_node(root, file_path, module, graph)
         bindings: dict[tuple[str, str], list[tuple[str, Node, bool]]] = defaultdict(list)
         parents: dict[str, str] = {}
+        classes: list[tuple[Node, str]] = []
+        directives: dict[int, tuple[int, str | None]] = {}
         calls: list[tuple[str, Node]] = []
         conditional_blocks: set[int] = set()
         mutated = False
@@ -279,13 +302,15 @@ class PowerShellParser:
                 if current.type == "class_statement":
                     name_node = first_child_type(current, {"simple_name"})
                     if name_node is not None:
-                        unit(
+                        class_id = unit(
                             current,
                             module if ident == script else ident,
                             node_text(name_node),
                             NodeKind.CLASS,
                             current,
                         )
+                        if ident == script:
+                            classes.append((current, class_id))
                     return
                 if current.type == "script_block_expression":
                     block = first_child_type(current, {"script_block"})
@@ -387,6 +412,10 @@ class PowerShellParser:
                 )
                 if raw.casefold() == "using" and args and node_text(args[0]).casefold() == "module":
                     args = args[1:]
+                    directives[call.start_byte] = (
+                        call.end_byte,
+                        _literal(args[0]) if len(args) == 1 else None,
+                    )
                 elif raw.casefold() == "using":
                     args = []
                 if args and node_text(args[0]).casefold() == "-name":
@@ -412,4 +441,5 @@ class PowerShellParser:
                 )
             )
         collect_source_evidence(root, file_path, graph)
+        bases.collect(graph, root, classes, directives)
         return graph

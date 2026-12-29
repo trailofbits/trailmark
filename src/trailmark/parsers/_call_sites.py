@@ -14,7 +14,7 @@ from trailmark.models.constraints import CallArgument, CallSite
 from trailmark.models.edges import CodeEdge, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import CodeUnit, NodeKind, SourceLocation
-from trailmark.parsers._common import make_location
+from trailmark.parsers._common import first_child_by_type, make_location
 from trailmark.parsers._signatures import binding_profile, supports_binding
 from trailmark.parsers._solidity_syntax import call_receiver, callee_start
 from trailmark.parsers._swift_syntax import (
@@ -531,14 +531,21 @@ def _dart_selector(node: Node) -> Node:
 
 
 def _prefixed_invocation(root: Node, location: SourceLocation, language: str) -> Node | None:
-    """Accept a shorter site only if the parser stripped an enclosing operator."""
-    if language not in {"solidity", "swift"}:
+    """Recover an invocation when its source span covers only part of a syntax node."""
+    if language not in {"solidity", "swift", "dart"}:
         return None
     row, col, end_row, end_col = _position(location)
     if col is None or end_col is None:
         return None
     node = root.named_descendant_for_point_range((row, col), (end_row, end_col))
-    if node is None or node.type != "call_expression" or node.end_point != (end_row, end_col):
+    if node is None or node.end_point != (end_row, end_col):
+        return None
+    if language == "dart":
+        if node.type != "redirecting_factory_constructor_signature":
+            return None
+        assignment = first_child_by_type(node, "=")
+        return node if assignment is not None and assignment.start_point == (row, col) else None
+    if node.type != "call_expression":
         return None
     first = swift_start(node) if language == "swift" else callee_start(node)
     return node if first.start_point == (row, col) else None
@@ -562,6 +569,10 @@ def _invocation_prefix(
         start, receiver = _dart_prefix(invocation, path, data)
         gaps = ["call_prefix_unavailable"] if start == invocation.start_byte else []
         return start, receiver, gaps
+    if invocation.type == "redirecting_factory_constructor_signature":
+        # The declared parameters do not supply explicit argument expressions.
+        assignment = next(child for child in invocation.children if child.type == "=")
+        return assignment.start_byte, None, []
     return invocation.start_byte, _receiver(invocation, path, data), []
 
 
@@ -571,6 +582,19 @@ class _Invocation(NamedTuple):
     arguments: tuple[CallArgument, ...] = ()
     receiver: CallArgument | None = None
     gaps: tuple[str, ...] = ()
+
+
+def _c_result_operands(node: Node) -> list[Node]:
+    """Only top-level commas separate arguments in a recovered (factory())(args)."""
+    value = node.child_by_field_name("value")
+    if value is None:  # The factory's type_descriptor spans the zero-argument call.
+        return []
+    item = next(c for c in value.named_children if not c.is_extra)
+    operands = []
+    while item.type == "comma_expression":
+        left, item = (c for c in item.named_children if not c.is_extra)
+        operands.append(left)
+    return [*operands, item]
 
 
 def _invocation_site(node: Node, language: str, path: str, data: bytes) -> _Invocation:
@@ -586,6 +610,8 @@ def _invocation_site(node: Node, language: str, path: str, data: bytes) -> _Invo
     if language == "swift":
         _, operands, known = _operands(swift_arguments_owner(node))
         invocation = node
+    elif language == "c" and node.type in {"type_descriptor", "cast_expression"}:
+        invocation, operands, known = node, _c_result_operands(node), True
     else:
         invocation, operands, known = _operands(node)
     start, receiver, gaps = _invocation_prefix(invocation, language, path, data)

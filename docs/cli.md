@@ -178,8 +178,8 @@ sides before comparison. It is intended for graph-evolution and review-gate
 workflows and leaves the default analysis behavior unchanged.
 
 The text report shows up to 20 each of the added, removed, and modified nodes
-(for example, changed complexity, parameter/return types, declaration attributes,
-or line span), the number of
+(for example, changed complexity, parameter or return types, `parameter_bindings`,
+declaration attributes or line span), the number of
 added and removed edges, and every added, removed, or modified entrypoint.
 It also counts changes to annotations, call sites, parse diagnostics, entrypoint
 evidence and named subgraphs. Evidence comparisons retain duplicate occurrences
@@ -189,6 +189,10 @@ including each changed edge's confidence and both snapshots' per-language
 `source_coverage`. Confidence changes appear as removed and added edges. See the
 [diff comparison scope](python-api.md#diff-and-export) for the full field list
 and limits. Both sides must inspect source files unless `--allow-empty` is set.
+
+An `error_evidence` change on a modified node can reveal a discarded error
+return, a dropped `await`, or a call that moved outside a handler. Use
+`--json` to inspect the earlier and later evidence.
 
 ```bash
 trailmark diff before/ after/

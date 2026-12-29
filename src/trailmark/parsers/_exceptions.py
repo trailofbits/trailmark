@@ -12,6 +12,7 @@ from dataclasses import replace
 
 from tree_sitter import Node
 
+from trailmark._erlang_atoms import ERLANG_RAISES, erlang_callee
 from trailmark.analysis._python_exceptions import PythonRaisedNames
 from trailmark.models.edges import EdgeConfidence, EdgeKind
 from trailmark.models.exceptions import ExceptionEvent, ExceptionEventKind
@@ -19,6 +20,7 @@ from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import CodeUnit, NodeKind, SourceLocation, TypeRef
 from trailmark.parsers._binding_index import syntax_nodes
 from trailmark.parsers._common import make_location, node_text
+from trailmark.parsers._ecmascript import CLASSES, class_evaluation_anchor
 
 _KINDS = {
     "vb": {
@@ -305,6 +307,15 @@ class _Owners:
     """Resolve the smallest containing declaration without a scan per event."""
 
     def __init__(self, graph: CodeGraph, file_path: str) -> None:
+        self.classes = (
+            {
+                _start(unit.location): unit
+                for unit in graph.nodes.values()
+                if unit.location.file_path == file_path and unit.kind == NodeKind.CLASS
+            }
+            if graph.language in {"javascript", "typescript"}
+            else {}
+        )
         self.modules = [
             unit
             for unit in graph.nodes.values()
@@ -326,6 +337,10 @@ class _Owners:
             self.ends.append(maximum)
 
     def owner(self, node: Node) -> CodeUnit | None:
+        if self.classes:
+            node = class_evaluation_anchor(node)
+            if node.type in CLASSES:
+                return self.classes.get((node.start_point.row + 1, node.start_point.column))
         start = node.start_point.row + 1, node.start_point.column
         end = node.end_point.row + 1, node.end_point.column
         index = bisect_right(self.starts, start) - 1
@@ -424,7 +439,14 @@ class _Collector:
         kind = self.kinds.get(node.type)
         base = (kind, EdgeConfidence.CERTAIN) if kind is not None else None
         if node.type in _CALL_NODES and self.call_kinds:
-            call_kind = self.call_kinds.get(_callee(node))
+            name = _callee(node)
+            if self.language == "erlang":
+                name = erlang_callee(name)
+                args = node.child_by_field_name("args")
+                arity = len(args.children_by_field_name("args")) if args else 0
+                if f"{name.removeprefix('erlang:')}/{arity}" not in ERLANG_RAISES:
+                    return base
+            call_kind = self.call_kinds.get(name)
             if call_kind is not None:
                 base = ExceptionEventKind(call_kind), EdgeConfidence.UNCERTAIN
         refine = _REFINERS.get(self.language)
@@ -477,6 +499,13 @@ def _resolved_call_sites(graph: CodeGraph) -> frozenset[SourceLocation]:
         and edge.location is not None
         and (
             (edge.target_id in graph.nodes and graph.nodes[edge.target_id].kind in _CALLABLES)
+            # An explicit Erlang import can shadow an auto-imported failure
+            # function before the other module has been parsed.
+            or (
+                graph.language == "erlang"
+                and edge.target_id.rpartition(":")[2] in ERLANG_RAISES
+                and not edge.target_id.startswith("erlang:")
+            )
             or dict(edge.attributes).get("binding_blocked")
         )
     )
