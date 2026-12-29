@@ -1056,13 +1056,26 @@ that chooses between callbacks stays unresolved.
 ### `main`
 
 The file-level `fn main()` receives `user_input`, `trusted_internal`, `low`
-by default. An async main attribute such as
-`#[tokio::main(flavor = "current_thread")]` changes the trust and asset
-values to `untrusted_external` and `high`.
+by default. An async main attribute on `async fn main()` changes the trust
+level to `untrusted_external` and the asset value to `high`.
+Trailmark recognizes the `main` macros from [Tokio](https://docs.rs/tokio/latest/tokio/attr.main.html),
+[async-std](https://docs.rs/async-std/latest/async_std/attr.main.html)
+and [Actix Web](https://docs.rs/actix-web/latest/actix_web/attr.main.html).
+For example, `#[::tokio::main(flavor = "current_thread")]` and the alias below
+both select the Tokio policy.
 
-- **Scope:** function
-- **Pattern:** `^(?:\s*#\[[^\]]+\]\s*)*\s*(?:async\s+)?fn\s+main\s*\(`.
-- **Source:** Rust Book ch. 1.
+```rust
+use tokio::main as launch;
+
+#[launch(flavor = "current_thread")]
+async fn main() {}
+```
+
+Trailmark follows qualified paths, visible imports and aliases in the same
+file. A local module can hide a crate name. An absolute path beginning with
+`::` bypasses that shadow. An unrelated attribute, an ambiguous import or a
+launcher supplied only through `cfg_attr` leaves the default policy in place.
+Trailmark does not expand macros or evaluate build configuration.
 
 ### axum
 
