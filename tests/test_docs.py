@@ -1627,6 +1627,7 @@ def test_zig_typed_local_navigation_contract() -> None:
         ("parser-coverage", "`call_sites()` retains the file's `source_parse_errors` gap"),
         ("call-resolution", "The limit includes unnamed and defaulted parameters"),
         ("parser-coverage", "restore a getter inside a property"),
+        ("parser-coverage", "Kotlin reads generic parameters from each declaration's own"),
         ("call-resolution", "a Kotlin object or companion method"),
         (
             "call-resolution",
