@@ -5,12 +5,14 @@ from __future__ import annotations
 from collections import defaultdict
 from pathlib import Path
 
+import rustworkx as rx
+
 from trailmark._paths import lower_suffix
 from trailmark.analysis._entrypoint_declarations import DeclarationCache
 from trailmark.analysis._java_startup import java_mains
 from trailmark.models.edges import EdgeKind
 from trailmark.models.graph import CodeGraph, source_manifests
-from trailmark.models.nodes import CodeUnit, NodeKind
+from trailmark.models.nodes import CodeUnit, NodeKind, NodeOrigin
 
 # These frontends have specific declaration roles. A field, private helper or
 # policy named "main" does not become a CLI just because of its spelling.
@@ -105,8 +107,14 @@ def _csharp_programs(graph: CodeGraph, files: set[str]) -> dict[str, Path]:
 def _dafny_mains(graph: CodeGraph) -> set[str]:
     """Select before validating. An invalid explicit method still blocks the default."""
     files: dict[str, list[CodeUnit]] = defaultdict(list)
+    modules: dict[str, str] = {}
     for unit in graph.nodes.values():
         if lower_suffix(unit.location.file_path) != ".dfy":
+            continue
+        # Unresolved includes use a proxy located at the include site. Treating
+        # that location as a file can hide a root or join independent programs.
+        if unit.kind == NodeKind.MODULE and unit.origin == NodeOrigin.SOURCE:
+            modules[unit.id] = unit.location.file_path
             continue
         attrs = dict(unit.attributes)
         if attrs.get("declaration_role") == "method" and attrs.get(
@@ -114,28 +122,28 @@ def _dafny_mains(graph: CodeGraph) -> set[str]:
         ):
             files[unit.location.file_path].append(unit)
 
-    includes: dict[str, set[str]] = defaultdict(set)
-    children: set[str] = set()
+    includes: rx.PyDiGraph[str, None] = rx.PyDiGraph()
+    paths = {path: includes.add_node(path) for path in files.keys() | modules.values()}
     for edge in graph.edges:
         if edge.kind != EdgeKind.IMPORTS or not dict(edge.attributes).get("import_path"):
             continue
-        source = graph.nodes.get(edge.source_id)
-        target = graph.nodes.get(edge.target_id)
-        if source and target and lower_suffix(source.location.file_path) == ".dfy":
-            includes[source.location.file_path].add(target.location.file_path)
-            children.add(target.location.file_path)
+        source = modules.get(edge.source_id)
+        target = modules.get(edge.target_id)
+        if source is not None and target is not None:
+            includes.add_edge(paths[source], paths[target], None)
 
+    # Mutual includes are legal. Starting from any member of a cycle reaches
+    # the same files. Each group contributes its methods once per root,
+    # even when several include paths reach it.
+    groups = rx.digraph_condensation(includes)
     selected: set[str] = set()
-    for root in (files.keys() | includes.keys()) - children:
-        pending = [root]
-        seen: set[str] = set()
+    for root in groups.node_indices():
+        if groups.in_degree(root):
+            continue
         methods = []
-        while pending:
-            path = pending.pop()
-            if path not in seen:
-                seen.add(path)
+        for group in {root, *rx.descendants(groups, root)}:
+            for path in groups[group]:
                 methods.extend(files.get(path, ()))
-                pending.extend(includes.get(path, ()))
         winners = [m for m in methods if dict(m.attributes).get("dafny_main")] or methods
         if len(winners) == 1:
             selected.add(winners[0].id)

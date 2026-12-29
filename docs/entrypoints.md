@@ -346,8 +346,14 @@ proposed extensions. Use the override file for project-specific conventions.
 ### Dafny startup
 
 Trailmark follows the [Dafny selection order](https://dafny.org/latest/DafnyRef/DafnyRef#sec-compilation)
-within each inspected program. Each root file and its transitive `include`
-directives form a program. A marked method takes precedence over `Main`.
+within each inspected program. Trailmark groups files in an `include` cycle
+before identifying roots. Each root forms a program with all inspected files
+it includes directly or indirectly. Importing a module does not include a
+file with the same name. Unresolved includes leave visible startup methods
+eligible. A file outside the selection may change which method the compiler
+chooses.
+
+A marked method takes precedence over `Main`.
 The [Dafny 4.11 compiler](https://github.com/dafny-lang/dafny/blob/v4.11.0/Source/DafnyCore/Backends/SinglePassCodeGenerator/SinglePassCodeGenerator.cs#L1772)
 checks for the attribute's presence, so `{:main false}` also marks a method.
 Abstract modules are skipped. Competing methods at the winning priority or
