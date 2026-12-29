@@ -123,6 +123,12 @@ def _c_parameters(node: Node) -> Node | None:
 def _parameter_nodes(node: Node, language: str) -> list[Node] | None:
     if language == "solidity":
         return [child for child in node.named_children if child.type == "parameter"]
+    if language == "java" and node.type == "compact_constructor_declaration":
+        # The record header declares all the compact constructor's parameters.
+        record = node.parent.parent if node.parent else None
+        if record is None or record.type != "record_declaration" or record.has_error:
+            return None
+        node = record
     container = _c_parameters(node) if language == "c" else node.child_by_field_name("parameters")
     if container is None:
         return None

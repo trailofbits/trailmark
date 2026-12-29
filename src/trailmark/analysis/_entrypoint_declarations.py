@@ -55,7 +55,9 @@ _LANGUAGES = {
     ".hxx": "cpp",
 }
 _CALLABLE_NODES = CALLABLE_NODES
-_JAVA_TYPES = frozenset({"class_declaration", "interface_declaration", "enum_declaration"})
+_JAVA_TYPES = frozenset(
+    {"class_declaration", "record_declaration", "interface_declaration", "enum_declaration"}
+)
 _ATTRIBUTES = frozenset(
     {"decorator", "annotation", "marker_annotation", "attribute", "attribute_item"}
 )

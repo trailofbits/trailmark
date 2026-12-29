@@ -847,6 +847,28 @@ destructor name. Recovery preserves original bytes, source sites,
 and diagnostics; `cpp_declaration_markers` records each excluded token and role.
 Macro-generated namespace prefixes and unproven annotations remain unexpanded.
 
+## Java records
+
+Java 16+ record declarations appear as classes with `java_record=true`.
+The class's `parameters` list preserves the record components in header
+order. Explicit methods and constructors own their calls, branches and
+failures. A compact constructor has `java_compact_constructor=true` and
+takes its parameter names and types from the header. Fixed parameter lists
+can carry binding evidence. Varargs retain their array type and have no
+binding profile.
+
+Trailmark records each written `implements` clause at the interface's
+source location. An unavailable interface can leave an unresolved target.
+Generated accessors, fields, constructors and methods have no source nodes.
+Calls that could select an implicit constructor or accessor can remain
+proxies. A record declared inside a nested block has an `@line_column`
+suffix so separate blocks can use the same name. Competing constructors
+remain unresolved.
+
+For Java 25+ instance `main` methods, the record needs an accessible
+zero-argument constructor. An implicit canonical constructor meets that
+requirement only for a record with no components.
+
 ## C-family preprocessing limitations
 
 C# groups direct top-level statements under `module:<top-level>`. This
@@ -1000,8 +1022,6 @@ Agents should use this workflow:
 
 A comparison with the C++ struct-inheritance defect found related coverage gaps:
 
-- Java record declarations are currently skipped, including their explicit
-  methods and implemented interfaces.
 - Swift class inheritance and protocol-conformance edges are not extracted.
 - C# treats the first listed base as `inherits`, even when that base is an
   interface; later listed bases use `implements`.

@@ -7,6 +7,7 @@ from itertools import count
 
 from trailmark.models.constraints import CallSite
 from trailmark.models.edges import CodeEdge
+from trailmark.models.nodes import SourceLocation
 
 _REFERENCE_IDS = count()
 
@@ -80,6 +81,7 @@ class ParseState:
     arguments: dict[str, dict[str, ArgumentScope]] = field(default_factory=dict)
     resolved_type_files: set[str] = field(default_factory=set)
     call_sites: dict[str, CallSite] = field(default_factory=dict)
+    java_record_block_ends: dict[SourceLocation, tuple[int, int]] = field(default_factory=dict)
     c_declarations: dict[str, CDeclarationIndex] = field(default_factory=dict)
     c_headers: dict[str, CHeaderFacts] = field(default_factory=dict)
     swift_implicit_initializers: set[str] = field(default_factory=set)
@@ -99,6 +101,7 @@ class ParseState:
             self.arguments.setdefault(owner, {}).update(scopes)
         self.resolved_type_files.update(other.resolved_type_files)
         self.call_sites.update(other.call_sites)
+        self.java_record_block_ends.update(other.java_record_block_ends)
         self.c_declarations.update(other.c_declarations)
         self.c_headers.update(other.c_headers)
         self.swift_implicit_initializers.update(other.swift_implicit_initializers)
