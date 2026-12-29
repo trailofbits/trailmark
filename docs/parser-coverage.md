@@ -478,6 +478,20 @@ lambdas have separate owners. Anonymous `delegate` bodies retain their calls, an
 curried C# and Dart lambdas assign each call to the innermost callable. Generic and
 conditional-access calls are retained.
 
+C# classes and structs use `implements` for every inspected interface in
+the base list, including the first. For example, given `interface Marker {}`,
+`class Item : Marker {}` implements `Marker`. Changing the declaration to
+`class Marker {}` changes that edge to `inherits`. An interface uses
+`inherits` for each explicit base interface. These edges have `inferred`
+confidence. Trailmark adds no implicit edge to `object`.
+
+Lookup considers enclosing types, namespaces, generic arity, `global::`,
+namespace imports and simple `using` aliases. A directory parse can see
+`global using` directives in other files. Each partial declaration resolves
+its bases in its own scope. References to a partial type can reach its
+declarations in several files. Trailmark does not read referenced assemblies
+or compute generic substitutions.
+
 Erlang can resolve `?MODULE:name(args)` when a preceding module attribute
 identifies one module and the exact function and arity are exported
 unconditionally. Macro overrides, uncertain arity and dynamic names can
@@ -1003,8 +1017,9 @@ A comparison with the C++ struct-inheritance defect found related coverage gaps:
 - Java record declarations are currently skipped, including their explicit
   methods and implemented interfaces.
 - Swift class inheritance and protocol-conformance edges are not extracted.
-- C# treats the first listed base as `inherits`, even when that base is an
-  interface; later listed bases use `implements`.
+- C# keeps ambiguous and uninspected base names in `csharp_bases` without
+  guessing a relationship. Missing imports, `using static` and constructed
+  enclosing types can prevent a match.
 
 Agents should inspect the original type headers and bodies before relying on a
 class-hierarchy diagram or the absence of inherited paths in these cases. The

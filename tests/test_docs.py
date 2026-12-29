@@ -1695,6 +1695,15 @@ def test_swift_self_and_cleanup_resolution_contract() -> None:
     assert "Actual closures nested inside cleanup code keep their own nodes and calls" in text
 
 
+def test_csharp_base_type_contract() -> None:
+    text = _flat("docs/parser-coverage.md")
+    assert "including the first" in text and "`class Item : Marker {}` implements `Marker`" in text
+    assert "An interface uses `inherits` for each explicit base interface" in text
+    assert "Each partial declaration resolves its bases in its own scope" in text
+    assert "ambiguous and uninspected base names in `csharp_bases`" in text
+    assert "first listed base as `inherits`" not in text
+
+
 def test_csharp_constructor_site_contract() -> None:
     text = _flat("docs/call-resolution.md")
     assert "Explicit C# `new Type(...)` expressions retain constructor call sites" in text
@@ -1797,6 +1806,8 @@ def test_csharp_optional_default_tie_contract() -> None:
     assert "can retract an earlier per-file selection" in guide
     assert "An apparent recursive call can instead refer to an unseen generic base" in guide
     assert "can block a recursive match, but cannot select a target" in guide
+    assert "This lookup follows the resolved base class" in guide
+    assert "`csharp_optional_signature` numbers the parts of each type within a file" in guide
 
 
 def test_csharp_conditional_recovery_contract() -> None:

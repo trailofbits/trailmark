@@ -26,7 +26,7 @@ _OBJECT_METHODS = {
 }
 
 
-def signature_attributes(node: Node) -> tuple[Attribute, ...]:
+def signature_attributes(node: Node, part: int) -> tuple[Attribute, ...]:
     if (
         node.type != "method_declaration"
         or node.has_error
@@ -76,9 +76,7 @@ def signature_attributes(node: Node) -> tuple[Attribute, ...]:
     return (
         (
             "csharp_optional_signature",
-            json.dumps(
-                {"parameters": signature, "context": context.start_byte, "inheritable": inheritable}
-            ),
+            json.dumps({"parameters": signature, "context": part, "inheritable": inheritable}),
         ),
     )
 
@@ -235,6 +233,10 @@ def _unique_base_method(methods: list[CodeUnit], count: int) -> CodeUnit | None:
 
 def resolve_optional_overloads(graph: CodeGraph) -> None:
     owners = {e.target_id: e.source_id for e in graph.edges if e.kind == EdgeKind.CONTAINS}
+    classes: dict[str, list[CodeUnit]] = {}
+    for edge in graph.edges:
+        if edge.kind == EdgeKind.INHERITS and graph.nodes[edge.target_id].kind == NodeKind.CLASS:
+            classes.setdefault(edge.source_id, []).append(graph.nodes[edge.target_id])
     paths: dict[str, str] = {}
 
     def path(key: str) -> str:
@@ -273,6 +275,8 @@ def resolve_optional_overloads(graph: CodeGraph) -> None:
         ):
             return []
         for unit in family:
+            if unit.id in classes:
+                return []
             namespace_owner = owners.get(unit.id, "")
             while (
                 namespace_owner in graph.nodes
@@ -308,11 +312,11 @@ def resolve_optional_overloads(graph: CodeGraph) -> None:
         if not bases:
             return [], False
         first = bases[0]
-        candidates = lookup(path(owner).rpartition(".")[0], first)
+        # Namespace imports can shadow a global class with the same short name.
+        candidates = classes.get(owner, [])
         methods = [
             m
             for base in candidates
-            if base.kind == NodeKind.CLASS
             for m in declarations.get((base.id, name), [])
             if not dict(m.attributes).get("csharp_private")
         ]
