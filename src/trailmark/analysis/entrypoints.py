@@ -24,6 +24,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from trailmark._erlang_atoms import erlang_atom
 from trailmark._path_glob import compile_path_glob
 from trailmark._paths import lower_suffix
 from trailmark.analysis._ecmascript_routes import detect_ecmascript_routes
@@ -1340,7 +1341,7 @@ class _SourceCache:
             root = self.declarations.syntax_root(path)
             self._behaviours[path] = (
                 {
-                    node_text(name)
+                    erlang_atom(node_text(name))
                     for form in root.named_children
                     if form.type == "behaviour_attribute"
                     if (name := form.child_by_field_name("name")) is not None

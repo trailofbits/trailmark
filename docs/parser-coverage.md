@@ -652,8 +652,13 @@ Runtime metaprogramming, reopened class inheritance, and lambda-body coverage re
 limited.
 
 Erlang callable IDs include arity: `module:function/2`. Specs, clauses, export/import
-tables and call targets use the same identity. Anonymous fun bodies have distinct
-source-position owners; acquiring `fun module:name/arity` adds no invocation edge.
+tables and call targets use the same identity. Redundant atom quotes do not
+change that identity. For example, `'worker':'pick'(X)` and `worker:pick(X)`
+both target `worker:pick/1`. Queries preserve the original call text. Atoms with
+escapes, reserved words and names that require quotes keep their source spelling.
+A local or imported function of the same arity takes precedence over the
+`throw`, `error` and `exit` heuristics. Anonymous fun bodies have distinct
+source-position owners. Acquiring `fun module:name/arity` adds no invocation edge.
 Qualified and imported calls preserve their module, and variable targets remain
 uncertain. OTP callback invocation and higher-order target recovery are not inferred.
 

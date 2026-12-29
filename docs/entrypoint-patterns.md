@@ -1298,8 +1298,9 @@ Modules implementing `gen_server` behaviour have callbacks `init/1`, `handle_cal
 
 - **Scope:** function
 - **Kind:** `third_party` · **Trust:** `semi_trusted_external` · **Asset:** `medium`
-- **Pattern:** module contains `-behaviour(gen_server).` and functions named `handle_call` or `handle_cast`.
-- **Source:** <https://www.erlang.org/doc/design_principles/gen_server_concepts.html>
+- The module declares `gen_server` and exports `handle_call/3`, `handle_cast/2` or `handle_info/2`.
+- Redundant atom quotes work in behaviour, export and function declarations.
+- **Source:** <https://www.erlang.org/doc/apps/stdlib/gen_server.html>
 
 ### Cowboy handlers
 
