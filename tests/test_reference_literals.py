@@ -33,6 +33,26 @@ def test_yaml_flow_character_returns_the_next_unconsumed_index(
 
 @pytest.mark.mutation_fast
 @pytest.mark.parametrize(
+    ("escape", "expected"),
+    [
+        ("x41b", ("A", 4)),
+        ("u03B1c", ("α", 6)),
+        ("U0010FFFF!", ("\U0010ffff", 10)),
+        ("U00110000!", (None, 10)),
+        ("u123", (None, 1)),
+        ("x0Z", (None, 1)),
+        ("q", (None, 1)),
+        ("", (None, 1)),
+    ],
+)
+def test_yaml_hex_escape_width_and_next_index(
+    escape: str, expected: tuple[str | None, int]
+) -> None:
+    assert _reference_literals._yaml_escape("\\" + escape, 1) == expected
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
     ("text", "expected"),
     [("\n  value", (3, 1)), ("\n \n\tvalue", (4, 2)), ("\n \n\t", (4, 2))],
 )
