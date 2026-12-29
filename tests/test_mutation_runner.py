@@ -339,6 +339,42 @@ def test_runner_rejects_order_dependent_baseline(tmp_path: Path, partition: str)
     assert not list((tmp_path / "coverage/gremlins").glob("baseline-*.json"))
 
 
+def test_full_order_timeout_identifies_partition_and_withholds_receipt(tmp_path: Path) -> None:
+    (tmp_path / "target.py").write_text("def checked():\n    return True\n")
+    (tmp_path / "test_target.py").write_text(
+        "from target import checked\ndef test_target():\n    assert checked()\n"
+    )
+    (tmp_path / "pyproject.toml").write_text("[tool.pytest-gremlins]\nmutant_timeout = 600\n")
+    (tmp_path / "conftest.py").write_text(
+        "import subprocess\noriginal = subprocess.run\n"
+        "def run(command, **kwargs):\n"
+        "    if (kwargs.get('env') or {}).get('PYTEST_GREMLINS_SOURCES_FILE'):\n"
+        "        raise subprocess.TimeoutExpired(command, kwargs['timeout'])\n"
+        "    return original(command, **kwargs)\n"
+        "subprocess.run = run\n"
+    )
+    result = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            str(Path(__file__).with_name("run_mutations.py")),
+            "--targets=target.py",
+            "--test-group=full",
+            "--test-selection=full",
+            "--baseline-shard=1/8",
+            "test_target.py",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    log = result.stdout + result.stderr
+    assert "Instrumented baseline order 1/1 (partition 1/8) timed out after 300s" in log
+    assert "INTERNALERROR" not in log
+    assert not list((tmp_path / "coverage/gremlins").glob("*.json"))
+
+
 @pytest.mark.parametrize("selection", ["full", "coverage"])
 def test_shared_baselines_preserve_mutant_results_and_reject_changed_tests(
     tmp_path: Path, selection: str

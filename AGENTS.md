@@ -147,4 +147,6 @@ The `mutation_fast` pool is the default; use `--test-group=full` for the full po
 Pull requests always run one mutation campaign with the fast pool, coverage-driven
 selection, and reviewed source scope, including changes to mutation infrastructure
 or dependencies. Weekly, release-tag, and manual audits compare it with the
-unfiltered full pool. See CONTRIBUTING.md for comparisons and release audits.
+unfiltered full pool. The fast pool runs first. The full component reference
+splits its neutral orders across eight baseline jobs and needs every receipt.
+See CONTRIBUTING.md for comparisons and release audits.

@@ -232,7 +232,11 @@ their existing files; `tests/mutation_order.py` defines the ordering, and
 unknown components keep collection order. Use `--test-order=collection` to
 keep pytest's original order within each subset. Use `--test-selection=full` to
 run every selected test against every mutant as a reference. Full mode validates
-its distinct complete orders; `--baseline-shard=INDEX/TOTAL` can split those checks.
+its distinct complete orders. Use `--baseline-shard=INDEX/TOTAL` to split those checks.
+Full component audits use eight baseline partitions. Each order has half the mutant
+timeout (300 seconds). A failed or expired order invalidates its partition and
+prevents the mutation jobs from starting. Coverage selection and collection-order
+references each need only one baseline partition.
 
 Private helpers use their component test names without the leading underscore;
 Python decorator helpers start with `test_python_decorator_bindings.py`.
@@ -302,7 +306,8 @@ Timing measurements belong in the benchmark, never in correctness assertions.
 Pull requests run one mutation campaign, using the fast pool.
 `mutation-audit.yml` runs weekly on Monday at 06:00 UTC, on `v*` release tags,
 and on its manual trigger.
-Each audit compares the fast pool with an unfiltered full-pool reference. Run that
+Each audit runs the fast pool first, then the unfiltered full-pool reference,
+so the pools share a ceiling of 32 runners. Run that
 manual audit against each release candidate as well. Each pool uses 32 mutation
 shards and its own matching baseline. The full reference runs component tests
 first, retaining every test as fallback and validating each complete neutral
