@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.parse_work import count_work
 from trailmark.analysis.entrypoints import detect_entrypoints
 from trailmark.models import CodeGraph, EdgeConfidence, EdgeKind, NodeKind, SourceLocation
 from trailmark.parse import parse_directory, parse_file
@@ -175,12 +176,13 @@ contract Child is Base {
 def test_super_rejects_incomplete_or_ambiguous_implementations(
     tmp_path: Path, bases: str, declaration: str, arguments: str
 ) -> None:
-    graph = _parse(
-        tmp_path,
+    source = (
         declaration
         + f"contract Child is {bases} {{ function run() public {{ super.calc({arguments}); }} }}"
-        + "function calc() pure {}",
+        + "function calc() pure {}"
     )
+    # A cyclic hierarchy can revisit an otherwise valid implementation indefinitely.
+    graph, _ = count_work(lambda: _parse(tmp_path, source), max_work=30_000)
     _uncertain(graph, "app:Child.run")
 
 
