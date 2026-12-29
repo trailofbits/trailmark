@@ -214,6 +214,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/entrypoint-patterns.md", "String-based connections and custom signals do not match"),
     ("docs/parser-coverage.md", "at most 64 syntactic source profiles"),
     ("docs/parser-coverage.md", "Function-body calls are never removed as annotations"),
+    ("docs/entrypoints.md", "`main` and `recv_internal` both receive internal messages"),
     ("docs/parser-coverage.md", "4 KiB and 32 parenthesis levels"),
     ("docs/parser-coverage.md", "`trailing_annotation` role"),
     ("docs/parser-coverage.md", "still rejects recovered C++ and Objective-C source"),

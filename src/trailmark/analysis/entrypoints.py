@@ -1182,9 +1182,12 @@ def _detect_tact(unit: CodeUnit) -> EntrypointTag | None:
 
 
 def _detect_func(unit: CodeUnit) -> EntrypointTag | None:
-    if unit.name in {"recv_internal", "recv_external", "run_ticktock"} or "func_method_id" in dict(
-        unit.attributes
-    ):
+    if unit.name in {
+        "main",
+        "recv_internal",
+        "recv_external",
+        "run_ticktock",
+    } or "func_method_id" in dict(unit.attributes):
         return EntrypointTag(
             kind=EntrypointKind.API,
             trust_level=TrustLevel.UNTRUSTED_EXTERNAL,

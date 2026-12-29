@@ -156,7 +156,7 @@ registration evidence and remaining gaps separately.
 | Dart | Top-level `main`, enabled `@pragma('vm:entry-point')` callbacks and Dart Frog `onRequest(RequestContext …)` under `routes/` |
 | Move | Unrestricted `public` or `entry` functions. Package and friend access alone do not qualify |
 | Tact | Contract `init`, `receive`, `external`, `bounced` and explicit getters |
-| Func | `recv_internal`, `recv_external`, `run_ticktock` and functions declared with `method_id` |
+| Func | `main` and `recv_internal` both receive internal messages at [method ID 0](https://docs.ton.org/languages/func/special-functions). Both receive the API tag. Other entrypoints include `recv_external`, `run_ticktock` and functions declared with `method_id` |
 | Sway | Public functions, public impl methods and ABI methods |
 | Zig | Public free `main` and explicit `export fn` declarations |
 | Rego | Decisions named `allow`, `deny`, `violation` or `warn` without function parameters, plus Regal `report contains` rules in `regal.rules.*` packages |
