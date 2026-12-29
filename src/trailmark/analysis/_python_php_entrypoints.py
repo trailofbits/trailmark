@@ -109,8 +109,9 @@ def detect_python_php_entrypoints(
                 s in source for s in (b"django", b"starlette", b"flask", b"fastapi", b"aiohttp")
             )
             guard = b"__name__" in source and b"__main__" in source
+            main_module = Path(path).name == "__main__.py"
             drf = b"rest_framework" in source
-            if not web and not guard and not drf:
+            if not web and not guard and not main_module and not drf:
                 continue
             index = index or _GraphIndex(graph)
             python = python or _PythonProject(index, declarations.syntax_root, strict_imports=True)
@@ -125,8 +126,15 @@ def detect_python_php_entrypoints(
                 if exports:
                     decorators[path] = python_decorators(path, root=root, star_exports=exports)
                 _drf_bases(index, root, path, bases, exports)
-            if guard and (module := python.module(unit.id)) is not None:
-                _record_guarded_calls(module, result)
+            if (guard or main_module) and (module := python.module(unit.id)) is not None:
+                if (
+                    guard
+                    and "__name__" not in module.root_scope.bindings
+                    and "__name__" not in module.root_scope.remote
+                ):
+                    _record_script_calls(module, result, _guard_calls(root), guarded=True)
+                if main_module:
+                    _record_script_calls(module, result, _direct_calls(root), guarded=False)
             if not web:
                 continue
             routes = _python_routes(python, unit.id, path, root, bases)
@@ -278,21 +286,23 @@ def _guard_calls(root: Node) -> Iterator[Node]:
             or _string_value(literal) != "__main__"
         ):
             continue
-        for child in body.named_children:
-            if child.type in {"expression_statement", "raise_statement"}:
-                child = child.named_child(0) or child
-            if child.type == "call" and not child.has_error:
-                yield child
+        yield from _direct_calls(body)
 
 
-def _record_guarded_calls(module: _PythonModule, result: dict[str, EntrypointTag]) -> None:
+def _direct_calls(body: Node) -> Iterator[Node]:
+    for child in body.named_children:
+        if child.type in {"expression_statement", "raise_statement"}:
+            child = child.named_child(0) or child
+        if child.type == "call" and not child.has_error:
+            yield child
+
+
+def _record_script_calls(
+    module: _PythonModule, result: dict[str, EntrypointTag], calls: Iterator[Node], *, guarded: bool
+) -> None:
     graph = module.index.graph
-    if "__name__" in module.root_scope.bindings or "__name__" in module.root_scope.remote:
-        return
     callees = [
-        callee
-        for call in _guard_calls(module.root)
-        if (callee := call.child_by_field_name("function")) is not None
+        callee for call in calls if (callee := call.child_by_field_name("function")) is not None
     ]
     for callee, value in expression_bindings(module.root, module.path, callees).items():
         call = callee.parent
@@ -319,11 +329,13 @@ def _record_guarded_calls(module: _PythonModule, result: dict[str, EntrypointTag
             EntrypointEvidence(
                 node_id,
                 "heuristic",
-                "python.main_guard",
+                "python.main_guard" if guarded else "python.main_module",
                 make_location(call, module.path),
                 source_id=module.module_id,
                 symbol=node_text(callee)[:120],
-                unresolved=("runtime_activation",),
+                unresolved=("runtime_activation",)
+                if guarded
+                else ("runtime_activation", "module_selection"),
             )
         )
         if graph.nodes[node_id].name != "main":
@@ -332,7 +344,7 @@ def _record_guarded_calls(module: _PythonModule, result: dict[str, EntrypointTag
                 EntrypointTag(
                     EntrypointKind.USER_INPUT,
                     TrustLevel.TRUSTED_INTERNAL,
-                    "Python script guard",
+                    "Python script guard" if guarded else "Python __main__.py startup",
                     AssetValue.LOW,
                 ),
             )
