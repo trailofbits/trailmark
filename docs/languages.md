@@ -660,7 +660,13 @@ directory parses. List/non-null wrappers remain recursive TypeRefs so named
 leaf types retain dependency edges. GraphQL `implements` clauses retain interface
 relationships for object types, interfaces, and SDL extensions.
 GraphQL fields can name custom scalars and unions. Each union member can
-link to a unique inspected object type through `type_uses`.
+link to a unique inspected object type through `type_uses`. Comments, commas
+and byte order marks inside GraphQL types do not change the wrappers or
+named dependencies. A `#` inside a quoted or block string stays part of the
+value. A bare carriage return ends a GraphQL comment. Source locations
+count line feeds and use UTF-8 byte columns.
+Input object fields have `schema_role=input_field` and retain their
+declared types, including non-null constraints.
 Thrift IDs use source-file identity instead
 of the first target-language namespace; namespaces remain metadata. Container
 arguments and declared throws are represented as type references.

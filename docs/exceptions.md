@@ -189,6 +189,9 @@ Scheduling, later awaits through aliases and promise chains remain uncertain.
 - **Thrift** reports `declared_exception`. **GraphQL** non-null results
   and **Protocol Buffers** RPCs returning `google.rpc.Status` can report
   `schema_contract`. Generated implementations require separate analysis.
+  GraphQL retains the full result type in one `non_null` origin. For example,
+  `[Item!]` constrains each element and `[Item]!` constrains the list.
+  Input object fields and arguments do not create result origins.
 - **Binary nodes** can show observed calls to named failure routines such
   as `abort`, `__cxa_throw` and `runtime.gopanic`. Steps include a call-site
   `address` where available. Symbols are uncertain evidence. The

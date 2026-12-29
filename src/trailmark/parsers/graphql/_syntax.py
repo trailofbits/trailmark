@@ -1,4 +1,4 @@
-"""Offset-preserving grammar input for GraphQL string escapes."""
+"""Offset-preserving grammar input for GraphQL strings."""
 
 import json
 import re
@@ -6,7 +6,7 @@ import re
 _LEXEME = re.compile(
     rb'#[^\n\r]*|"""(?:\\"""|[\s\S])*?"""|"(?:\\[^\n\r]|[^"\\\n\r])*"',
 )
-_ESCAPE = re.compile(rb"\\[^\n\r]")
+_STRING_MASK = re.compile(rb"\\[^\n\r]|#")
 _UNICODE = re.compile(r"\\(?:u\{([0-9a-fA-F]+)\}|.)")
 
 
@@ -38,23 +38,29 @@ def decode_graphql_string(text: str) -> str | None:
 
 
 def mask_graphql_escapes(source: bytes) -> bytes:
-    """Mask escapes rejected by the bundled grammar without moving syntax spans.
+    """Mask string and comment syntax rejected by the grammar without moving spans.
 
-    The tree supplies structure only. Literal consumers must decode original
-    source bytes, never the placeholder text in the returned tree's strings.
+    The grammar can mistake a leading hash inside a string for a comment.
+    The tree supplies structure only. Literal consumers decode the original bytes.
     """
 
     def mask(match: re.Match[bytes]) -> bytes:
         lexeme = match.group()
         if lexeme.startswith(b"#"):
+            # GraphQL also ends comments at a bare CR. Keep the terminator
+            # intact so tree-sitter and source readers agree on byte columns.
+            end = match.end()
+            if source.startswith(b"\r", end) and not source.startswith(b"\r\n", end):
+                return b" " * len(lexeme)
             return lexeme
         if lexeme.startswith(b'"""'):
-            return lexeme[:3] + lexeme[3:-3].replace(b'\\"""', b"____") + lexeme[-3:]
+            body = lexeme[3:-3].replace(b'\\"""', b"____").replace(b"#", b"_")
+            return lexeme[:3] + body + lexeme[-3:]
         try:
             if decode_graphql_string(lexeme.decode()) is None:
                 return lexeme
         except UnicodeDecodeError:
             return lexeme
-        return _ESCAPE.sub(lambda item: b"_" * len(item.group()), lexeme)
+        return _STRING_MASK.sub(lambda item: b"_" * len(item.group()), lexeme)
 
     return _LEXEME.sub(mask, source)
