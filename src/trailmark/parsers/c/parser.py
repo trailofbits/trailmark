@@ -42,6 +42,7 @@ from trailmark.parsers._common import (
     parse_directory,
 )
 from trailmark.parsers._declarations import add_callable, add_type, callable_scope
+from trailmark.parsers._signature_types import link_signature_types
 from trailmark.parsers._walk import walk_owned
 from trailmark.parsers.c._callbacks import resolve_constant_callbacks
 from trailmark.parsers.c._calls import syntax_error_context, typedef_cast
@@ -127,6 +128,7 @@ class CParser:
                     source, file_path, module_id, graph, macros, self._parser
                 )
             collect_function_references(tree.root_node, module_id, graph)
+            link_signature_types(tree.root_node, module_id, graph)
             collect_guarded_evidence(tree.root_node, file_path, graph, source=source)
         return graph
 

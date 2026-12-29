@@ -309,6 +309,19 @@ Sway, and Tact are `uncertain`. To find unresolved calls, look for edges to
 matching. Lean resolves explicit types with its own namespace, import, visibility,
 and declaration-order rules and marks those `type_uses` edges `inferred`.
 
+Compound signatures can name more than one local declaration. For example,
+`fn read(p: Option<&Page>) -> Result<Line, ()>` can link to both `Page`
+and `Line`. The written parameter and result stay intact in `type_references()`.
+A repeated name adds one `type_uses` edge per target and owner.
+
+Within one source file, the parser follows C struct and enum tags, Erlang
+record names in the first specification signature, Go pointers, slices,
+arrays, maps and result lists, Rust references, pointers, tuples, arrays
+and generic type arguments, and Zig pointers, slices, arrays, nullable
+types and error union payloads. This lookup skips qualified paths and
+array length expressions. It does not expand aliases or resolve imported
+types inside these wrappers.
+
 Call edge attributes can preserve binding provenance. `import_binding` marks a
 definite Python lexical import binding or a JavaScript/TypeScript literal
 `require` named-export binding and prevents unrelated free-function fallback.
