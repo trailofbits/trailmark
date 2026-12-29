@@ -14,6 +14,7 @@ Trailmark retains the upstream grammar and corrects these source forms:
 - Generic type argument lists include their `(Of ...)` parentheses.
 - Generic type parameter declarations also include their `(Of ...)` parentheses.
 - Import statements retain explicit type or namespace aliases.
+- Blank and comment lines can precede and separate file-level options and imports.
 - Primitive type names can receive static member access in expressions.
 - Local array declarations retain their empty or explicit bounds.
 - `Using resource As New Type(...)` has an explicit construction expression.

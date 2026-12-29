@@ -336,6 +336,9 @@ Array ranks on parameter names are retained, including `Main(args() As String)`.
 VB.NET uses a bundled grammar with source-preserving corrections for class heritage,
 generic argument parentheses, local array bounds, static primitive-type receivers,
 `Using ... As New`, interpolated apostrophes and identifiers beginning with `Rem`.
+Blank lines and comments can precede or separate `Option` and `Imports` statements.
+Imports keep their original source spans. Options must still precede imports, and
+imports must precede declarations.
 Construction sites retain their complete spans and resolve only to a unique inspected
 type and constructor; overloaded or unknown targets remain proxies. Heritage clauses
 retain located `inherits` or `implements` relationships. Compiler binding and overload

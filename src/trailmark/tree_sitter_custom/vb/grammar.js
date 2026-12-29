@@ -42,18 +42,20 @@ module.exports = grammar({
 
   rules: {
     
+    // Keep trivia outside each contiguous Option group and Imports statement.
     source_file: $ => seq(
-    optional($.option_statements),
-    repeat($.imports_statement),
-    repeat(choice(
-      $.attribute_block,
-      $.namespace_block,
-      $.type_declaration,
-      alias($._terminator, $.blank_line) // 
-    ))
-  ),
+      repeat($._file_blank),
+      repeat(seq($.option_statements, repeat1($._file_blank))),
+      optional($.option_statements),
+      repeat(seq($.imports_statement, repeat($._file_blank))),
+      repeat(seq(
+        choice($.attribute_block, $.namespace_block, $.type_declaration),
+        repeat($._file_blank)
+      ))
+    ),
 
-    
+    _file_blank: $ => alias($._terminator, $.blank_line),
+
     option_statements: $ => repeat1(
       seq(
         kw('Option'),
