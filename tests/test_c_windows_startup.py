@@ -4,6 +4,9 @@ from pathlib import Path
 
 import pytest
 
+from trailmark.analysis._entrypoint_declarations import DeclarationCache
+from trailmark.parse import parse_file
+from trailmark.parsers.c.parser import fixed_parameter_count
 from trailmark.query import QueryEngine
 
 pytestmark = pytest.mark.mutation_fast
@@ -94,3 +97,39 @@ int WinMain(ARGS) { return show; }
 """,
     )
     assert [tag["node_id"] for tag in q.attack_surface()] == [r"program\.c:WinMain"]
+
+
+def test_damaged_windows_parameter_list_cannot_establish_startup(tmp_path: Path) -> None:
+    (tmp_path / "program.c").write_text("""int read_code(int code) { return code; }
+int WinMain(void *a, void *b,, char *text, int show) { return read_code(show); }
+int wWinMain(void *a, void *b, unsigned short *text, int show) { return show; }
+""")
+    engine = QueryEngine.from_directory(str(tmp_path), language="c")
+    [diagnostic] = engine.parse_diagnostics()
+    assert (diagnostic["kind"], diagnostic["location"]["start_line"]) == ("syntax_error", 2)
+    assert [site["syntax"] for site in engine.call_sites("WinMain")] == ["read_code(show)"]
+    assert [tag["node_id"] for tag in engine.attack_surface()] == [r"program\.c:wWinMain"]
+
+
+def test_fixed_arity_distinguishes_void_unnamed_and_expanded_lists(tmp_path: Path) -> None:
+    source = tmp_path / "program.c"
+    source.write_text("""#define PAIR int first, int second
+int empty(void) { return 0; }
+int unnamed(int) { return 1; }
+int named(int n) { return n; }
+int pair(PAIR) { return first + second; }
+""")
+    graph = parse_file(str(source))
+    assert not graph.parse_diagnostics
+    cache = DeclarationCache()
+    for name, parameters, count in (
+        ("empty", [], 0),
+        ("unnamed", [], 1),
+        ("named", ["n"], 1),
+        ("pair", ["first", "second"], 2),
+    ):
+        unit = graph.nodes[f"program:{name}"]
+        assert [parameter.name for parameter in unit.parameters] == parameters
+        node = cache.declaration(unit)
+        assert node is not None
+        assert fixed_parameter_count(node, len(unit.parameters)) == count
