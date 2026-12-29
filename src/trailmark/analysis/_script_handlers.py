@@ -512,6 +512,22 @@ def detect_script_handlers(
         if unit.kind != NodeKind.FUNCTION or unit.name == "<script>":
             continue
         location = unit.location
+        if unit.name == "main" and (marker := graph._parse_state.julia_main_markers.get(location)):
+            graph.add_entrypoint_evidence(
+                EntrypointEvidence(
+                    unit.id,
+                    "language",
+                    "julia.main",
+                    marker,
+                    symbol="@main",
+                    unresolved=(
+                        "runtime_activation",
+                        "launcher_version",
+                        "main_binding",
+                        "method_dispatch",
+                    ),
+                )
+            )
         if lower_suffix(location.file_path) in _HANDLERS:
             files.setdefault(location.file_path, {})[location.start_line, location.start_col] = (
                 unit.id

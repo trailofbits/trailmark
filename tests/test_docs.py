@@ -828,6 +828,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/languages.md", "storage aliases"),
     ("docs/languages.md", "Other language parsers do not yet emit state-access edges"),
     # Julia dispatch and macro limits
+    ("docs/parser-coverage.md", "Long and short `(@main)(args)` methods"),
+    ("docs/entrypoints.md", "`julia.main` records the first unshadowed `@main`"),
     ("docs/call-resolution.md", "Multiple dispatch is not inferred"),
     ("docs/call-resolution.md", "Anonymous functions and `do` blocks own their calls"),
     # Query semantics

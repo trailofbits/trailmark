@@ -363,10 +363,13 @@ and grammar recovery can still leave graphs incomplete. Skipped Julia macros emi
 `unsupported_syntax` diagnostics and fail strict parsing.
 Standard unqualified Julia `@inbounds` wrappers retain explicit calls in their
 source bodies. An unshadowed `@static if` retains declarations from both
-branches without choosing a branch. Inspected macro redefinitions, uncertain
-imports, dynamic loading, bare modules and syntax recovery keep these
-wrappers opaque. Callback values remain
-uncertain; no array dispatch or macro expansion is inferred.
+branches without choosing a branch. Long and short `(@main)(args)` methods
+own their bodies. The newer short form `@main(args) = …` also works.
+Use parentheses around `@main` in long definitions because the grammar
+reports a syntax error for `function @main(args)`. Inspected macro
+redefinitions, uncertain imports, dynamic loading, bare modules and syntax
+recovery can keep these macros opaque. Callback values remain uncertain.
+Trailmark does not infer array dispatch or expand macros.
 
 C tag and callable namespaces retain both declarations when names coincide.
 Indirect pointer calls remain uncertain. C++ anonymous namespace functions are

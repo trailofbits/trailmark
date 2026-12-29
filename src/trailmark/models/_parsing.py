@@ -7,6 +7,7 @@ from itertools import count
 
 from trailmark.models.constraints import CallSite
 from trailmark.models.edges import CodeEdge
+from trailmark.models.nodes import SourceLocation
 
 _REFERENCE_IDS = count()
 
@@ -93,6 +94,7 @@ class ParseState:
     c_declarations: dict[str, CDeclarationIndex] = field(default_factory=dict)
     c_headers: dict[str, CHeaderFacts] = field(default_factory=dict)
     objc_visibility: dict[str, ObjCVisibility] = field(default_factory=dict)
+    julia_main_markers: dict[SourceLocation, SourceLocation] = field(default_factory=dict)
     swift_implicit_initializers: set[str] = field(default_factory=set)
     go_shadowed_types: set[tuple[str, str, str]] = field(default_factory=set)
 
@@ -114,6 +116,7 @@ class ParseState:
         self.c_declarations.update(other.c_declarations)
         self.c_headers.update(other.c_headers)
         self.objc_visibility.update(other.objc_visibility)
+        self.julia_main_markers.update(other.julia_main_markers)
         self.swift_implicit_initializers.update(other.swift_implicit_initializers)
         self.go_shadowed_types.update(other.go_shadowed_types)
 

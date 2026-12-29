@@ -57,6 +57,7 @@ class _Function:
     binding_names: tuple[str, ...] = ()
     receiver: Parameter | None = None
     arities: range | None = None
+    main_marker: Node | None = None
 
 
 def _positionals(arguments: Node | None) -> list[Node] | None:
@@ -129,9 +130,9 @@ def _unwrap_signature(signature: Node) -> tuple[Node, TypeRef | None]:
     return signature, return_type
 
 
-def _definition(node: Node) -> _Function | None:
+def _definition(node: Node, macro_sites: frozenset[int] = frozenset()) -> _Function | None:
     if node.type == "function_definition":
-        return _long_definition(node)
+        return _long_definition(node, macro_sites)
     if node.type == "do_clause":
         body = first_child_type(node, {"block"})
         params, defaults, bindings = _parameters([c for c in node.named_children if c != body])
@@ -145,14 +146,18 @@ def _definition(node: Node) -> _Function | None:
     signature, body = node.named_children[0], node.named_children[-1]
     if signature.type == "identifier":
         if body.type == "function_definition":
-            definition = _long_definition(body)
-            return replace(definition, name=node_text(signature)) if definition else None
+            definition = _long_definition(body, macro_sites)
+            return (
+                replace(definition, name=node_text(signature), main_marker=None)
+                if definition
+                else None
+            )
         if body.type == "arrow_function_expression":
             return _arrow(body, node_text(signature))
-    return _method(signature, body, node.start_byte)
+    return _method(signature, body, node.start_byte, macro_sites)
 
 
-def _long_definition(node: Node) -> _Function | None:
+def _long_definition(node: Node, macro_sites: frozenset[int]) -> _Function | None:
     wrapper = first_child_type(node, {"signature"})
     if wrapper is None or not wrapper.named_children:
         return None
@@ -163,7 +168,7 @@ def _long_definition(node: Node) -> _Function | None:
         return _Function(
             f"<lambda>@{node.start_byte}", params, body, defaults, binding_names=bindings
         )
-    return _method(signature, body, node.start_byte)
+    return _method(signature, body, node.start_byte, macro_sites)
 
 
 def _arrow(node: Node, name: str) -> _Function | None:
@@ -175,26 +180,57 @@ def _arrow(node: Node, name: str) -> _Function | None:
     return _Function(name, params, node.named_children[-1], defaults, binding_names=bindings)
 
 
-def _method(signature: Node, body: Node | None, start: int) -> _Function | None:
+def _main_marker(node: Node, macro_sites: frozenset[int]) -> Node | None:
+    if node.id not in macro_sites:
+        return None
+    marker = first_child_type(node, {"macro_identifier"})
+    if not marker or node_text(marker) != "@main":
+        return None
+    # Parentheses can also enclose a sequence such as (@main; other).
+    parent = node.parent
+    while parent and parent.type == "parenthesized_expression":
+        if sum(not child.is_extra for child in parent.named_children) != 1:
+            return None
+        parent = parent.parent
+    return marker
+
+
+def _method(
+    signature: Node, body: Node | None, start: int, macro_sites: frozenset[int]
+) -> _Function | None:
     if signature.type == "arrow_function_expression":
         return _arrow(signature, f"<lambda>@{start}")
     signature, return_type = _unwrap_signature(signature)
-    if signature.type != "call_expression" or not signature.named_children:
+    if (
+        signature.type not in {"call_expression", "macrocall_expression"}
+        or not signature.named_children
+    ):
         return None
-    callee = signature.named_children[0]
+    # In (@main)(args) the macro names the callee. In the newer @main(args)
+    # shorthand it also carries the parameter list.
+    direct_macro = signature.type == "macrocall_expression"
+    callee = signature if direct_macro else signature.named_children[0]
+    arguments = first_child_type(signature, {"argument_list"})
+    items = arguments.named_children if arguments else []
     receiver = None
     receiver_node = callee
     while receiver_node.type == "parenthesized_expression" and receiver_node.named_children:
         receiver_node = receiver_node.named_children[0]
-    if receiver_node.type == "typed_expression" and len(receiver_node.named_children) == 2:
+    marker = _main_marker(receiver_node, macro_sites)
+    if marker:
+        items = [item for item in items if not item.is_extra]
+        if direct_macro and not items:
+            return None
+        if not direct_macro and receiver_node.named_child_count != 1:
+            return None
+    elif receiver_node.type == "typed_expression" and len(receiver_node.named_children) == 2:
         receiver = Parameter(
             node_text(receiver_node.named_children[0]),
             TypeRef(node_text(receiver_node.named_children[1])),
         )
     elif callee.type not in {"identifier", "operator", "field_expression"}:
         return None
-    arguments = first_child_type(signature, {"argument_list"})
-    params, defaults, bindings = _parameters(arguments.named_children if arguments else [])
+    params, defaults, bindings = _parameters(items)
     if receiver is not None and receiver.type_ref is not None:
         return _Function(
             f"{receiver.type_ref.name}.__call__",
@@ -206,13 +242,14 @@ def _method(signature: Node, body: Node | None, start: int) -> _Function | None:
             receiver,
         )
     return _Function(
-        node_text(callee),
+        "main" if marker else node_text(callee),
         params,
         body,
         defaults,
         return_type,
         bindings,
         arities=_method_arities(arguments),
+        main_marker=marker,
     )
 
 
@@ -267,7 +304,7 @@ def _standard_wrapper(node: Node) -> str | None:
     if macro is None:
         return None
     name = node_text(macro)
-    if name == "@inbounds":
+    if name in {"@inbounds", "@main"}:
         return name
     args = first_child_type(node, {"macro_argument_list"})
     if (
@@ -329,9 +366,12 @@ def _transparent(node: Node, macro_sites: frozenset[int]) -> bool:
     ):
         return True
     macro = first_child_type(node, {"macro_identifier"})
-    return macro is not None and (
-        node_text(macro) in {"@inline", "@noinline"} or node.id in macro_sites
-    )
+    if not macro:
+        return False
+    name = node_text(macro)
+    # @main is meaningful at a declaration or as a separate marker. Its
+    # arguments are never a transparent expression wrapper.
+    return name in {"@inline", "@noinline"} or (name != "@main" and node.id in macro_sites)
 
 
 @dataclass
@@ -359,7 +399,7 @@ def _scope_items(roots: list[Node], macro_sites: frozenset[int]) -> _ScopeItems:
             items.containers.append(node)
         elif node.type == "macro_definition":
             continue
-        elif (definition := _definition(node)) is not None:
+        elif (definition := _definition(node, macro_sites)) is not None:
             items.definitions.append((node, definition))
         else:
             items.expressions.append(node)
@@ -581,6 +621,10 @@ class _Extractor:
                 receiver_owner = candidate
         elif definition.name == "main" and _module_level(node):
             attributes = (("julia_main", True),)
+            if definition.main_marker and not overloaded:
+                self.graph._parse_state.julia_main_markers[make_location(node, self.path)] = (
+                    make_location(definition.main_marker, self.path)
+                )
         self.graph.nodes[ident] = CodeUnit(
             id=ident,
             name=definition.name.rsplit(".", 1)[-1],
@@ -603,11 +647,35 @@ class _Extractor:
             self.bindings[ident, name].append(None)
         return ident
 
+    def _standalone_main(self, node: Node, owner: str) -> bool:
+        """A lone @main can opt in an earlier method in its defining module."""
+        marker = _main_marker(node, self.macro_sites)
+        if not marker or node.named_child_count != 1:
+            return False
+        while node.parent and node.parent.type == "parenthesized_expression":
+            node = node.parent
+        if not _module_level(node):
+            return False
+        methods = self.bindings.get((owner, "main"), [])
+        if len(methods) != 1 or (target := methods[0]) is None:
+            return False
+        unit = self.graph.nodes[target]
+        if (
+            not dict(unit.attributes).get("julia_main")
+            or self.definition_ends[target] > marker.start_byte
+        ):
+            return False
+        self.graph._parse_state.julia_main_markers.setdefault(
+            unit.location, make_location(marker, self.path)
+        )
+        return True
+
     def _expressions(self, nodes: list[Node], owner: str, caller: str | None) -> None:
         branches = []
         for node in nodes:
             if node.type == "macrocall_expression" and not _transparent(node, self.macro_sites):
-                self._skipped_macro(node)
+                if not self._standalone_main(node, owner):
+                    self._skipped_macro(node)
             elif node.type in {"global_statement", "global_declaration"}:
                 self.mutated = True
             elif node.type in {"using_statement", "import_statement"}:
