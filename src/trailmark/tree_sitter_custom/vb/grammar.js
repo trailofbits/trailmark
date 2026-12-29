@@ -25,7 +25,8 @@ module.exports = grammar({
     [$.type, $.invocation],
     [$.type] ,
     [$.class_block, $._member_declaration],
-    [$.new_expression] ,
+    [$.array_bounds, $.argument_list],
+    [$.array_bounds, $.argument],
     [$._constructed_type],
     [$.type_argument_list] ,
     [$.property_declaration] ,
@@ -541,7 +542,17 @@ module.exports = grammar({
       $._terminator
     ),
 
-    array_bounds: $ => seq('(', optional(choice(repeat1(','), commaSep1($.expression))), ')'),
+    array_bounds: $ => seq(
+      '(', optional($._newline),
+      optional(seq(
+        choice(
+          repeat1(','),
+          expressionList($, seq($.expression, optional(seq(kw('To'), $.expression))))
+        ),
+        optional($._newline)
+      )),
+      ')'
+    ),
 
     compound_assignment_statement: $ => seq(
       field('left', $.left_hand_side),
@@ -789,14 +800,41 @@ module.exports = grammar({
       $.unary_expression,
       $.binary_expression,
       $.ternary_expression,
+      $.cast_expression,
+      $.get_type_expression,
       $.new_expression,
       $.lambda_expression,
       $.array_literal,
     ),
 
+    // A cast takes one expression. A general cast also takes a type, never a call.
+    cast_expression: $ => choice(
+      seq(
+        token(choice(...[
+          'CBool', 'CByte', 'CChar', 'CDate', 'CDec', 'CDbl', 'CInt', 'CLng',
+          'CObj', 'CSByte', 'CShort', 'CSng', 'CStr', 'CUInt', 'CULng', 'CUShort'
+        ].map(ci))),
+        '(', optional($._newline), $.expression, optional($._newline), ')'
+      ),
+      seq(
+        token(choice(ci('CType'), ci('DirectCast'), ci('TryCast'))),
+        '(', optional($._newline), $.expression, ',', optional($._newline),
+        $.type, repeat($.array_rank_specifier), optional($._newline), ')'
+      )
+    ),
+
+    get_type_expression: $ => seq(
+      token(ci('GetType')), '(', optional($._newline),
+      choice(
+        seq($.type, repeat($.array_rank_specifier)),
+        seq($.namespace_name, '(', $._of, repeat(','), ')')
+      ),
+      optional($._newline), ')'
+    ),
+
     array_literal: $ => seq(
-      '{',
-      optional(commaSep($.expression)),
+      '{', optional($._newline),
+      optional(seq(expressionList($, $.expression), optional($._newline))),
       '}'
     ),
 
@@ -854,22 +892,26 @@ module.exports = grammar({
       ')'
     ),
 
-    // Object creation: New Type[(args)] [ with initializers ]
-    // new_expression: $ => seq(
-    //   kw('New'),
-    //   field('type', $.type),
-    //   optional($.argument_list),
-    //   optional($.object_initializers)
-    // ),
-    new_expression: $ => seq(
+    // Braces alone initialize an array. With and From initialize an object.
+    // Only an object exposes a constructor type directly on new_expression.
+    new_expression: $ => prec.right(seq(
       // After As, a longer identifier such as Newton names a type.
       token(ci('New')),
-      field('type', alias($._constructed_type, $.type)),
-      optional($.argument_list),
-      optional(choice(
-        $.object_initializers,
-        $.with_initializer
-      ))
+      choice(
+        $.array_creation,
+        seq(
+          field('type', alias($._constructed_type, $.type)),
+          optional($.argument_list),
+          optional(choice(seq(kw('From'), $.array_literal), $.with_initializer))
+        )
+      )
+    )),
+
+    array_creation: $ => seq(
+      field('element_type', alias($._constructed_type, $.type)),
+      $.array_bounds,
+      repeat($.array_rank_specifier),
+      $.array_literal
     ),
 
     _constructed_type: $ => choice(
@@ -892,15 +934,6 @@ module.exports = grammar({
       field('member', $.identifier),
       '=',
       field('value', $.expression)
-    ),
-    object_initializers: $ => seq(
-      '{',
-      optional(commaSep($.object_initializer)),
-      '}'
-    ),
-    object_initializer: $ => choice(
-      seq('.', $.identifier, '=', $.expression),  // assignment to member
-      $.expression                               // value for collection initializer
     ),
 
     // Unary operators: e.g. -x, +x, Not x, AddressOf x
@@ -1048,7 +1081,7 @@ module.exports = grammar({
 function parenList($, item) {
   return seq(
     '(', optional($._newline),
-    optional(seq(item, repeat(seq(',', optional($._newline), item)), optional($._newline))),
+    optional(seq(expressionList($, item), optional($._newline))),
     ')'
   );
 }
@@ -1066,6 +1099,12 @@ function kw(word) {
 // Helper: comma-separated list (one or more), allowing a newline after commas
 function commaSep1(rule) {
   return seq(rule, repeat(seq(token(seq(',', optional(/\r?\n/))), rule)));
+}
+
+// Array bounds and constructor arguments share a prefix. Use the same comma token
+// until the opening brace distinguishes the array after the closing parenthesis.
+function expressionList($, item) {
+  return seq(item, repeat(seq(',', optional($._newline), item)));
 }
 
 // Case-insensitive literal helper: creates a regex that matches the given keyword in any case

@@ -725,6 +725,16 @@ overloads, unknown receivers, delegates, aliases, inheritance and cross-file
 calls stay uncertain; the compiler's overload/type resolution is not reproduced.
 Calls are extracted from explicit invocations and bare call statements; implicit
 property access and compiler-generated calls are not modeled.
+
+In `CInt(Value())`, only `Value()` is a call. The same rule applies to
+other cast keywords, including `CType`, `DirectCast` and `TryCast`.
+`GetType(Box)` names a type. Escaped or qualified forms such as
+`[CInt](n)` and `obj.GetType()` remain calls.
+
+`New Box(Size()) {}` allocates an array and calls `Size()` without
+calling `Box.New`. Explicit calls in bounds and initializers remain
+visible. `New Box(Size())` constructs an object, including when followed
+by a `With` or `From` initializer.
 Constructor sites retain their arguments. When an unrelated declaration is
 damaged, intact ordinary methods can retain bare same-container links.
 Recovery does not infer qualified, conditional or ambiguous targets.
