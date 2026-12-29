@@ -27,6 +27,7 @@ from trailmark.parsers._common import (
     parse_directory,
 )
 from trailmark.parsers._evidence import collect_source_evidence
+from trailmark.parsers._signature_types import link_signature_types
 from trailmark.parsers._walk import walk_owned
 from trailmark.parsers.erlang._symbols import exported, imported, module_export, module_symbols
 
@@ -100,6 +101,7 @@ def _visit_module(
     seen_funcs: dict[str, str] = {}
     for child in root.children:
         _dispatch_form(child, file_path, module_id, specs, seen_funcs, graph=graph)
+    link_signature_types(root, module_id, graph, specs=specs)
 
 
 def _dispatch_form(

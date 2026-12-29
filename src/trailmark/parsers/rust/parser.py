@@ -37,6 +37,7 @@ from trailmark.parsers._common import (
 )
 from trailmark.parsers._contracts import order_contracts
 from trailmark.parsers._evidence import collect_source_evidence
+from trailmark.parsers._signature_types import link_signature_types
 from trailmark.parsers.rust._contracts import RustContracts
 from trailmark.parsers.rust._scopes import resolve_calls, verus_aliases
 from trailmark.parsers.rust._templates import extract_templates, finalize_templates
@@ -139,6 +140,7 @@ class RustParser:
         resolve_calls(graph, self._uses, module_id, self._declarations, source)
         finalize_templates(graph, templates)
         order_contracts(graph)
+        link_signature_types(tree.root_node, module_id, graph)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
         return graph
 

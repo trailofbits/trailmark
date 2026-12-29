@@ -140,6 +140,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/python-api.md", "A precondition search excludes them"),
     ("docs/python-api.md", "zero-based UTF-8 byte columns"),
     ("docs/graph-model.md", "ignoring both source positions"),
+    ("docs/graph-model.md", "Compound signatures can name more than one local declaration"),
+    ("docs/graph-model.md", "This lookup skips qualified paths"),
     ("docs/parser-coverage.md", "## Verification clauses"),
     ("docs/parser-coverage.md", "a single direct wildcard import"),
     ("docs/parser-coverage.md", "an identified framework or Kani proof harness"),

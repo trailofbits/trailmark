@@ -33,6 +33,7 @@ from trailmark.parsers._common import (
 )
 from trailmark.parsers._declarations import add_callable, add_type, callable_scope
 from trailmark.parsers._evidence import collect_source_evidence
+from trailmark.parsers._signature_types import link_signature_types
 from trailmark.parsers._walk import walk_owned
 
 _BRANCH_NODE_TYPES = frozenset(
@@ -109,6 +110,7 @@ class GoParser:
                 unit, attributes=(*unit.attributes, ("go_package", package))
             )
         _link_receiver_owners(graph)
+        link_signature_types(tree.root_node, module_id, graph)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
         return graph
 
