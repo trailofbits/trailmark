@@ -62,6 +62,16 @@ framework or Kani proof harness supply no verification evidence.
 When matching a Kani call or a Verus proof reference, Trailmark checks
 which local bindings are visible at the call. A loop variable can hide
 a function in the loop body while leaving it visible after the loop.
+
+The [`kani::contracts` module](https://model-checking.github.io/kani/crates/doc/kani/contracts/index.html)
+re-exports `requires`, `ensures`, `modifies` and `proof_for_contract`.
+[Kani 0.69](https://github.com/model-checking/kani/releases/tag/kani-0.69.0)
+also exposes `panics_if` and `panics_only_if` there. Trailmark follows these
+paths and their aliases without checking the installed Kani version.
+For example, `use kani::contracts::requires as gate;` makes `#[gate(x > 0)]`
+a precondition. Importing `kani::contracts::*` alone does not identify
+`assume`, `assert`, `check` or loop attributes as Kani operations.
+
 Creusot treats a [trusted proof assertion](https://github.com/creusot-rs/creusot/blob/1037e9c62cc1de57d4c3d8011b4b1591f606b390/creusot-std/src/macros.rs#L367-L368)
 as an assumption. Trailmark records `#[trusted] proof_assert!(p)` accordingly.
 

@@ -146,6 +146,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/parser-coverage.md", "## Verification clauses"),
     ("docs/parser-coverage.md", "a single direct wildcard import"),
     ("docs/parser-coverage.md", "an identified framework or Kani proof harness"),
+    ("docs/parser-coverage.md", "use kani::contracts::requires as gate;"),
+    ("docs/parser-coverage.md", "Importing `kani::contracts::*` alone does not identify"),
     ("README.md", "Query unresolved contract candidates separately"),
     ("docs/parser-coverage.md", "Move retains `requires` and `ensures`"),
     (
