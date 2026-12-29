@@ -545,6 +545,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/call-resolution.md", "the superclass edge and explicit `super()` constructor chaining"),
     ("docs/languages.md", 'edge_kinds=("calls", "corresponds_to")'),
     ("docs/languages.md", "longer than 63 characters"),
+    ("docs/languages.md", "`sample:Box.Operator CType` owns the explicit calls"),
     ("docs/graph-model.md", "formal signature &rarr; implementation"),
     ("docs/languages.md", "`tools:App.Item`"),
     ("docs/languages.md", "Private types remain local to their owner"),

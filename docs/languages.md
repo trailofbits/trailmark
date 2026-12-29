@@ -722,6 +722,11 @@ Constructor sites retain their arguments. When an unrelated declaration is
 damaged, intact ordinary methods can retain bare same-container links.
 Recovery does not infer qualified, conditional or ambiguous targets.
 
+Classes and structures own their `Operator` methods. For example,
+`sample:Box.Operator CType` owns the explicit calls in its conversion body.
+Overloads keep separate source-position suffixes. Trailmark does not choose
+which operator implements `a = b` or `CType(a, Integer)`.
+
 Explicit Main methods are CLI entrypoints when they belong to a Module or are
 Shared, accept no parameters or one String() parameter, and return nothing or
 Integer. Instance Main methods are excluded, including lowercase `main`.

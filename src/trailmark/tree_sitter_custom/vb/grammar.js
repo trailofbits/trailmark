@@ -129,7 +129,7 @@ module.exports = grammar({
       repeat(alias($._terminator, $.blank_line)),
       optional(seq(field('inherits', $.inherits_clause), $._terminator)),
       optional(seq(field('implements', $.implements_clause), $._terminator)),
-      repeat($._member_declaration),
+      repeat(choice($._member_declaration, $.operator_declaration)),
       kw('End'), kw('Class'), $._terminator
     ),
 
@@ -151,7 +151,7 @@ module.exports = grammar({
       optional($.type_parameters),
       $._terminator,
       optional(seq(field('implements', $.implements_clause), $._terminator)),
-      repeat($._member_declaration),
+      repeat(choice($._member_declaration, $.operator_declaration)),
       kw('End'), kw('Structure'), $._terminator
     ),
 
@@ -332,6 +332,25 @@ module.exports = grammar({
         // Without body (e.g., abstract method in MustInherit class, or interface method):
         $._terminator
       )
+    ),
+
+    // Operators have method bodies but can only belong to classes and structures.
+    operator_declaration: $ => seq(
+      optional(field('attributes', $.attribute_block)),
+      field('modifiers', $.modifiers),
+      // Let longer field identifiers such as OperatorCount win.
+      token(ci('Operator')),
+      field('name', $.operator_name),
+      field('parameters', $.parameter_list),
+      optional(seq(kw('As'), optional($.attribute_block), field('return_type', $.type))),
+      $._terminator,
+      repeat($.statement),
+      kw('End'), kw('Operator'), $._terminator
+    ),
+    operator_name: $ => choice(
+      '+', '-', '*', '/', '\\', '&', '^', '<<', '>>', '=', '<>', '<', '>', '<=', '>=',
+      kw('Like'), kw('Mod'), kw('And'), kw('Or'), kw('Xor'), kw('Not'),
+      kw('IsTrue'), kw('IsFalse'), kw('CType')
     ),
 
     // Constructor (Sub New) declaration

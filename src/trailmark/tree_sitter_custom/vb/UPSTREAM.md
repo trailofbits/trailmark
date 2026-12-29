@@ -26,6 +26,7 @@ Trailmark retains the upstream grammar and corrects these source forms:
   Standard modules can only appear at file or namespace scope.
 - `REM` comments require a keyword boundary and do not consume `Remaining`.
 - Interpolated literal text takes precedence over comment trivia.
+- Classes and structures accept operator blocks, including `Operator CType`.
 
 The grammar name is `vb` to use Trailmark's shared native binding. Generated C
 sources remain build artifacts; the pinned tree-sitter CLI generates them for
