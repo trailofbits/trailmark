@@ -75,6 +75,16 @@ class CHeaderFacts:
 
 
 @dataclass
+class ObjCVisibility:
+    """Source-order evidence for direct class messages within one translation unit."""
+
+    imports: dict[str, int] = field(default_factory=dict)
+    classes: dict[str, tuple[int, int]] = field(default_factory=dict)
+    category_methods: set[str] = field(default_factory=set)
+    ivars: set[tuple[str, str]] = field(default_factory=set)
+
+
+@dataclass
 class ParseState:
     references: dict[str, PendingReference] = field(default_factory=dict)
     arguments: dict[str, dict[str, ArgumentScope]] = field(default_factory=dict)
@@ -82,6 +92,7 @@ class ParseState:
     call_sites: dict[str, CallSite] = field(default_factory=dict)
     c_declarations: dict[str, CDeclarationIndex] = field(default_factory=dict)
     c_headers: dict[str, CHeaderFacts] = field(default_factory=dict)
+    objc_visibility: dict[str, ObjCVisibility] = field(default_factory=dict)
     swift_implicit_initializers: set[str] = field(default_factory=set)
 
     def stage(self, edge: CodeEdge, reference: PendingReference) -> CodeEdge:
@@ -101,6 +112,7 @@ class ParseState:
         self.call_sites.update(other.call_sites)
         self.c_declarations.update(other.c_declarations)
         self.c_headers.update(other.c_headers)
+        self.objc_visibility.update(other.objc_visibility)
         self.swift_implicit_initializers.update(other.swift_implicit_initializers)
 
     def clear_references(self) -> None:

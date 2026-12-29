@@ -26,6 +26,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser, Tree
 from tree_sitter_language_pack import get_language
 
+from trailmark.models._parsing import ObjCVisibility
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import (
@@ -63,6 +64,7 @@ from trailmark.parsers._common import (
     module_id_from_path,
     node_text,
     parse_directory,
+    planned_source,
 )
 from trailmark.parsers._declarations import add_type, callable_scope
 from trailmark.parsers._evidence import collect_source_evidence
@@ -210,6 +212,7 @@ def _visit_module(
     graph: CodeGraph,
 ) -> None:
     add_module_node(root, file_path, module_id, graph)
+    graph._parse_state.objc_visibility[module_id] = ObjCVisibility()
     for child in root.children:
         _visit_top_level_node(child, file_path, module_id, graph)
 
@@ -222,6 +225,14 @@ def _visit_top_level_node(
 ) -> None:
     if child.type == "function_definition":
         _extract_c_function(child, file_path, module_id, graph)
+    elif child.type == "class_declaration":
+        # A forward declaration introduces the class name, without supplying a method.
+        scope = graph._parse_state.objc_visibility[module_id]
+        for name in child.named_children:
+            if name.type == "identifier":
+                scope.classes.setdefault(
+                    node_text(name), (name.start_point.row + 1, name.start_point.column)
+                )
     elif child.type == "class_interface":
         _extract_class_interface(child, file_path, module_id, graph)
     elif child.type == "class_implementation":
@@ -231,7 +242,7 @@ def _visit_top_level_node(
     elif child.type == "category_implementation":
         _extract_class_implementation(child, file_path, module_id, graph)
     elif child.type == "preproc_include":
-        _extract_import(child, graph)
+        _extract_import(child, module_id, graph)
     elif child.type in {"preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif", "ERROR"}:
         for nested in child.children:
             _visit_top_level_node(nested, file_path, module_id, graph)
@@ -342,8 +353,9 @@ def _extract_class_implementation(
         )
         add_contains_edge(graph, module_id, class_id)
 
+    category = node.child_by_field_name("category") is not None
     for method in _implementation_methods(node):
-        _extract_method_definition(method, file_path, class_id, graph)
+        _extract_method_definition(method, file_path, class_id, graph, category=category)
     record_class(node, class_id, graph)
 
 
@@ -398,12 +410,18 @@ def _extract_method_definition(
     file_path: str,
     class_id: str,
     graph: CodeGraph,
+    *,
+    category: bool,
 ) -> None:
     """Replace or add a method node with its implementation body."""
     selector = _objc_selector(node)
     if not selector:
         return
     method_id = _method_id(node, class_id, selector)
+    if category:
+        graph._parse_state.objc_visibility[class_id.split(":", 1)[0]].category_methods.add(
+            method_id
+        )
     params = _extract_objc_parameters(node)
     return_type = _extract_objc_return_type(node)
     body = first_child_by_type(node, "compound_statement")
@@ -444,20 +462,16 @@ def _objc_selector(node: Node) -> str:
     in order. With K parameters, a selector looks like
     ``key1:key2:...:keyK:``; a zero-parameter selector is just ``key``.
     """
-    keywords: list[str] = []
-    param_count = 0
+    parts: list[str] = []
+    keyword = ""
     for child in node.children:
-        if child.type == "identifier":
-            keywords.append(node_text(child))
+        if child.type == "identifier" and not keyword:
+            keyword = node_text(child)
         elif child.type == "method_parameter":
-            param_count += 1
-    if not keywords:
-        return ""
-    if param_count == 0:
-        return keywords[0]
-    if len(keywords) < param_count:
-        return ""
-    return "".join(f"{k}:" for k in keywords[:param_count])
+            # An empty keyword still contributes a colon, as in send::.
+            parts.append(keyword + ":")
+            keyword = ""
+    return "".join(parts) if parts else keyword
 
 
 def _extract_objc_parameters(node: Node) -> list[Parameter]:
@@ -568,11 +582,10 @@ def _collect_func_body(
             body, root_is_owner=False, boundaries=frozenset({"block_literal"})
         ):
             if message.type == "message_expression":
-                methods = message.children_by_field_name("method")
-                selector = (
-                    "".join(node_text(m) + ":" for m in methods)
-                    if any(c.type == ":" for c in message.children)
-                    else "".join(node_text(m) for m in methods)
+                selector = "".join(
+                    node_text(child)
+                    for index, child in enumerate(message.children)
+                    if child.type == ":" or message.field_name_for_child(index) == "method"
                 )
                 receiver = message.child_by_field_name("receiver")
                 calls.append(
@@ -618,7 +631,7 @@ def _add_call_edges(
             location=make_location(call_node, file_path),
             attributes=attributes,
         )
-        receiver = message_receiver(edge, call_node, graph) if message else None
+        receiver = message_receiver(call_node) if message else None
         if receiver is not None:
             edge = replace(edge, attributes=(*edge.attributes, ("objc_bare_receiver", receiver)))
         graph.edges.append(
@@ -630,7 +643,7 @@ def _add_call_edges(
         )
 
 
-def _extract_import(node: Node, graph: CodeGraph) -> None:
+def _extract_import(node: Node, module_id: str, graph: CodeGraph) -> None:
     """Extract `#import <...>` / `#include "..."` dependencies."""
     for child in node.children:
         if child.type in {"system_lib_string", "string_literal"}:
@@ -638,6 +651,17 @@ def _extract_import(node: Node, graph: CodeGraph) -> None:
             dep = raw.rsplit("/", 1)[-1].removesuffix(".h")
             if dep and dep not in graph.dependencies:
                 graph.dependencies.append(dep)
+            # Only earlier, direct imports of a selected local header prove visibility.
+            if (
+                child.type == "string_literal"
+                and raw.endswith(".h")
+                and node.parent is not None
+                and node.parent.type == "translation_unit"
+                and (target := planned_source(str(Path(graph.root_path).parent / raw)))
+                and target[1] == "objc"
+            ):
+                scope = graph._parse_state.objc_visibility[module_id]
+                scope.imports.setdefault(target[0], node.start_point.row + 1)
 
 
 def _first_identifier_text(node: Node) -> str:
