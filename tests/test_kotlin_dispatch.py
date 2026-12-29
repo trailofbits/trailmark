@@ -183,6 +183,39 @@ class Box {
     )
 
 
+def test_delegate_read_requires_an_unshadowed_constructor(tmp_path: Path) -> None:
+    path = tmp_path / "Case.kt"
+    path.write_text(
+        _DELEGATE
+        + """\
+class Alt {
+    operator fun getValue(ref: Any?, property: KProperty<*>) = "alt"
+}
+class Plain {
+    val label by D()
+    fun read() = label
+}
+class Parameter(D: () -> Alt) {
+    val label by D()
+    fun read() = label
+}
+class Member {
+    val D = { Alt() }
+    val label by D()
+    fun read() = label
+}
+"""
+    )
+    graph = parse_file(str(path), strict=True)
+    readers = {"Case:Plain.read", "Case:Parameter.read", "Case:Member.read"}
+    assert readers <= graph.nodes.keys()
+    assert not any(e.kind == EdgeKind.CALLS and e.source_id in readers for e in graph.edges)
+    reads = [e for e in graph.edges if e.kind == EdgeKind.REFERENCES]
+    assert [(e.source_id, e.target_id) for e in reads] == [("Case:Plain.read", "Case:D.getValue")]
+    assert reads[0].confidence == EdgeConfidence.UNCERTAIN
+    assert reads[0].location == SourceLocation(str(path), 12, 12, 17, 22)
+
+
 def test_read_respects_property_scope_and_syntax(tmp_path: Path) -> None:
     (tmp_path / "Delegate.kt").write_text("package provider\n" + _DELEGATE)
     (tmp_path / "Use.kt").write_text("""\
