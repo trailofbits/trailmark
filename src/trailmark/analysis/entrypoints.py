@@ -26,6 +26,7 @@ from typing import Any
 
 from trailmark._path_glob import compile_path_glob
 from trailmark._paths import lower_suffix
+from trailmark.analysis._contract_hooks import record_contract_hooks
 from trailmark.analysis._csharp_initializers import record_csharp_initializers
 from trailmark.analysis._ecmascript_routes import record_ecmascript_entrypoints
 from trailmark.analysis._entrypoint_declarations import HTTP_EXPORT_NAMES, DeclarationCache
@@ -340,6 +341,7 @@ def _detect_framework_entrypoints(
     if extensions & SCRIPT_HOOK_SUFFIXES:
         record_script_hooks(graph, cache.declarations)
     _annotate_overridden_solidity_entrypoints(graph, result)
+    record_contract_hooks(graph)
     _record_python_decorators(graph, cache)
     return result
 

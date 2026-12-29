@@ -656,6 +656,48 @@ Solidity detection uses parser metadata instead of matching signatures:
 `attack_surface()` includes any parser attributes attached to an entrypoint's
 node, not just Solidity's.
 
+For `contract C { uint public counter; }`, `entrypoint_candidates("C.counter")`
+returns `solidity.getter` evidence on the existing state variable. The
+[compiler generates the getter](https://docs.soliditylang.org/en/v0.9.0/contracts.html#getter-functions).
+Trailmark records the `public` token and leaves `getter_abi` and
+`runtime_activation` unresolved. It adds no method, call, storage access
+or entrypoint tag. Public constants, immutables and transient variables
+have no [persistent storage node](languages.md#solidity-persistent-state).
+Use `entrypoint_candidates()` without a name to find their unresolved
+records. Each includes the qualified symbol and the declaring contract
+or library in `source_id`.
+
+The rule checks types declared in the same file. It follows array elements
+and mapping values. A struct getter omits array and mapping fields and
+needs at least one returnable member. A nested struct returned as a tuple
+must be acyclic and contain no mappings. Imported types, inherited type
+lookup and full ABI construction remain outside this check.
+[Solidity 0.8](https://docs.soliditylang.org/en/v0.8.30/layout-of-source-files.html#abi-coder-pragma)
+defaults to ABI coder v2. Trailmark skips tuple returns with an explicit
+v1 pragma or a pre-0.8 version reference without an explicit v2 choice.
+Legacy settings leave `compiler_version` unresolved.
+[Solidity 0.9](https://docs.soliditylang.org/en/v0.9.0/090-breaking-changes.html)
+removed ABI coder v1 and the experimental v2 pragma.
+
+### Sui Move
+
+The `sui.init` rule records a candidate at a private module initializer
+such as `fun init(ctx: &mut TxContext) {}`. Sui can invoke it during
+[initial package publication](https://move-book.com/programmability/module-initializer/).
+Package upgrades do not trigger it. The source function gains no entrypoint
+tag or synthetic caller. Existing Move `public` and `entry` tags are unchanged.
+
+The initializer needs a unique body, no type parameters or return values,
+and a final mutable or immutable reference to `sui::tx_context::TxContext`.
+Trailmark checks explicit imports and aliases, the framework address `0x2`
+and the implicit imports in Sui Move 2024. A local type can shadow the
+implicit name. An optional first parameter must be the module's own
+[one-time witness](https://move-book.com/programmability/one-time-witness/)
+passed by value. Test-only declarations, macros and native signatures are
+excluded. The evidence leaves `move_dialect`, `module_publication` and
+`runtime_activation` unresolved. Trailmark does not evaluate package
+manifests, named addresses, bytecode verification or deployment history.
+
 ## `.trailmark/entrypoints.toml`
 
 Use this file for anything the heuristics miss or misclassify. Each

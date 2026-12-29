@@ -69,6 +69,7 @@ def record_native_initializers(graph: CodeGraph, unit: CodeUnit) -> None:
 def discover_entrypoint_candidates(graph: CodeGraph) -> None:
     """Collect references and file bodies; candidates do not become entrypoint tags."""
     from trailmark.analysis._callable_references import discover_callable_references
+    from trailmark.analysis._contract_hooks import record_contract_hooks
     from trailmark.analysis._pyramid_includes import discover_pyramid_includes
     from trailmark.analysis._reference_literals import scan_reference_literals
 
@@ -87,6 +88,7 @@ def discover_entrypoint_candidates(graph: CodeGraph) -> None:
             )
     discover_callable_references(graph)
     discover_pyramid_includes(graph)
+    record_contract_hooks(graph)
     index = _ReferenceIndex(graph)
     # Hashing every edge is needed only once a declarative literal resolves.
     edges: set[CodeEdge] | None = None

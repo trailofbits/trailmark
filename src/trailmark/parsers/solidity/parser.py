@@ -216,11 +216,14 @@ def _visit_contract_body(
     graph: CodeGraph,
 ) -> None:
     """Walk the body of a contract, interface, or library."""
+    from trailmark.parsers.solidity._getters import collect_getters
+
     body = node.child_by_field_name("body")
     if body is None:
         return
     states = extract_state_variables(body, file_path, contract_id, graph)
     storage_types = collect_storage_types(body)
+    collect_getters(body, graph.nodes[contract_id], states, storage_types, graph)
     for child in body.children:
         if child.type in _FUNCTION_TYPES:
             _extract_function(
