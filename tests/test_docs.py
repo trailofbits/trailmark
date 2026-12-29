@@ -1861,7 +1861,6 @@ def test_cpp_identity_and_preprocessing_contracts() -> None:
         "at most 64 recovery profile parses",
         "calls stay uncertain after directory linking",
         "Java record declarations are currently skipped",
-        "Swift class inheritance and protocol-conformance edges are not extracted",
     ):
         assert text in guide
     assert (
@@ -1869,6 +1868,22 @@ def test_cpp_identity_and_preprocessing_contracts() -> None:
     )
     assert "bindings[*].conditional_guards" in _flat("docs/python-api.md")
     assert "preprocessor conditions around C, C++, and Objective-C calls" in _flat("README.md")
+
+
+def test_kotlin_swift_dart_type_hierarchy_contract() -> None:
+    guide = _flat("docs/parser-coverage.md")
+    for text in (
+        "Kotlin, Swift and Dart type hierarchies",
+        "unique inspected declarations with `inferred` confidence",
+        "`Route inherits Base` and `Route implements Port`",
+        "refining a protocol uses `inherits`",
+        "current package and explicit imports",
+        "preserves the original type's location",
+        "heuristic for a module",
+        "plain relative imports, including prefixes",
+        "Missing, ambiguous or inaccessible targets can leave no edge",
+    ):
+        assert text in guide
 
 
 def test_dart_constructor_resolution_contract() -> None:
