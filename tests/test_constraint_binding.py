@@ -354,6 +354,67 @@ def test_whole_call_arity_gates_python_binding(tmp_path: Path, arguments: str) -
     assert "parameter_binding_unknown" in summary["gaps"]
 
 
+@pytest.mark.parametrize("separator", ["", ", /"])
+@pytest.mark.parametrize("decorated", [False, True])
+def test_decorator_requires_mapping_even_for_positional_only_parameters(
+    tmp_path: Path, separator: str, decorated: bool
+) -> None:
+    decorator = "@swap\n" if decorated else ""
+    source = (
+        "def swap(f): return lambda a, b: f(b, a)\n"
+        f"{decorator}def target(left, right{separator}): return left\n"
+        "def caller(): return target(9, 11)\n"
+    )
+    engine, target, site = _claimed(tmp_path, "python", "py", source)
+    assert site.caller_id == "app:caller"
+    assert [arg.expression for arg in site.arguments] == ["9", "11"]
+    engine.annotate_constraint(
+        site.caller_id,
+        site.id,
+        ConstraintPredicate(ArgumentRef(1), "equals", (ConstraintLiteral("integer", 11),)),
+        semantics="python:reviewed-values",
+        evidence=(ConstraintEvidence(site.arguments[1].location, site.source_sha256),),
+        reviewed=True,
+    )
+    for parameter, direct, swapped in ((0, 9, 11), (1, 11, 9)):
+        assumptions = _assumptions(target)
+        if decorated:
+            identity = f"identity_parameter_value:{site.id}:{parameter}"
+            unmapped = engine.constraint_summary(
+                target.id, parameter, assumptions=(*assumptions, identity)
+            )
+            assert unmapped["status"] == "unknown"
+            assert "parameter_binding_unknown" in unmapped["gaps"]
+            assumptions += (f"argument_mapping:{site.id}:{parameter}={1 - parameter}",)
+        summary = engine.constraint_summary(target.id, parameter, assumptions=assumptions)
+        assert summary["status"] == "conditional"
+        assert summary["gaps"] == ()
+        assert summary["predicate"]["subject"]["parameter"] == parameter
+        assert summary["predicate"]["values"][0]["value"] == (swapped if decorated else direct)
+    profile = engine._store._graph.parameter_bindings[target.id]
+    mode = "positional_only" if separator else "positional_or_keyword"
+    assert [slot.kind for slot in profile] == ["unknown" if decorated else mode] * 2
+
+
+def test_decorated_positional_separator_preserves_variadic_gaps(tmp_path: Path) -> None:
+    source = (
+        "def wrap(f): return f\n"
+        "@wrap\ndef target(first, /, *others, **labels): pass\n"
+        "def caller(): target(9, 11, x=13)\n"
+    )
+    engine, target, site = _claimed(tmp_path, "python", "py", source)
+    for parameter in (1, 2):
+        mapping = f"argument_mapping:{site.id}:{parameter}=0"
+        summary = engine.constraint_summary(
+            target.id, parameter, assumptions=("complete_callers", mapping)
+        )
+        assert summary["status"] == "unknown"
+        assert "parameter_binding_unknown" in summary["gaps"]
+    slots = engine._store._graph.parameter_bindings[target.id]
+    assert [s.kind for s in slots] == ["unknown", "var_positional", "var_keyword"]
+    assert not any(s.value_preserving for s in slots)
+
+
 def test_supplied_slot_can_bind_when_a_later_typescript_parameter_defaults(tmp_path: Path) -> None:
     source = "function target(kept: number, other: number = 11) {} function caller() { target(9); }"
     engine, target, _ = _claimed(tmp_path, "typescript", "ts", source)

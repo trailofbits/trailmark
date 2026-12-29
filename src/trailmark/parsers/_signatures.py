@@ -91,7 +91,6 @@ def _keyword_signature(
         return None
     slots = []
     keyword_only = False
-    decorated = node.parent is not None and node.parent.type == "decorated_definition"
     for parameter in parameters.named_children:
         if parameter.type == "positional_separator":
             slots = [replace(slot, kind="positional_only") for slot in slots]
@@ -103,14 +102,15 @@ def _keyword_signature(
             slot := _parameter_binding(parameter, unit, data, language, keyword_only=keyword_only)
         ) is not None:
             keyword_only = keyword_only or slot.kind == "var_positional"
-            slots.append(_decorated_binding(slot) if decorated else slot)
+            slots.append(slot)
         else:
             return None
-    return (
-        tuple(slots)
-        if tuple(slot.name for slot in slots) == tuple(slot.name for slot in unit.parameters)
-        else None
-    )
+    if tuple(slot.name for slot in slots) != tuple(slot.name for slot in unit.parameters):
+        return None
+    if node.parent is not None and node.parent.type == "decorated_definition":
+        # The separator describes the original function. Its decorator can reorder arguments.
+        return tuple(_decorated_binding(slot) for slot in slots)
+    return tuple(slots)
 
 
 def _c_parameters(node: Node) -> Node | None:
