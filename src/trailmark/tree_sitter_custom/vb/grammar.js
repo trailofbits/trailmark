@@ -189,9 +189,13 @@ module.exports = grammar({
     // Implements clause (for classes or structures implementing interfaces)
     implements_clause: $ => seq(kw('Implements'), commaSep1($.type)),
 
+    // Match the full keyword at identifier precedence. A longer name like
+    // "offset" begins a value parameter or argument even next to '('.
+    _of: $ => token(ci('Of')),
+
     // Generic type parameter definitions: e.g., (Of T As {Constraint})
     type_parameters: $ => seq(
-      '(', kw('Of'),
+      '(', $._of,
       commaSep1($.type_parameter), ')'
     ),
     type_parameter: $ => seq(
@@ -305,7 +309,7 @@ module.exports = grammar({
       kw('Char'), kw('String'),
       kw('Object'), kw('Date')
     )),
-    type_argument_list: $ => seq('(', kw('Of'), commaSep1($.type), ')'),
+    type_argument_list: $ => seq('(', $._of, commaSep1($.type), ')'),
 
     // Method (Sub/Function) declaration inside a class/module or as a procedure in a module
     method_declaration: $ => seq(
@@ -408,7 +412,7 @@ module.exports = grammar({
     ),
 
     // Parameter list for methods/delegates (Parentheses with comma-separated parameters)
-    parameter_list: $ => seq('(', optional(commaSep($.parameter)), ')'),
+    parameter_list: $ => parenList($, $.parameter),
     // parameter: $ => seq(
     //   optional(choice(kw('ByVal'), kw('ByRef'), kw('ParamArray'))),
     //   field('name', $.identifier),
@@ -463,8 +467,10 @@ module.exports = grammar({
       commaSep1(seq(
         field('name', $.identifier),
         optional($.array_bounds),
-        optional($.as_clause),
-        optional(seq('=', field('initializer', $.expression)))
+        choice(
+          seq(kw('As'), field('initializer', $.new_expression)),
+          seq(optional($.as_clause), optional(seq('=', field('initializer', $.expression))))
+        )
       )),
       $._terminator
     ),
@@ -748,14 +754,11 @@ module.exports = grammar({
     
     invocation: $ => prec.left(1, seq(
       field('target', choice($.member_access, $.identifier)),
+      optional($.type_argument_list),
       field('arguments', $.argument_list)
     )),
 
-    argument_list: $ => seq(
-      '(',
-      optional(commaSep($.argument)),
-      ')'
-    ),
+    argument_list: $ => parenList($, $.argument),
     argument: $ => choice(
       $.expression,
       seq(field('name', $.identifier), ':', '=', $.expression)  // named argument (Name:=Expr)
@@ -789,7 +792,8 @@ module.exports = grammar({
     //   optional($.object_initializers)
     // ),
     new_expression: $ => seq(
-      kw('New'),
+      // After As, a longer identifier such as Newton names a type.
+      token(ci('New')),
       field('type', alias($._constructed_type, $.type)),
       optional($.argument_list),
       optional(choice(
@@ -959,6 +963,16 @@ module.exports = grammar({
     _terminator: $ => choice($._newline, ':')
   }
 });
+
+// Implicit continuation inside a parameter or argument list does not
+// consume the statement terminator after the closing parenthesis.
+function parenList($, item) {
+  return seq(
+    '(', optional($._newline),
+    optional(seq(item, repeat(seq(',', optional($._newline), item)), optional($._newline))),
+    ')'
+  );
+}
 
 // Helper: comma-separated list (zero or more)
 function commaSep(rule) {

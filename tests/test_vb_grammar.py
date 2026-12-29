@@ -68,6 +68,88 @@ def test_generic_parameters_and_new_arguments_keep_exact_sites(tmp_path: Path) -
     assert call.location is not None and call.location.start_line == 5
 
 
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("declaration", ["As New", "As Box = New"])
+def test_local_constructions_keep_each_site_and_nested_argument(
+    tmp_path: Path, declaration: str
+) -> None:
+    path = tmp_path / "sample.vb"
+    path.write_text(
+        "Class Box\n Sub New(Optional n As Integer = 0)\n End Sub\nEnd Class\n"
+        "Module App\n Sub Main()\n"
+        f"  Dim first {declaration} Box\n"
+        f"  Dim second {declaration} Box()\n"
+        f"  Dim third {declaration} Box(Value())\n"
+        " End Sub\n Function Value() As Integer\n Return 7\n End Function\nEnd Module\n"
+    )
+    graph = parse_file(str(path), "vb")
+    assert not graph.parse_diagnostics
+    sites = QueryEngine.from_graph(graph).call_sites("sample:App.Main")
+    assert [
+        (s["syntax"], s["location"]["start_line"], [a["expression"] for a in s["arguments"]])
+        for s in sites
+    ] == [
+        ("New Box", 7, []),
+        ("New Box()", 8, []),
+        ("New Box(Value())", 9, ["Value()"]),
+        ("Value()", 9, []),
+    ]
+    assert [s["bindings"] for s in sites] == [
+        [{"target_id": "sample:Box.New", "confidence": "inferred"}],
+    ] * 3 + [[{"target_id": "sample:App.Value", "confidence": "inferred"}]]
+
+
+@pytest.mark.mutation_fast
+def test_new_prefix_in_local_type_does_not_invent_construction(tmp_path: Path) -> None:
+    path = tmp_path / "sample.vb"
+    path.write_text(
+        "Class Thing\n Sub New()\n End Sub\nEnd Class\n"
+        "Class NewThing\n Sub New()\n End Sub\nEnd Class\n"
+        "Module App\n Sub Main()\n"
+        "  Dim plain As NewThing\n  Dim items As NewThing()\n"
+        "  Dim actual As New NewThing()\n End Sub\nEnd Module\n"
+    )
+    graph = parse_file(str(path), "vb")
+    assert not graph.parse_diagnostics
+    sites = QueryEngine.from_graph(graph).call_sites("sample:App.Main")
+    assert [s["syntax"] for s in sites] == ["New NewThing()"]
+    assert sites[0]["bindings"] == [{"target_id": "sample:NewThing.New", "confidence": "inferred"}]
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("wrap", ["", "\n  "])
+def test_generic_calls_keep_of_prefix_names_and_only_value_arguments(
+    tmp_path: Path, wrap: str
+) -> None:
+    path = tmp_path / "sample.vb"
+    call = f"App.Pick(Of Integer)({wrap}offset, {wrap}Pick(oF Integer)(offset, 2){wrap})"
+    path.write_text(
+        "Module App\n"
+        " Function Pick(Of T)(first As T, second As T) As T\n Return first\n End Function\n"
+        f" Function Read({wrap}offset As Integer, {wrap}other As Integer{wrap}) As Integer\n"
+        f"  Return {call}\n End Function\n"
+        " Sub NextCall(offset As Integer)\n  Read(offset, 4)\n End Sub\nEnd Module\n"
+    )
+    graph = parse_file(str(path), "vb")
+    assert not graph.parse_diagnostics
+    assert [p.name for p in graph.nodes["sample:App.Read"].parameters] == ["offset", "other"]
+    engine = QueryEngine.from_graph(graph)
+    sites = engine.call_sites("sample:App.Read")
+    assert [s["syntax"] for s in sites] == [call, "Pick(oF Integer)(offset, 2)"]
+    outer, inner = sites
+    assert [a["expression"] for a in outer["arguments"]] == ["offset", inner["syntax"]]
+    assert [a["expression"] for a in inner["arguments"]] == ["offset", "2"]
+    assert (
+        outer["bindings"]
+        == inner["bindings"]
+        == [{"target_id": "sample:App.Pick", "confidence": "inferred"}]
+    )
+    (following,) = engine.call_sites("sample:App.NextCall")
+    assert following["syntax"] == "Read(offset, 4)"
+    assert [a["expression"] for a in following["arguments"]] == ["offset", "4"]
+    assert following["bindings"] == [{"target_id": "sample:App.Read", "confidence": "inferred"}]
+
+
 def test_local_arrays_static_primitive_calls_and_colon_calls_keep_main_body(tmp_path: Path) -> None:
     path = tmp_path / "sample.vb"
     path.write_text(

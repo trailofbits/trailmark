@@ -615,12 +615,17 @@ Constructor sites retain their arguments. When an unrelated declaration is
 damaged, intact ordinary methods can retain bare same-container links.
 Recovery does not infer qualified, conditional or ambiguous targets.
 
+Local declarations such as `Dim x As New Box(Value())` retain both the
+constructor and the call to `Value`. In `Read(Of Integer)(offset)`, only
+`offset` is a value argument. Parameter and argument lists can break after
+the opening parenthesis, after a comma or before the closing parenthesis.
+
 Explicit Main methods are CLI entrypoints when they belong to a Module or are
 Shared, accept no parameters or one String() parameter, and return nothing or
 Integer. Instance Main methods are excluded, including lowercase `main`.
-Generated application-framework entrypoints require overrides. The packaged
-grammar has gaps, including generic method syntax; syntax errors produce an
-incomplete-graph warning even for some valid VB.NET programs.
+Generated application-framework entrypoints require overrides. The grammar
+can still report syntax errors on valid VB.NET programs. Check the
+incomplete-graph warning before relying on recovered calls.
 
 ## Schema frontends and FunC/Sway declarations
 
