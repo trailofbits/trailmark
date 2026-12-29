@@ -1042,8 +1042,15 @@ binding profile.
 Trailmark records each written `implements` clause at the interface's
 source location. An unavailable interface can leave an unresolved target.
 Generated accessors, fields, constructors and methods have no source nodes.
-Calls that could select an implicit constructor or accessor can remain
-proxies. A record declared inside a nested block has an `@line_column`
+An explicit accessor named `equals()` has zero arguments. It remains
+distinct from the generated `equals(Object)` method. Calls that could
+select an implicit constructor or accessor can remain proxies.
+
+For a top-level record constructor or an interface named by a record,
+Trailmark checks single-type imports, then the current package, then
+visible types from wildcard imports. A wildcard import must yield one
+accessible declaration among the inspected files. Trailmark does not
+search the classpath. A record declared inside a nested block has an `@line_column`
 suffix so separate blocks can use the same name. Competing constructors
 remain unresolved.
 

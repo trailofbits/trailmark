@@ -43,7 +43,7 @@ from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._jvm import explicit_imports, java_bases
 from trailmark.parsers._nesting import bounded_nesting
 from trailmark.parsers._walk import walk_owned
-from trailmark.parsers.java._records import guard_implicit_methods, guard_record_scope
+from trailmark.parsers.java._records import RecordScope, guard_implicit_methods
 from trailmark.parsers.java._resources import JavaCalls
 
 _BRANCH_NODE_TYPES = frozenset(
@@ -94,7 +94,7 @@ class JavaParser:
         calls = JavaCalls()
         graph = self._parse_file(calls, file_path)
         calls.link(graph)
-        _bind_constructors(graph)
+        _bind_constructors(graph, calls)
         return graph
 
     @binding_scope
@@ -118,7 +118,7 @@ class JavaParser:
 
         def link(graph: CodeGraph) -> None:
             calls.link(graph)
-            _bind_constructors(graph)
+            _bind_constructors(graph, calls)
 
         return parse_directory(
             partial(self._parse_file, calls),
@@ -724,7 +724,7 @@ def _servlet_namespace(node: Node) -> str | None:
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
-def _bind_constructors(graph: CodeGraph) -> None:
+def _bind_constructors(graph: CodeGraph, calls: JavaCalls) -> None:
     _bind_anonymous_bases(graph)
     _bind_anonymous_calls(graph)
     owners = {e.target_id: e.source_id for e in graph.edges if e.kind == EdgeKind.CONTAINS}
@@ -744,9 +744,12 @@ def _bind_constructors(graph: CodeGraph) -> None:
         if len(targets) == 1 and graph.nodes[targets[0]].parameters != owner.parameters:
             # A lone convenience constructor still competes with an implicit canonical one.
             del constructors[type_id]
-    graph.edges[:] = [_constructor_edge(e, owners, bases, types, constructors) for e in graph.edges]
-    if records:
-        guard_record_scope(graph, owners, records)
+    scope = RecordScope(graph, owners, records, calls.java_types) if records else None
+    for i, edge in enumerate(graph.edges):
+        if scope and edge.kind == EdgeKind.IMPLEMENTS:
+            graph.edges[i] = scope.interface_edge(edge)
+        elif edge.kind == EdgeKind.CALLS:
+            graph.edges[i] = _constructor_edge(edge, owners, bases, types, constructors, scope)
 
 
 def _bind_anonymous_bases(graph: CodeGraph) -> None:
@@ -939,12 +942,15 @@ def _constructor_edge(
     bases: dict[str, str],
     types: dict[str, list[str]],
     constructors: dict[str, list[str]],
+    scope: RecordScope | None,
 ) -> CodeEdge:
     name = dict(edge.attributes).get("constructor_type")
     if not isinstance(name, str):
         return edge
     owner = owners.get(edge.source_id, "")
     candidates = _constructor_types(name, owner, bases, types)
+    if scope and name not in {"this", "super"}:
+        candidates = scope.constructor_types(edge, name, candidates)
     targets = constructors.get(candidates[0], []) if len(candidates) == 1 else []
     if len(targets) == 1:
         return replace(

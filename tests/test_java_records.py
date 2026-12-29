@@ -274,6 +274,30 @@ def test_accessor_never_falls_through_to_an_outer_method(tmp_path: Path, *, expl
     assert QueryEngine.from_graph(graph).callers_of("App:Outer.value") == []
 
 
+@pytest.mark.parametrize("explicit", [False, True])
+def test_equals_accessor_is_distinct_from_generated_equality(
+    tmp_path: Path, *, explicit: bool
+) -> None:
+    (tmp_path / "R.java").write_text(
+        "record R(int equals) {\n"
+        + ("    public int equals() { return equals; }\n" if explicit else "")
+        + "    int read() { return equals(); }\n"
+        "    boolean same(Object other) { return equals(other); }\n"
+        "}\n"
+    )
+    graph = parse_directory(str(tmp_path), "java", strict=True)
+    (read,) = _calls(graph, "R:R.read")
+    (same,) = _calls(graph, "R:R.same")
+    assert graph.nodes[same].kind == NodeKind.PROXY
+    if explicit:
+        assert read == "R:R.equals"
+        assert graph.nodes[read].parameters == ()
+        assert graph.nodes[read].return_type == TypeRef("int")
+    else:
+        assert "R:R.equals" not in graph.nodes
+        assert graph.nodes[read].kind == NodeKind.PROXY
+
+
 def test_implicit_methods_are_distinct_from_declared_overloads(tmp_path: Path) -> None:
     graph = _parse(
         tmp_path,
@@ -405,6 +429,104 @@ def test_import_selects_only_a_visible_record_and_interface(tmp_path: Path) -> N
             assert base.target_id == "Use:Marker" and base.target_id not in graph.nodes
             assert graph.nodes[call.target_id].kind == NodeKind.PROXY
             assert call.confidence == EdgeConfidence.UNCERTAIN
+
+
+@pytest.mark.parametrize(
+    ("imports", "expected"),
+    [
+        ("import model.Point;", "model"),
+        ("import model.*;", "model"),
+        ("import model.*; import util.*;", "model"),
+        ("import model.*; import other.*;", None),
+        ("import other.*; import model.Point;", "model"),
+        ("import model.*; import other.Point;", "other"),
+        ("import model.*; import unavailable.Point;", None),
+        ("import util.*;", None),
+        ("", None),
+    ],
+)
+def test_record_constructor_uses_only_visible_packages(
+    tmp_path: Path, imports: str, expected: str | None
+) -> None:
+    for package in ("model", "other", "util"):
+        folder = tmp_path / package
+        folder.mkdir()
+        visibility = "" if package == "util" else "public "
+        (folder / "Point.java").write_text(
+            f"package {package}; {visibility}record Point(int x) {{ public Point {{}} }}"
+        )
+    (tmp_path / "Main.java").write_text(
+        f"package app; {imports} class Main {{ void run() {{ new Point(1); }} }}"
+    )
+    q = QueryEngine.from_directory(str(tmp_path), "java", strict=True)
+    (site,) = q.call_sites("Main:Main.run")
+    (binding,) = site["bindings"]
+    if expected:
+        assert binding == {"target_id": f"{expected}.Point:Point.Point", "confidence": "inferred"}
+    else:
+        assert binding["confidence"] == "uncertain"
+        assert binding["target_id"].startswith("proxy.unresolved:")
+
+
+def test_wildcard_record_import_yields_to_current_package_and_single_import(tmp_path: Path) -> None:
+    for package in ("app", "model"):
+        (tmp_path / package).mkdir()
+        (tmp_path / package / "Point.java").write_text(
+            f"package {package}; public record Point(int x) {{ public Point {{}} }}"
+        )
+    for name, imported in (("Wild", "*"), ("Single", "Point")):
+        (tmp_path / f"{name}.java").write_text(
+            f"package app; import model.{imported}; "
+            f"class {name} {{ void run() {{ new Point(1); }} }}"
+        )
+    graph = parse_directory(str(tmp_path), "java", strict=True)
+    assert _calls(graph, "Wild:Wild.run") == ["app.Point:Point.Point"]
+    assert _calls(graph, "Single:Single.run") == ["model.Point:Point.Point"]
+
+
+def test_distant_block_record_cannot_hide_an_imported_record(tmp_path: Path) -> None:
+    (tmp_path / "Point.java").write_text(
+        "package model; public record Point(int x) { public Point {} }"
+    )
+    (tmp_path / "Main.java").write_text(
+        "package app; import model.*; class Main { void run() { new Point(1); } }"
+    )
+    (tmp_path / "Other.java").write_text(
+        "package app; class Other { void work() { record Point(int x) { Point {} } } }"
+    )
+    graph = parse_directory(str(tmp_path), "java", strict=True)
+    assert _calls(graph, "Main:Main.run") == ["Point:Point.Point"]
+
+
+def test_conflicting_wildcard_package_cannot_select_another_record(tmp_path: Path) -> None:
+    for folder, package in (("first", "model"), ("second", "model"), ("other", "other")):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "Point.java").write_text(
+            f"package {package}; public record Point(int x) {{ public Point {{}} }}"
+        )
+    (tmp_path / "Main.java").write_text(
+        "import model.*; import other.*; class Main { void run() { new Point(1); } }"
+    )
+    graph = parse_directory(str(tmp_path), "java", strict=True)
+    (target,) = _calls(graph, "Main:Main.run")
+    assert graph.nodes[target].kind == NodeKind.PROXY
+
+
+def test_wildcard_import_distinguishes_record_interfaces_from_namesakes(tmp_path: Path) -> None:
+    for package in ("model", "other"):
+        folder = tmp_path / package
+        folder.mkdir()
+        (folder / "Mark.java").write_text(f"package {package}; public interface Mark {{}}")
+    (tmp_path / "Used.java").write_text(
+        "package app; import model.*; record Used() implements Mark {}"
+    )
+    (tmp_path / "Ambiguous.java").write_text(
+        "package app; import model.*; import other.*; record Ambiguous() implements Mark {}"
+    )
+    graph = parse_directory(str(tmp_path), "java", strict=True)
+    bases = {e.source_id: e.target_id for e in graph.edges if e.kind == EdgeKind.IMPLEMENTS}
+    assert bases == {"Used:Used": "model.Mark:Mark", "Ambiguous:Ambiguous": "Ambiguous:Mark"}
+    assert bases["Ambiguous:Ambiguous"] not in graph.nodes
 
 
 def test_local_record_constructor_stops_at_the_end_of_its_block(tmp_path: Path) -> None:

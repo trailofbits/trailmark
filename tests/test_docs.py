@@ -2344,6 +2344,8 @@ def test_java_record_contract() -> None:
         "Varargs retain their array type and have no binding profile",
         "each written `implements` clause",
         "Generated accessors, fields, constructors and methods have no source nodes",
+        "An explicit accessor named `equals()` has zero arguments",
+        "A wildcard import must yield one accessible declaration",
         "separate blocks can use the same name",
         "the record needs an accessible zero-argument constructor",
     ):
