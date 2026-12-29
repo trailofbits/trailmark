@@ -15,7 +15,14 @@ from tree_sitter_language_pack import get_language
 
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
-from trailmark.models.nodes import BranchInfo, CodeUnit, NodeKind, Parameter, TypeRef
+from trailmark.models.nodes import (
+    BranchInfo,
+    CodeUnit,
+    NodeKind,
+    Parameter,
+    SourceLocation,
+    TypeRef,
+)
 from trailmark.parsers._common import (
     add_contains_edge,
     add_module_node,
@@ -67,6 +74,16 @@ class ZigParser:
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
         return parse_directory(self.parse_file, "zig", dir_path, (".zig",))
+
+
+def function_location(decl: Node, path: str) -> SourceLocation:
+    """Keep the original Zig grammar's declaration span, which excludes pub."""
+    location = make_location(decl, path)
+    children = decl.children
+    if len(children) > 1 and children[0].type == "pub":
+        start = children[1].start_point
+        return dataclasses.replace(location, start_line=start.row + 1, start_col=start.column)
+    return location
 
 
 class _Extractor:
@@ -193,18 +210,11 @@ class _Extractor:
             ("zig_extern", any(n.type == "extern" for n in decl.children)),
             ("variadic", any(p.name == "..." for p in parameters)),
         )
-        location = make_location(decl, self.path)
-        if decl.children[0].type == "pub":
-            # The original grammar kept pub outside the declaration span.
-            start = decl.children[1].start_point
-            location = dataclasses.replace(
-                location, start_line=start.row + 1, start_col=start.column
-            )
         self.graph.nodes[ident] = CodeUnit(
             id=ident,
             name=name,
             kind=NodeKind.FUNCTION if owner == self.module else NodeKind.METHOD,
-            location=location,
+            location=function_location(decl, self.path),
             parameters=tuple(parameters),
             return_type=TypeRef(node_text(result)) if result is not None else None,
             cyclomatic_complexity=compute_complexity(branches) if body else None,
