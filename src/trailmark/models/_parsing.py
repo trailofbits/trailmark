@@ -94,6 +94,7 @@ class ParseState:
     c_headers: dict[str, CHeaderFacts] = field(default_factory=dict)
     objc_visibility: dict[str, ObjCVisibility] = field(default_factory=dict)
     swift_implicit_initializers: set[str] = field(default_factory=set)
+    go_shadowed_types: set[tuple[str, str, str]] = field(default_factory=set)
 
     def stage(self, edge: CodeEdge, reference: PendingReference) -> CodeEdge:
         key = str(next(_REFERENCE_IDS))
@@ -114,6 +115,7 @@ class ParseState:
         self.c_headers.update(other.c_headers)
         self.objc_visibility.update(other.objc_visibility)
         self.swift_implicit_initializers.update(other.swift_implicit_initializers)
+        self.go_shadowed_types.update(other.go_shadowed_types)
 
     def clear_references(self) -> None:
         self.references.clear()

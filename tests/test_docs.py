@@ -618,6 +618,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/constraints.md", "Each candidate includes its current call-site `id`"),
     ("docs/constraints.md", "validation also applies to orphaned records"),
     ("docs/constraints.md", "Schema and provenance validation"),
+    ("docs/constraints.md", "`type int float32` can cause an integer argument to round."),
     ("docs/constraints.md", "unsatisfiable_incoming_constraint"),
     ("docs/constraints.md", "semantic contradictions such as `length == 35`"),
     ("docs/constraints.md", "Every feasible incoming alternative must agree"),

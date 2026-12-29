@@ -34,6 +34,7 @@ from trailmark.parsers._common import (
 )
 from trailmark.parsers._declarations import add_callable, add_type, callable_scope
 from trailmark.parsers._evidence import collect_source_evidence
+from trailmark.parsers._go_types import record_package_types, restrict_go_values
 from trailmark.parsers._walk import walk_owned
 
 _BRANCH_NODE_TYPES = frozenset(
@@ -99,9 +100,11 @@ class GoParser:
             _visit_module(tree.root_node, file_path, module_id, graph)
         package = next(
             (
-                node_text(c).removeprefix("package").strip()
-                for c in tree.root_node.named_children
-                if c.type == "package_clause"
+                node_text(name)
+                for clause in tree.root_node.named_children
+                if clause.type == "package_clause"
+                for name in clause.named_children
+                if name.type == "package_identifier"
             ),
             "",
         )
@@ -111,6 +114,8 @@ class GoParser:
             )
         _link_receiver_owners(graph)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
+        record_package_types(graph, tree.root_node, file_path, package)
+        restrict_go_values(graph)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
@@ -188,6 +193,7 @@ def _link_receiver_owners(graph: CodeGraph) -> None:
 
 
 def _link_go_calls(graph: CodeGraph) -> None:
+    restrict_go_values(graph)
     _link_receiver_owners(graph)
     link_cross_file_calls(graph)
 
