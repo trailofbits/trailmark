@@ -181,6 +181,13 @@ class VisualBasicParser:
                 name_node = node.child_by_field_name("name")
                 declarations.append((node, owner, _name(name_node) if name_node else "New", None))
                 return
+            if node.type == "operator_declaration":
+                symbol = node.child_by_field_name("name")
+                # Recovery can split an invalid AndAlso into the valid And and an error.
+                if symbol and not symbol.has_error and not any(c.is_error for c in node.children):
+                    # Keep CType(...) syntax separate from the conversion declaration.
+                    declarations.append((node, owner, f"Operator {_name(symbol)}", None))
+                return
             if node.type == "field_declaration":
                 for item in walk_owned(node):
                     if item.type == "variable_declarator":

@@ -415,6 +415,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/parser-coverage.md", "Interface default-method dispatch is not resolved"),
     ("docs/languages.md", 'edge_kinds=("calls", "corresponds_to")'),
     ("docs/languages.md", "longer than 63 characters"),
+    ("docs/languages.md", "`sample:Box.Operator CType` owns the explicit calls"),
     ("docs/graph-model.md", "formal signature &rarr; implementation"),
     ("docs/parser-coverage.md", "VB.NET uses a bundled grammar with source-preserving corrections"),
     ("docs/installation.md", "VB.NET also uses a bundled grammar"),
