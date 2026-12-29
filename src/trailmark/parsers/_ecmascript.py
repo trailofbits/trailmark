@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from dataclasses import replace
+from itertools import chain
 
 from tree_sitter import Node
 
@@ -28,6 +29,7 @@ from trailmark.parsers._common import (
     _collect_throw_type,
     _extract_condition_text,
     add_contains_edge,
+    compute_complexity,
     extract_call_name,
     link_cross_file_calls,
     make_location,
@@ -41,6 +43,21 @@ from trailmark.parsers._walk import owned_syntax
 CLASSES = frozenset({"class_declaration", "abstract_class_declaration", "class"})
 NAMESPACES = frozenset({"internal_module", "module"})
 CALL_SITES = frozenset({"call_expression", "new_expression"})
+_FIELDS = frozenset({"field_definition", "public_field_definition"})
+_OUTER_EXPRESSIONS = frozenset({"class_heritage", "computed_property_name"})
+_BRANCHES = frozenset(
+    {
+        "if_statement",
+        "for_statement",
+        "for_in_statement",
+        "while_statement",
+        "do_statement",
+        "switch_case",
+        "catch_clause",
+        "ternary_expression",
+    }
+)
+_MAX_NESTING = 48
 
 
 def link_ecmascript_calls(graph: CodeGraph) -> None:
@@ -112,44 +129,114 @@ def body_info(
     body: Node | None,
     path: str,
     *,
-    branch_types: frozenset[str],
-    throw_types: frozenset[str],
-    boundaries: frozenset[str],
     parameters: Node | None = None,
 ) -> tuple[list[BranchInfo], list[TypeRef], list[tuple[str, Node]]]:
     """Collect ECMAScript body sites with the selected JS, TS, or TSX grammar."""
+    sites = (
+        site
+        for region in (parameters, body)
+        if region is not None and (region != parameters or region.named_child_count)
+        for site in _execution_sites(region, parameters=region == parameters)
+    )
+    return _effects(sites, path)
+
+
+def _effects(
+    sites: Iterator[Node], path: str
+) -> tuple[list[BranchInfo], list[TypeRef], list[tuple[str, Node]]]:
     branches: list[BranchInfo] = []
     exceptions: list[TypeRef] = []
     calls: list[tuple[str, Node]] = []
-    for region in (parameters, body):
-        if region is None or region == parameters and not region.named_child_count:
-            continue
-        types = branch_types | throw_types | CALL_SITES
-        region_boundaries = boundaries | {"decorator"} if region == parameters else boundaries
-        for node in _execution_sites(region, types, region_boundaries):
-            if node.type in branch_types:
-                branches.append(
-                    BranchInfo(make_location(node, path), _extract_condition_text(node))
-                )
-            if node.type in throw_types:
-                _collect_throw_type(node, exceptions)
-            if node.type in CALL_SITES and (name := _execution_name(node)):
-                calls.append((name, node))
+    for node in sites:
+        if node.type in _BRANCHES:
+            branches.append(BranchInfo(make_location(node, path), _extract_condition_text(node)))
+        if node.type == "throw_statement":
+            _collect_throw_type(node, exceptions)
+        if node.type in CALL_SITES and (name := _execution_name(node)):
+            calls.append((name, node))
     return branches, exceptions, calls
 
 
+def _class_regions(node: Node) -> tuple[list[Node], list[Node]]:
+    """Evaluate heritage and computed keys before the ordered static elements."""
+    definition = [
+        child for child in node.named_children if child.type in {"class_heritage", "decorator"}
+    ]
+    static: list[Node] = []
+    instance: list[Node] = []
+    body = node.child_by_field_name("body")
+    if body is None:
+        return definition, instance
+    for member in body.named_children:
+        if member.type == "decorator":
+            definition.append(member)
+            continue
+        if member.type == "class_static_block":
+            static.append(member)
+            continue
+        if member.type in _FIELDS:
+            modifiers = {child.type for child in member.children}
+            if modifiers & {"declare", "abstract"}:
+                continue
+            definition.extend(member.children_by_field_name("decorator"))
+            value = member.child_by_field_name("value")
+            if value is not None:
+                (static if "static" in modifiers else instance).append(value)
+        elif member.type != "method_definition":
+            continue
+        # JavaScript fields use "property", while TS fields and all methods use "name".
+        key = member.child_by_field_name("property") or member.child_by_field_name("name")
+        if key is not None and key.type == "computed_property_name":
+            definition.append(key)
+    return definition + static, instance
+
+
+def class_evaluation_anchor(node: Node) -> Node:
+    """Locate the owner of failure evidence outside ordinary callable body spans."""
+    current = node
+    while current.type not in CALLABLES and (parent := current.parent) is not None:
+        if current.type == "computed_property_name" and parent.type == "method_definition":
+            # The method's span includes its name, which executes in the outer scope.
+            if parent.parent is None:
+                break
+            current = node = parent.parent
+            continue
+        if parent.type in _FIELDS and parent.child_by_field_name("value") == current:
+            body = parent.parent
+            if (
+                body is not None
+                and body.parent is not None
+                and not any(child.type == "static" for child in parent.children)
+            ):
+                return body.parent
+        current = parent
+    return node
+
+
 def _execution_sites(
-    body: Node, types: frozenset[str], boundaries: frozenset[str]
+    body: Node, *, parameters: bool = False, classes_only: bool = False, depth: int = 0
 ) -> Iterator[Node]:
     """Include class evaluation sites while keeping method bodies with their owners."""
-    boundaries = boundaries - CLASSES
-    for node in owned_syntax(
-        body, types | {"method_definition"}, boundaries=boundaries, tokens=types
-    ):
-        if node.type == "method_definition":
+    boundaries = CALLABLES | CLASSES | {"ambient_declaration"}
+    if parameters:
+        boundaries |= {"decorator"}
+    types = CLASSES | {"method_definition"}
+    if not classes_only:
+        types |= _BRANCHES | CALL_SITES | {"throw_statement"}
+    for node in owned_syntax(body, types, boundaries=boundaries):
+        if node.type in CLASSES:
+            if depth < _MAX_NESTING:
+                definition, _ = _class_regions(node)
+                for region in definition:
+                    # Preserve the existing callable-body walk of local decorators.
+                    # Module collection only adds class initialization effects.
+                    if classes_only and region.type == "decorator":
+                        continue
+                    yield from _execution_sites(region, depth=depth + 1)
+        elif node.type == "method_definition" and depth < _MAX_NESTING:
             name = node.child_by_field_name("name")
             if name is not None and name.type == "computed_property_name":
-                yield from owned_syntax(name, types, boundaries=boundaries, tokens=types)
+                yield from _execution_sites(name, classes_only=classes_only, depth=depth + 1)
         else:
             yield node
 
@@ -160,17 +247,24 @@ def discover_callables(
     module_id: str,
     graph: CodeGraph,
     extract: Callable[[Node, str, str, str | None], str | None],
+    add_calls: Callable[[list[tuple[str, Node]], str], None],
 ) -> None:
     """Preserve nested and anonymous bodies without implying their execution."""
     by_location = _callable_locations(graph, file_path)
     stack: list[tuple[int, str, str | None]] = [(root.end_byte + 1, module_id, None)]
     calls: dict[SourceLocation, Node] = {}
+    instance_values: dict[str, list[Node]] = {}
+    outer_scopes: dict[int, tuple[str, str | None]] = {}
     for node in _bounded_discovery(root, file_path, graph):
         if node.type in CALL_SITES:
             calls[make_location(node, file_path)] = node
             continue
         while node.start_byte >= stack[-1][0]:
             stack.pop()
+        if node.type in _OUTER_EXPRESSIONS:
+            if node.id in outer_scopes:
+                stack.append((node.end_byte, *outer_scopes[node.id]))
+            continue
         _, owner, class_owner = stack[-1]
         if node.type in CALLABLES:
             class_owner = _callable_class_owner(node, class_owner)
@@ -180,13 +274,50 @@ def discover_callables(
             owner = node_id
         else:
             position = (node.start_point.row + 1, node.start_point.column)
-            owner = by_location.get(position) or _discover_container(
+            container = by_location.get(position) or _discover_container(
                 node, owner, graph, file_path=file_path
             )
+            if node.type in CLASSES:
+                definition, instance_values[container] = _class_regions(node)
+                # Callbacks in keys and heritage close over the defining scope,
+                # even for a computed key inside a method's source span.
+                for region in definition:
+                    if region.type in _OUTER_EXPRESSIONS:
+                        outer_scopes[region.id] = (owner, class_owner)
+            owner = container
             class_owner = owner if node.type in CLASSES else None
         stack.append((node.end_byte, owner, class_owner))
+    if instance_values:
+        _collect_class_effects(root, module_id, instance_values, graph, file_path, add_calls)
     # Forward nested declarations are available only after discovery completes.
     _guard_discovered_calls(graph, calls, import_bindings(root, file_path, graph.language))
+
+
+def _collect_class_effects(
+    root: Node,
+    module_id: str,
+    instance_values: dict[str, list[Node]],
+    graph: CodeGraph,
+    path: str,
+    add_calls: Callable[[list[tuple[str, Node]], str], None],
+) -> None:
+    """Class definitions execute in the enclosing scope. Instance values belong to the class."""
+
+    def collect(owner: str, sites: Iterator[Node]) -> None:
+        branches, exceptions, calls = _effects(sites, path)
+        if branches or exceptions:
+            graph.nodes[owner] = replace(
+                graph.nodes[owner],
+                branches=tuple(branches),
+                exception_types=tuple(exceptions),
+                cyclomatic_complexity=compute_complexity(branches),
+            )
+        add_calls(calls, owner)
+
+    collect(module_id, _execution_sites(root, classes_only=True))
+    for owner, instance in instance_values.items():
+        if instance:
+            collect(owner, chain.from_iterable(_execution_sites(value) for value in instance))
 
 
 def _bounded_discovery(root: Node, file_path: str, graph: CodeGraph) -> list[Node]:
@@ -194,13 +325,13 @@ def _bounded_discovery(root: Node, file_path: str, graph: CodeGraph) -> list[Nod
     nodes = []
     enclosing: list[int] = []
     skipped_until = -1
-    for node in syntax_nodes(root, containers | CALL_SITES):
+    for node in syntax_nodes(root, containers | CALL_SITES | _OUTER_EXPRESSIONS):
         if node.start_byte < skipped_until:
             continue
         while enclosing and node.start_byte >= enclosing[-1]:
             enclosing.pop()
         if node.type in containers:
-            if len(enclosing) >= 48:
+            if len(enclosing) >= _MAX_NESTING:
                 graph.parse_diagnostics.append(nesting_diagnostic(node, file_path, graph.language))
                 skipped_until = node.end_byte
                 continue

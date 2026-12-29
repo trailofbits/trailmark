@@ -363,6 +363,14 @@ class ScopeIndex:
         return None
 
     def _new_scope(self, node: Node, owner: int | None) -> int:
+        # A JS/TS computed method key runs before the method's parameters bind.
+        if (
+            node.type == "computed_property_name"
+            and owner is not None
+            and node.parent is not None
+            and node.parent.type == "method_definition"
+        ):
+            owner = self.scopes[owner].parent
         if self._python and node.type in {"function_definition", "lambda"}:
             while owner in self._class_scopes:
                 owner = self.scopes[owner].parent

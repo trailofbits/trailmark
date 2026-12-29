@@ -69,6 +69,7 @@ _SCOPE_POLICIES = {
             "program",
             "catch_clause",
             "class_static_block",
+            "computed_property_name",
             "for_statement",
             "for_in_statement",
             "switch_body",
