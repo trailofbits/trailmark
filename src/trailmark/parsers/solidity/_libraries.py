@@ -1,4 +1,4 @@
-"""Bind direct library calls using inspected declarations and named Solidity imports."""
+"""Bind Solidity library receivers and external calls to the current contract."""
 
 from pathlib import Path
 
@@ -10,7 +10,7 @@ from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import CodeUnit, NodeKind
 from trailmark.parsers._binding_index import syntax_nodes
 from trailmark.parsers._bindings import namespace_receiver_matches
-from trailmark.parsers._common import node_text, planned_source
+from trailmark.parsers._common import make_location, node_text, planned_source
 from trailmark.parsers._solidity_syntax import call_receiver
 
 
@@ -70,10 +70,42 @@ def member_call(site: Node) -> tuple[str | None, str, int] | None:
     return node_text(receiver), node_text(member), len(args)
 
 
-def mark_library_calls(root: Node, file_path: str, module: str, graph: CodeGraph) -> None:
-    """Retain syntax and lexical proof until directory linking can inspect the target."""
+def _self_targets(
+    root: Node, path: str, graph: CodeGraph, owners: dict[str, str]
+) -> dict[tuple[str, str, int], str | None]:
+    """Identify unique nonvirtual methods on the declaring contract's external surface."""
+    result: dict[tuple[str, str, int], str | None] = {}
+    methods = {u.location: u for u in graph.nodes.values() if u.kind == NodeKind.METHOD}
+    for node in syntax_nodes(root, frozenset({"function_definition"})):
+        unit = methods.get(make_location(node, path))
+        if unit is None or unit.id not in owners:
+            continue
+        owner = owners[unit.id]
+        if graph.nodes[owner].kind != NodeKind.CONTRACT:
+            continue
+        attrs = dict(unit.attributes)
+        if attrs.get("solidity_visibility") not in {"public", "external"}:
+            continue
+        arity = sum(c.type == "parameter" for c in node.named_children)
+        key = owner, unit.name, arity
+        if (
+            key in result
+            or node.child_by_field_name("body") is None
+            or any(c.type == "virtual" for c in node.children)
+        ):
+            result[key] = None
+        else:
+            result[key] = unit.id
+    return result
+
+
+def bind_member_calls(root: Node, file_path: str, module: str, graph: CodeGraph) -> None:
+    """Bind direct self calls and retain library syntax for directory linking."""
     aliases = _qualifiers(root, file_path, module)
-    if not aliases:
+    has_self = not root.has_error and any(
+        edge.kind == EdgeKind.CALLS and edge.target_id.startswith("this") for edge in graph.edges
+    )
+    if not aliases and not has_self:
         return
     sites = {
         (n.end_point.row + 1, n.end_point.column): n
@@ -81,6 +113,7 @@ def mark_library_calls(root: Node, file_path: str, module: str, graph: CodeGraph
     }
     owners = {e.target_id: e.source_id for e in graph.edges if e.kind == EdgeKind.CONTAINS}
     derived = {e.source_id for e in graph.edges if e.kind == EdgeKind.INHERITS}
+    targets = _self_targets(root, file_path, graph, owners) if has_self else {}
     for i, edge in enumerate(graph.edges):
         if edge.kind != EdgeKind.CALLS or edge.location is None or edge.target_id in graph.nodes:
             continue
@@ -89,6 +122,16 @@ def mark_library_calls(root: Node, file_path: str, module: str, graph: CodeGraph
             continue
         alias, method, count = member
         owner = owners.get(edge.source_id, "")
+        if alias == "this":
+            target = targets.get((owner, method, count))
+            if (
+                target is not None
+                and owner not in derived
+                and graph.nodes[edge.source_id].name != "constructor"
+                and namespace_receiver_matches(edge, site, graph, alias)
+            ):
+                graph.edges[i] = replace(edge, target_id=target, confidence=EdgeConfidence.INFERRED)
+            continue
         if alias is None:
             # A bare name must already have been localized to the caller's own
             # overload family, not an arbitrary free function of the same name.

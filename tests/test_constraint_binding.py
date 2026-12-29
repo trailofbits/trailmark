@@ -61,8 +61,8 @@ _METHODS = [
     (
         "solidity",
         "sol",
-        "contract App { function target(uint value) public {} function caller() "
-        "public { this.target(9); } }",
+        "contract App { function target(uint value) public {} function caller(App other) "
+        "public { other.target(9); } }",
     ),
     ("javascript", "js", "class App { target(value) {} caller() { this.target(9); } }"),
     ("typescript", "ts", "class App { target(value: number) {} caller() { this.target(9); } }"),
@@ -248,6 +248,22 @@ def test_method_receivers_keep_formals_and_unresolved_dispatch_gaps(
     else:
         assert summary["status"] == "conditional"
         assert summary["predicate"]["subject"]["parameter"] == 0
+
+
+def test_solidity_self_receiver_is_not_a_formal_argument(tmp_path: Path) -> None:
+    source = (
+        "contract App { function target(uint value) public {} function caller() "
+        "public { this.target(9); } }"
+    )
+    engine, target, site = _claimed(tmp_path, "solidity", "sol", source)
+    assert site.receiver is not None
+    assert [slot.name for slot in target.parameters] == ["value"]
+    assert engine.constraint_summary(target.id, 0)["status"] == "unknown"
+    summary = engine.constraint_summary(target.id, 0, assumptions=_assumptions(target))
+    assert summary["status"] == "conditional"
+    assert not summary["gaps"]
+    assert summary["predicate"]["subject"]["parameter"] == 0
+    assert summary["predicate"]["values"] == ({"sort": "integer", "value": 9},)
 
 
 @pytest.mark.parametrize(("language", "extension", "source"), _METHODS[:4])
