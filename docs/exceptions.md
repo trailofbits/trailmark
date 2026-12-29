@@ -186,6 +186,9 @@ Scheduling, later awaits through aliases and promise chains remain uncertain.
   `noexcept` boundaries. Filters, untyped operands and incomplete hierarchies
   can leave several possible routes. A protected region only covers calls
   the parser can locate and bind.
+  For FunC, `catch (_, code)` and other simple wildcard handlers retain
+  their written headers. A call inside the handler falls outside its own
+  protected region and can reach an enclosing handler.
 - **Rust, Zig, Swift, Cairo, Sway, Move and Aiken** retain explicit failures
   in recognized result types or error unions. The tracer follows direct
   forwards, selected checks, wrapping and fallbacks. Rust `?` in a function

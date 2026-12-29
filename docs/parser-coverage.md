@@ -337,6 +337,13 @@ the timed call. Named `coproc` compound bodies retain enclosing function spans
 and command ownership. Bash 5.3 `${ command; }` and `${| command; }` substitutions
 remain grammar limitations and can produce diagnostics.
 
+FunC can recover wildcard catches such as `catch (_)`, `catch (_, code)`,
+`catch (arg, _)` and `catch (_, _)`. A bare `catch _` needs a space or tab
+on each side of the underscore. Recovery requires simple catch operands
+throughout the file and a clean second parse. Comments inside a header,
+nested patterns or unrelated syntax errors can leave the original diagnostics.
+This check does not validate every catch pattern accepted by the grammar.
+
 FunC treats `op::item` as one name. A local declaration wins, followed by
 a unique exact match in another inspected file. An unqualified suffix cannot
 supply that match. FunC specialized dot/tilde declarations, bare fallbacks
