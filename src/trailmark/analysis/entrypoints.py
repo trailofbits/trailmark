@@ -119,7 +119,11 @@ _YESOD_HANDLER = re.compile(r"(?:get|post|put|patch|delete|head|options)[A-Z]\w*
 # Objective-C — AppDelegate lifecycle selectors on UIApplicationDelegate
 _OBJC_APP_DELEGATE_SELECTORS = frozenset(
     {
+        "application:willFinishLaunchingWithOptions:",
         "application:didFinishLaunchingWithOptions:",
+        "application:didRegisterForRemoteNotificationsWithDeviceToken:",
+        "application:didFailToRegisterForRemoteNotificationsWithError:",
+        "application:configurationForConnectingSceneSession:options:",
         "application:openURL:options:",
         "application:continueUserActivity:restorationHandler:",
         "application:performFetchWithCompletionHandler:",
@@ -923,7 +927,7 @@ def _detect_swift(
     unit: CodeUnit,
     path: str,
 ) -> EntrypointTag | None:
-    """Detect an explicit type main method declared inside a Swift @main type."""
+    """Detect instance delegate callbacks and explicit Swift type main methods."""
     if unit.kind == NodeKind.METHOD and unit.parameters:
         first = unit.parameters[0].type_ref
         if (
@@ -931,13 +935,13 @@ def _detect_swift(
             and (
                 (
                     unit.name in {"applicationDidFinishLaunching", "applicationWillFinishLaunching"}
-                    and first.name == "Notification"
-                    and cache.declarations.swift_labels(unit) == ("_",)
+                    and first.name in {"Notification", "Foundation.Notification"}
+                    and cache.declarations.swift_delegate_labels(unit) == ("_",)
                 )
                 or (
                     unit.name == "application"
-                    and first.name == "NSApplication"
-                    and cache.declarations.swift_labels(unit)
+                    and first.name in {"NSApplication", "AppKit.NSApplication"}
+                    and cache.declarations.swift_delegate_labels(unit)
                     in {("_", "openFile"), ("_", "openFiles"), ("_", "open")}
                 )
             )
@@ -947,11 +951,13 @@ def _detect_swift(
         if (
             first
             and unit.name == "application"
-            and first.name == "UIApplication"
-            and cache.declarations.swift_labels(unit)
+            and first.name in {"UIApplication", "UIKit.UIApplication"}
+            and cache.declarations.swift_delegate_labels(unit)
             in {
                 ("_", "open", "options"),
+                ("_", "willFinishLaunchingWithOptions"),
                 ("_", "didFinishLaunchingWithOptions"),
+                ("_", "performFetchWithCompletionHandler"),
                 ("_", "didRegisterForRemoteNotificationsWithDeviceToken"),
                 ("_", "didFailToRegisterForRemoteNotificationsWithError"),
                 ("_", "configurationForConnecting", "options"),
@@ -965,8 +971,8 @@ def _detect_swift(
         if (
             first
             and unit.name == "scene"
-            and first.name == "UIScene"
-            and cache.declarations.swift_labels(unit)
+            and first.name in {"UIScene", "UIKit.UIScene"}
+            and cache.declarations.swift_delegate_labels(unit)
             in {
                 ("_", "openURLContexts"),
                 ("_", "continue"),
@@ -1230,14 +1236,10 @@ def _unit_attr(unit: CodeUnit, key: str) -> str | None:
 
 
 def _detect_objc(unit: CodeUnit) -> EntrypointTag | None:
-    """Detect Objective-C entrypoints by AppDelegate selectors.
-
-    AppDelegate protocol selectors are high-value attack surface —
-    ``application:openURL:options:`` handles deep-link invocations and
-    ``application:didFinishLaunchingWithOptions:`` is the first code
-    reached after launch. Their signatures are stable enough that a
-    name match is sufficient.
-    """
+    """Detect Apple delegate callbacks by their Objective-C instance selectors."""
+    # The Objective-C frontend reserves the + prefix for class dispatch.
+    if unit.id.rpartition(".")[2].startswith("+"):
+        return None
     # Protocol requirements describe selectors without supplying a callable body.
     if dict(unit.attributes).get("executable") is False:
         return None
