@@ -14,6 +14,7 @@ from trailmark.parsers.rust._scopes import _use_paths
 
 _FRAMEWORKS: dict[Path, str] = {
     ("kani",): "kani",
+    ("kani", "contracts"): "kani",
     ("hax_lib",): "hax",
     ("hacspec_attributes",): "hacspec_rust",
     ("hacspec_lib",): "hacspec_rust",
@@ -26,9 +27,22 @@ _FRAMEWORKS: dict[Path, str] = {
         for suffix in ((), ("prelude",), ("macros",), ("invariant",))
     },
 }
+_KANI_CONTRACTS = {
+    "requires",
+    "ensures",
+    "modifies",
+    "panics_if",
+    "panics_only_if",
+    "proof_for_contract",
+}
 _RELATIVE = {"self", "super", "crate"}
 _MAX_PATH = max(map(len, _FRAMEWORKS)) + 1
 type BareName = Literal["candidate", "skip", "kani"]
+
+
+def _exports(path: Path, name: str) -> bool:
+    # The contracts module omits Kani's runtime calls, proof and loop attributes.
+    return path != ("kani", "contracts") or name in _KANI_CONTRACTS
 
 
 @dataclass
@@ -283,7 +297,7 @@ class Names:
                         uncertain = True
                     for expanded, conditional in options:
                         framework = _FRAMEWORKS.get(expanded)
-                        if framework in allowed[name]:
+                        if framework in allowed[name] and _exports(expanded, name):
                             globs.add(framework)
                         uncertain |= conditional or framework is None
                 uncertain |= "*" in bindings.conditional
@@ -304,6 +318,10 @@ class Names:
     @staticmethod
     def _qualified(path: Path, allowed: dict[str, set[str]]) -> tuple[str, str] | None:
         framework = _FRAMEWORKS.get(path[:-1])
-        if framework is not None and framework in allowed.get(path[-1], ()):
+        if (
+            framework is not None
+            and framework in allowed.get(path[-1], ())
+            and _exports(path[:-1], path[-1])
+        ):
             return framework, path[-1]
         return None
