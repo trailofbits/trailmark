@@ -49,6 +49,7 @@ from trailmark.analysis._module_hooks import record_module_hooks
 from trailmark.analysis._native_callbacks import detect_native_callbacks
 from trailmark.analysis._python_decorators import DecoratorFact, python_decorators
 from trailmark.analysis._python_php_entrypoints import detect_python_php_entrypoints
+from trailmark.analysis._rust_startup import has_async_main_attribute
 from trailmark.analysis._script_handlers import detect_script_handlers
 from trailmark.analysis._script_hooks import SCRIPT_HOOK_SUFFIXES, record_script_hooks
 from trailmark.analysis._sql_triggers import record_sql_triggers
@@ -101,9 +102,6 @@ _RS_HTTP_ATTR = re.compile(
     r"^\s*#\[\s*(?:(?:actix_web|rocket)\s*::\s*)?"
     r"(?:get|post|put|delete|patch|head|options|connect|trace|route)\s*\(",
 )
-
-# Rust #[tokio::main] / #[async_std::main] / #[actix_web::main]
-_RS_ASYNC_MAIN_ATTR = re.compile(r"^\s*#\[\s*\w+\s*::\s*main\s*(?:\(|\])")
 
 # Rust FFI export: #[no_mangle] or `pub extern "C" fn`
 _RS_NO_MANGLE = re.compile(
@@ -605,13 +603,17 @@ def _detect_rust(
                 description="Rust FFI export (#[no_mangle])",
                 asset_value=AssetValue.HIGH,
             )
-        if _RS_ASYNC_MAIN_ATTR.match(line) and is_main(unit, cache.declarations):
-            return EntrypointTag(
-                kind=EntrypointKind.USER_INPUT,
-                trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-                description="Rust async main (tokio/actix/async-std)",
-                asset_value=AssetValue.HIGH,
-            )
+    if (
+        decorators
+        and is_main(unit, cache.declarations)
+        and has_async_main_attribute(cache.declarations.declaration(unit))
+    ):
+        return EntrypointTag(
+            kind=EntrypointKind.USER_INPUT,
+            trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
+            description="Rust async main (tokio/actix/async-std)",
+            asset_value=AssetValue.HIGH,
+        )
     if signature and _RS_EXTERN_C_FN.search(signature):
         return EntrypointTag(
             kind=EntrypointKind.API,

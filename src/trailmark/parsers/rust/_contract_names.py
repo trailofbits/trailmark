@@ -1,8 +1,8 @@
-"""Resolve explicitly imported verification syntax within the current Rust file."""
+"""Resolve explicitly imported framework syntax within the current Rust file."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -27,7 +27,6 @@ _FRAMEWORKS: dict[Path, str] = {
     },
 }
 _RELATIVE = {"self", "super", "crate"}
-_MAX_PATH = max(map(len, _FRAMEWORKS)) + 1
 type BareName = Literal["candidate", "skip", "kani"]
 
 
@@ -149,8 +148,10 @@ def _bindings(scope: Node, data: bytes) -> _Bindings:
 class Names:
     """A missing framework denotes a candidate. A known unrelated binding is skipped."""
 
-    def __init__(self, source: bytes) -> None:
+    def __init__(self, source: bytes, *, frameworks: Mapping[Path, str] = _FRAMEWORKS) -> None:
         self.source = source
+        self._frameworks = frameworks
+        self._max_path = max(map(len, frameworks), default=0) + 1
         self._bindings: dict[Node, _Bindings] = {}
 
     def _index(self, scope: Node) -> _Bindings:
@@ -192,7 +193,7 @@ class Names:
             uncertain |= conditional
             # Expanding an alias never shortens the suffix after its first name.
             # Bound growing cycles such as "use a::b as a".
-            if not path or len(path) > _MAX_PATH or (scope, path) in seen:
+            if not path or len(path) > self._max_path or (scope, path) in seen:
                 continue
             seen.add((scope, path))
             prefix = path[0]
@@ -282,7 +283,7 @@ class Names:
                     if not options:
                         uncertain = True
                     for expanded, conditional in options:
-                        framework = _FRAMEWORKS.get(expanded)
+                        framework = self._frameworks.get(expanded)
                         if framework in allowed[name]:
                             globs.add(framework)
                         uncertain |= conditional or framework is None
@@ -301,9 +302,8 @@ class Names:
             return None, name
         return ("kani", name) if bare == "kani" else None
 
-    @staticmethod
-    def _qualified(path: Path, allowed: dict[str, set[str]]) -> tuple[str, str] | None:
-        framework = _FRAMEWORKS.get(path[:-1])
+    def _qualified(self, path: Path, allowed: dict[str, set[str]]) -> tuple[str, str] | None:
+        framework = self._frameworks.get(path[:-1])
         if framework is not None and framework in allowed.get(path[-1], ()):
             return framework, path[-1]
         return None
