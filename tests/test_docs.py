@@ -1617,6 +1617,10 @@ def test_zig_typed_local_navigation_contract() -> None:
     assert "unique local variable with an explicit named-container type" in text
     assert "direct `.init()` initializer" in text
     assert "parameters and captures block this inference" in text
+    assert "b: *const Box" in text
+    assert "`b.get()` to `Box.get` with inferred confidence" in text
+    assert "payload captures, imported types and ambiguous declarations" in text
+    assert "leaves mutable pointer receivers outside this inference" in text
 
 
 @pytest.mark.parametrize(

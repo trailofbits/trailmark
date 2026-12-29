@@ -6,6 +6,7 @@ import ast
 import dataclasses
 import logging
 import re
+from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -78,6 +79,9 @@ class _Extractor:
         self.bindings: dict[str, set[str]] = {}
         self.this_aliases: dict[str, set[str]] = {}
         self.duplicates: set[str] = set()
+        self.containers: set[str] = set()
+        self.fields: set[str] = set()
+        self.parameter_paths: dict[tuple[str, int], tuple[str, ...]] = {}
 
     def child_id(self, owner: str, name: str) -> str:
         return f"{owner}:{name}" if owner == self.module else f"{owner}.{name}"
@@ -88,6 +92,10 @@ class _Extractor:
         for decl in root.named_children:
             if decl.type == "function_declaration":
                 self.function(decl, owner)
+            elif decl.type == "container_field":
+                field = decl.child_by_field_name("name")
+                if field is not None:
+                    self.fields.add(self.child_id(owner, _identifier(node_text(field))))
             elif decl.type == "variable_declaration":
                 name_node = first_child_type(decl, {"identifier"})
                 if name_node is None:
@@ -117,6 +125,13 @@ class _Extractor:
                 if container is not None:
                     kind = container.type.removesuffix("_declaration")
                     ident = self.child_id(owner, name)
+                    if (
+                        not decl.has_error
+                        and kind != "opaque"
+                        and any(child.type == "const" for child in decl.children)
+                        and decl.child_by_field_name("type") != container
+                    ):
+                        self.containers.add(ident)
                     self.graph.nodes[ident] = CodeUnit(
                         id=ident,
                         name=name,
@@ -148,6 +163,9 @@ class _Extractor:
                 param_name = param.child_by_field_name("name")
                 param_type = param.child_by_field_name("type")
                 if param_name is not None or param_type is not None:
+                    path = _read_only_path(param)
+                    if path is not None:
+                        self.parameter_paths[ident, len(parameters)] = path
                     parameters.append(
                         Parameter(
                             _identifier(node_text(param_name))
@@ -239,10 +257,51 @@ class _Extractor:
                 return None, False
             scope = self.parents[scope]
 
-    def this_member(
-        self, call: Node, owner: str, receiver: _Receiver | None, aliases: set[str]
+    def unique_binding(self, owner: str, name: str) -> str | None:
+        """A declaration in both enclosing namespaces is ambiguous in Zig."""
+        found = None
+        scope = owner
+        while True:
+            if scope in self.duplicates:
+                return None
+            if name in self.bindings[scope] or self.child_id(scope, name) in self.graph.nodes:
+                if found is not None:
+                    return None
+                found = scope
+            if scope == self.module:
+                return found
+            scope = self.parents[scope]
+
+    def parameter_container(
+        self, ident: str, index: int, owner: str, shadows: set[str]
     ) -> str | None:
-        """Only a direct member of this exact @This() container can match."""
+        """Resolve the annotation in the declaring function's lexical namespace."""
+        path = self.parameter_paths.get((ident, index))
+        if path is None or (path and path[0] in shadows):
+            return None
+        scope = self.unique_binding(owner, path[0]) if path else owner
+        if scope is None:
+            return None
+        for part in path:
+            child = self.child_id(scope, part)
+            if child in self.duplicates:
+                return None
+            if part in self.this_aliases[scope]:
+                continue
+            if child not in self.containers:
+                return None
+            scope = child
+        return scope if scope in self.containers and scope not in self.duplicates else None
+
+    def receiver_member(
+        self,
+        call: Node,
+        owner: str,
+        receiver: _Receiver | None,
+        aliases: set[str],
+        parameters: dict[str, str],
+    ) -> str | None:
+        """Only a direct member of the receiver's exact container can match."""
         function = call.child_by_field_name("function")
         if function is None or function.type != "field_expression":
             return None
@@ -251,7 +310,9 @@ class _Extractor:
         if obj is None or obj.type != "identifier" or member is None:
             return None
         name = _identifier(node_text(obj))
-        if name not in aliases and (receiver is None or name != receiver.name):
+        if name in parameters:
+            owner = parameters[name]
+        elif name not in aliases and (receiver is None or name != receiver.name):
             return None
         target = self.child_id(owner, _identifier(node_text(member)))
         unit = self.graph.nodes.get(target)
@@ -261,7 +322,19 @@ class _Extractor:
             or unit.kind not in {NodeKind.FUNCTION, NodeKind.METHOD}
         ):
             return None
-        if receiver is not None and name == receiver.name:
+        if name in parameters:
+            arguments = call.child_by_field_name("arguments")
+            if (
+                target in self.fields
+                or arguments is None
+                or dict(unit.attributes).get("variadic")
+                or len(unit.parameters)
+                != 1 + sum(c.type != "comment" for c in arguments.named_children)
+                or self.parameter_container(target, 0, owner, {p.name for p in unit.parameters})
+                != owner
+            ):
+                return None
+        elif receiver is not None and name == receiver.name:
             expected = _this_parameter(unit.parameters, aliases)
             if expected is None or (expected.mutable and not receiver.mutable):
                 return None
@@ -271,20 +344,21 @@ class _Extractor:
         for ident, owner, body in self.bodies:
             self.imports(body)
             parameters = self.graph.nodes[ident].parameters
-            shadows: set[str] = set()
+            local_shadows: set[str] = set()
             # Without flow/type evaluation, any local binding or capture of a
             # name makes calls through that name uncertain throughout the body.
             for node in _body_nodes(body):
                 if node.type == "variable_declaration":
-                    shadows.update(
-                        _identifier(node_text(binding))
-                        for child in node.children
-                        if child.type in {"const", "var"}
-                        and (binding := child.next_named_sibling) is not None
-                        and binding.type == "identifier"
-                    )
+                    for child in node.children:
+                        if child.type not in {"const", "var"}:
+                            continue
+                        binding = child.next_named_sibling
+                        while binding is not None and binding.type == "comment":
+                            binding = binding.next_named_sibling
+                        if binding is not None and binding.type == "identifier":
+                            local_shadows.add(_identifier(node_text(binding)))
                 elif node.type == "payload":
-                    shadows.update(
+                    local_shadows.update(
                         _identifier(node_text(n))
                         for n in descendants(node)
                         if n.type == "identifier"
@@ -294,12 +368,22 @@ class _Extractor:
                 for name in self.this_aliases[owner]
                 if self.child_id(owner, name) not in self.duplicates
             }
+            counts = Counter(p.name for p in parameters)
+            shadows = local_shadows.union(counts)
             aliases.difference_update(shadows)
-            aliases.difference_update(p.name for p in parameters)
             receiver = _this_parameter(parameters, aliases)
-            if receiver is not None and receiver.name in shadows:
+            if receiver is not None and receiver.name in local_shadows:
                 receiver = None
-            shadows.update(p.name for p in parameters)
+            typed_parameters = {
+                p.name: container
+                for index, p in enumerate(parameters)
+                if p.name != "_"
+                and p.name not in local_shadows
+                and counts[p.name] == 1
+                and ident not in self.duplicates
+                and (container := self.parameter_container(ident, index, owner, shadows))
+                is not None
+            }
             recovery = body.has_error
             local_types = _local_types(body, parameters)
             for node in _body_nodes(body):
@@ -309,8 +393,10 @@ class _Extractor:
                 raw = node_text(parent)[: node.start_byte - parent.start_byte].strip()
                 typed = _typed_callee(parent, local_types)
                 target, bound = self.resolve(typed or raw, owner, shadows)
-                if target is None and aliases:
-                    target = self.this_member(parent, owner, receiver, aliases)
+                if target is None and (aliases or typed_parameters):
+                    target = self.receiver_member(
+                        parent, owner, receiver, aliases, typed_parameters
+                    )
                     if target is not None:
                         typed = target
                 if recovery:
@@ -345,6 +431,27 @@ class _Extractor:
 class _Receiver:
     name: str
     mutable: bool
+
+
+def _read_only_path(parameter: Node) -> tuple[str, ...] | None:
+    """Keep a named value or single *const pointer. An empty path denotes @This()."""
+    annotation = parameter.child_by_field_name("type")
+    if (
+        annotation is None
+        or parameter.has_error
+        or any(c.type == "comptime" for c in parameter.children)
+    ):
+        return None
+    if annotation.type == "pointer_type":
+        parts = annotation.children
+        if len(parts) != 3 or parts[0].type != "*" or parts[1].type != "const":
+            return None
+        annotation = parts[2]
+    if annotation.type == "builtin_function" and annotation.text == b"@This()":
+        return ()
+    if annotation.type not in {"identifier", "field_expression"}:
+        return None
+    return tuple(_path_parts(node_text(annotation))) or None
 
 
 def _this_parameter(parameters: tuple[Parameter, ...], aliases: set[str]) -> _Receiver | None:

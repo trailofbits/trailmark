@@ -326,6 +326,15 @@ member calls within its lexical block after its declaration. The direct `.init()
 initializer of that typed local can bind to the same container; these bindings
 have `inferred` confidence. Simple pointer annotations are supported. Duplicate
 bindings, parameters and captures block this inference throughout the function.
+
+An unshadowed parameter such as `b: Box` or `b: *const Box` can also bind
+`b.get()` to `Box.get` with inferred confidence. Trailmark requires a unique
+named container in the same file. The method must accept that container by
+value or by read-only pointer as its first parameter, even when the parameter
+is named `_`. It also checks the number of explicit arguments. Local bindings,
+payload captures, imported types and ambiguous declarations block this lookup.
+Trailmark leaves mutable pointer receivers outside this inference.
+
 A literal `const Self = @This()` can identify the current file or named
 container. `Self.helper()` and methods called on a first parameter of that
 type can resolve within it. A read-only receiver cannot supply a mutable
