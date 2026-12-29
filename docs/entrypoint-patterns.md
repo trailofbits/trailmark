@@ -1281,6 +1281,11 @@ import the project prelude `Import`, it also checks for a `Handler` result.
 ### `-export`
 
 Module-level `-export([fn/arity, ...]).` declarations mark functions callable externally.
+An unconditional [compiler option](https://www.erlang.org/doc/apps/compiler/compile.html)
+such as `-compile([debug_info, export_all]).` exports each unguarded function
+definition. Nested literal option lists also work. A warning setting such
+as `nowarn_export_all` does not enable exports. Trailmark does not evaluate
+compile options supplied by macros, build scripts or command-line flags.
 
 ```erlang
 -module(auth).

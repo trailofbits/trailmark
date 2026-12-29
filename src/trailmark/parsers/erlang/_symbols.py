@@ -15,6 +15,7 @@ from trailmark.parsers._common import node_text
 @dataclass(frozen=True)
 class Symbols:
     exports: frozenset[str]
+    implicit_exports: frozenset[str]
     imports: dict[str, str]
     module_end: int | None
     unconditional_exports: frozenset[str]
@@ -24,9 +25,23 @@ class Symbols:
 _CURRENT: ContextVar[Symbols | None] = ContextVar("_ERLANG_SYMBOLS", default=None)
 
 
+def _exports_all(form: Node) -> bool:
+    """OTP flattens option lists. Tuple arguments are not additional options."""
+    pending = list(form.children_by_field_name("options"))
+    while pending:
+        option = pending.pop()
+        if option.type in {"list", "pipe", "paren_expr"}:
+            pending.extend(option.named_children)
+        elif option.type == "atom" and erlang_atom(node_text(option)) == "export_all":
+            return True
+    return False
+
+
 @contextmanager
 def module_symbols(root: Node, clause_name: Callable[[Node], str]) -> Generator[None]:
     exports: set[str] = set()
+    definitions = set()
+    export_all = False
     imports = {}
     module_end = None
     ambiguous = False
@@ -54,8 +69,13 @@ def module_symbols(root: Node, clause_name: Callable[[Node], str]) -> Generator[
             name = lhs.child_by_field_name("name")
             if name is not None and name.text == b"MODULE":
                 ambiguous = True
+        elif form.type == "compile_options_attribute" and not depth and not form.has_error:
+            export_all |= _exports_all(form)
         elif form.type == "fun_decl" and (clause := form.child_by_field_name("clause")):
-            if (name_arity := clause_name(clause)) in ERLANG_RAISES:
+            name_arity = clause_name(clause)
+            if not depth and not form.has_error:
+                definitions.add(name_arity)
+            if name_arity in ERLANG_RAISES:
                 shadowed.add(name_arity)
         elif form.type == "export_attribute":
             names = {function_arity(fa) for fa in form.children_by_field_name("funs")}
@@ -69,12 +89,14 @@ def module_symbols(root: Node, clause_name: Callable[[Node], str]) -> Generator[
                 for fa in form.children_by_field_name("funs"):
                     name = function_arity(fa)
                     imports[name] = f"{module_name}:{name}"
+    implicit = definitions if export_all else set()
     token = _CURRENT.set(
         Symbols(
             frozenset(exports),
+            frozenset(implicit - exports),
             imports,
             None if ambiguous else module_end,
-            frozenset(unconditional),
+            frozenset(unconditional | implicit),
             frozenset(shadowed),
         )
     )
@@ -114,9 +136,11 @@ def raises(name: str) -> bool:
     return symbols is None or (name not in symbols.shadowed and name not in symbols.imports)
 
 
-def exported(name: str) -> bool:
+def export_attributes(name: str) -> tuple[tuple[str, bool], ...]:
     symbols = _CURRENT.get()
-    return symbols is not None and name in symbols.exports
+    if symbols and name in symbols.implicit_exports:
+        return (("erlang_exported", True), ("erlang_export_all", True))
+    return (("erlang_exported", symbols is not None and name in symbols.exports),)
 
 
 def module_export(name: str, position: int) -> bool:

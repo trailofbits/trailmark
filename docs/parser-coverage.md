@@ -480,8 +480,10 @@ conditional-access calls are retained.
 
 Erlang can resolve `?MODULE:name(args)` when a preceding module attribute
 identifies one module and the exact function and arity are exported
-unconditionally. Macro overrides, uncertain arity and dynamic names can
-prevent resolution.
+unconditionally. A literal `export_all` compiler option can provide this
+evidence for unguarded definitions. Those functions also carry
+`erlang_export_all=true` unless exported explicitly. Macro overrides,
+uncertain arity and dynamic names can prevent resolution.
 
 Java parameters retain array rank, including brackets after the parameter
 name. Varargs add one array dimension. The parser records each implemented

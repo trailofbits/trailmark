@@ -30,7 +30,7 @@ from trailmark.parsers._common import (
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._walk import walk_owned
 from trailmark.parsers.erlang._symbols import (
-    exported,
+    export_attributes,
     imported,
     module_export,
     module_symbols,
@@ -191,7 +191,7 @@ def _create_function_node(
         cyclomatic_complexity=complexity,
         branches=tuple(branches),
         docstring=docstring,
-        attributes=(("erlang_arity", _arity(clause)), ("erlang_exported", exported(name))),
+        attributes=(("erlang_arity", _arity(clause)), *export_attributes(name)),
     )
     graph.nodes[func_id] = unit
     add_contains_edge(graph, module_id, func_id)

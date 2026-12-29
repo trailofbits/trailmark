@@ -981,7 +981,9 @@ def _detect_erlang(
     return EntrypointTag(
         kind=EntrypointKind.API,
         trust_level=TrustLevel.SEMI_TRUSTED_EXTERNAL,
-        description="Erlang -export declaration",
+        description="Erlang -compile(export_all)"
+        if attributes.get("erlang_export_all")
+        else "Erlang -export declaration",
         asset_value=AssetValue.MEDIUM,
     )
 
