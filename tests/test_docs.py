@@ -96,6 +96,8 @@ def pyproject_data() -> dict[str, object]:
 
 PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("CONTRIBUTING.md", "publication workflow uses the same staging action"),
+    ("CONTRIBUTING.md", "Only the first mutation baseline on a push to main writes this cache"),
+    ("CONTRIBUTING.md", "Package and release builds generate their own sources"),
     (
         "CONTRIBUTING.md",
         "retaining every test as fallback and validating each complete neutral order",
