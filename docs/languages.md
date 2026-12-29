@@ -507,8 +507,9 @@ Custom loaders, competing files, reassignment, escapes
 and dynamic member writes prevent inference. General metatable dispatch and
 callback targets remain uncertain. Named `main` functions follow the generic
 entrypoint rule. A Lua shebang marks the outer chunk. Trailmark recognizes
-selected LÖVE callbacks in `main.lua`. Other host callbacks need overrides. Lua
-syntax errors produce a warning and can leave an incomplete graph.
+[LÖVE 11.5 callbacks](entrypoints.md#löve-callbacks) in `main.lua`. Other host
+callbacks need overrides. Lua syntax errors produce a warning and can leave
+an incomplete graph.
 
 For a direct [`dofile`](https://www.lua.org/manual/5.5/manual.html#pdf-dofile)
 with one plain relative `.lua` path, `lua.dofile` evidence relates the
