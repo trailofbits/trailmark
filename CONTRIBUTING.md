@@ -90,6 +90,7 @@ uv run python -m tests.mutation_gate
 
 # Full repository campaign
 uv run python -m tests.run_mutations --workers=4
+uv run python -m tests.mutation_gate
 ```
 
 `--workers=4` already enables parallel execution. Reports are written to
@@ -113,10 +114,11 @@ inputs, Python packages, native tool binaries, relevant environment settings,
 test collection, and runner configuration match. Missing, stale, or incomplete receipts fail the run.
 The outer pytest session collects tests and dispatches mutations without replaying
 the clean suite in each shard.
-The mutation shards then execute their assigned mutants. The final
-`Mutation Testing` check requires the baseline job and all 32 mutation shards to pass.
-Each mutation shard enforces
-the reviewed gate for its assigned inventory and uploads its own reports.
+Each shard validates its assigned inventory, logs timeouts and new survivors in
+reviewed functions, and uploads the full reports and a compact `campaign.json`.
+The final `Mutation Testing` check requires the baseline job and all 32 mutation shards to pass
+validation. It scores the combined outcomes once. A small shard has no separate
+score threshold.
 
 To reproduce one CI shard locally, pass the same one-based `--shard=INDEX/TOTAL`
 to both commands (omit `--reviewed` for a full repository shard):
@@ -126,7 +128,15 @@ uv run python -m tests.run_mutations --reviewed --workers=4 --shard=1/32
 uv run python -m tests.mutation_gate --shard=1/32
 ```
 
-Omitting `--shard` runs and gates the complete campaign as before.
+Omitting `--shard` runs and gates a complete local campaign. To score a sharded
+run, put each shard's `campaign.json` in its own subdirectory under
+`coverage/outcomes` and run the following command. Use `--scope=repository`
+for the entire repository.
+
+```bash
+uv run python -m tests.mutation_campaign coverage/outcomes --shards=32 --scope=reviewed
+```
+
 Local campaigns prepare their own coverage and baselines by default. For shared
 preparation, run `--baseline-shard=1/1` with the same targets, tests, and test-order
 setting. Copy `coverage/gremlins/baseline-1-of-1.json` and
@@ -136,15 +146,26 @@ no gate report; evidence is written only after successful validation. Keep these
 files within the same trusted campaign.
 
 **Scope and gate.** Pull requests mutate the reviewed files named in
-`tests/mutation_baseline.json`. Full
-repository campaigns run on pushes to main and through the mutation workflow's
-manual trigger. The reviewed scope gates all functions in those files, including
-unchanged legacy functions. The gate rejects unreviewed survivors and incomplete
-mutation inventories in that scope. Across the entire campaign, errors, timeouts,
-pardons, and missing tests
-fail the gate, including outside the reviewed scope. An exception
-requires a reason and a fingerprint of the function and mutation; changing
-that function requires reviewing its exceptions again.
+`tests/mutation_baseline.json`. Full repository campaigns run on pushes to main
+and through the mutation workflow's manual trigger. The campaign score divides
+confirmed kills by all assigned mutants. Survivors and timeouts earn no credit.
+The upstream pytest-gremlins percentage includes timeouts, so use the final
+job summary to read Trailmark's score.
+
+The gate allows a drop of at most one percentage point from a fixed successful
+run of the same scope. At most 0.1% of all mutants may time out. The checks
+use exact counts before rounding for display.
+
+| Scope | Reference run | Confirmed kills | Minimum score (approx.) |
+| --- | --- | ---: | ---: |
+| Reviewed files | [PR #388](https://github.com/trailofbits/trailmark/actions/runs/52501052250) | 4,105 / 4,314 | 94.155% |
+| Repository | [Main at 2286e7a](https://github.com/trailofbits/trailmark/actions/runs/52397588728) | 17,406 / 21,086 | 81.548% |
+
+Errors, pardons, missing tests, skipped files, mismatched inputs, and incomplete
+or duplicate inventories invalidate the campaign, including outside the reviewed scope.
+Review records identify known survivors in the logs. They do not change the
+score. An exception requires a reason and a fingerprint of the function and
+mutation. Changing that function requires reviewing its exceptions again.
 Source hashes and mutation fingerprints use a canonical AST representation so
 reviews remain valid across supported Python versions.
 Runner and dependency changes do not expand pull-request mutation scope. Every PR
@@ -179,7 +200,9 @@ test that failed, and includes fixture teardown. Matching complete-pool orders r
 the passing baseline. For each remaining selected collection, one successful
 longest prefix also validates its shorter failure prefixes. These controls use
 the same worker budget after the mutant pool closes. A failing neutral prefix
-invalidates the campaign before scores are accepted. Survivors require no extra
+or missing execution evidence invalidates the campaign. If a control times out,
+each dependent mutant counts as a timeout. Independent controls still run.
+Survivors require no extra
 test executions. The gate verifies each reported test selection against the saved plan.
 The runner preserves exact parameter IDs and rejects skipped instrumentation.
 Tests use deterministic work bounds rather
@@ -198,9 +221,8 @@ an instrumented application source and the unmutated test selection loads
 successfully. Harness failures and unrelated internal errors remain errors.
 
 Each mutant subprocess may run for 600 seconds so the complete fallback pool can
-finish with four workers competing for CI resources. The plugin also checks
-neutral runs for sufficient headroom. All inconclusive outcomes still fail the
-gate, including timeouts and errors.
+finish with four workers competing for CI resources. Both the plugin's neutral
+timeout checks and the runner's failure-prefix controls have half that budget.
 
 **Test ordering.** Within a coverage-selected subset, component unit tests run first,
 stopping at the first failure. Shared-helper mutants retain tests from every
@@ -256,8 +278,8 @@ uv run python -m tests.benchmark_mutations --workers=4 --repeat=3 --output-dir=c
 Report directories must be distinct for independent campaigns; put them under
 ignored `coverage/` or outside the checkout. Comparisons require the exact source
 checkout that produced the reports. They reconstruct the complete mutation inventory,
-validate disjoint shard coverage and matching inputs, reject inconclusive outcomes,
-and report each outcome difference rather than comparing percentages alone.
+validate disjoint shard coverage and matching inputs, and report each outcome
+difference. A candidate timeout on a reference kill counts as a lost kill.
 The benchmark includes clean baselines, instrumented coverage preparation,
 collection, mutation execution, confirmations, and report validation. It includes
 plain unsharded pytest-gremlins only as a measurement reference; normal mutation
@@ -285,10 +307,8 @@ manual audit against each release candidate as well. Each pool uses 32 mutation
 shards and its own matching baseline. The full reference runs component tests
 first, retaining every test as fallback and validating each complete neutral
 order. This lets bounded unit tests reject nonterminating mutants before a broader
-parser example can hang. The 600-second mutant budget gives the plugin's neutral
-timeout control 300 seconds under concurrent load; timeouts and errors still fail
-the gate. Audits pass with at most 1% lost reference kills; investigate reported
-losses even when they fit that budget.
+parser example can hang. Audits allow at most 1% lost reference kills and apply
+the 0.1% timeout limit to each pool. Investigate losses even within these limits.
 Coverage-selected references require the explicit
 `--allow-coverage-reference` comparison flag; the default comparison requires an
 unfiltered full-pool reference.
