@@ -5,6 +5,7 @@ Extracts:
 
 - Top-level C functions (``function_definition``).
 - Class interfaces (``@interface ... @end``) and their method signatures.
+- Protocol declarations and explicitly adopted protocols.
 - Class implementations (``@implementation ... @end``) and their bodies.
 - Category interfaces/implementations (treated as extensions of the base
   class).
@@ -29,6 +30,7 @@ from tree_sitter_language_pack import get_language
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import (
+    Attribute,
     BranchInfo,
     CodeUnit,
     NodeKind,
@@ -78,6 +80,7 @@ from trailmark.parsers.objc._receivers import (
     message_receiver,
     record_class,
 )
+from trailmark.parsers.objc._type_relationships import collect_bases, link_bases, protocol_name
 
 _EXTENSIONS = (".m", ".mm", ".h")
 
@@ -149,6 +152,7 @@ class ObjCParser:
             with callable_scope(graph):
                 _visit_module(tree.root_node, file_path, module_id, graph)
                 _add_enum_macros(graph, module_id, file_path, source, enum_macros)
+            collect_bases(tree.root_node, module_id, graph)
             if preserve_original:
                 unit = graph.nodes[module_id]
                 graph.nodes[module_id] = replace(
@@ -183,6 +187,7 @@ class ObjCParser:
 
 
 def _link_objc_calls(graph: CodeGraph) -> None:
+    link_bases(graph)
     link_calls(graph)
     mark_conditional_calls(graph)
 
@@ -226,6 +231,8 @@ def _visit_top_level_node(
         _extract_class_interface(child, file_path, module_id, graph)
     elif child.type == "class_implementation":
         _extract_class_implementation(child, file_path, module_id, graph)
+    elif child.type == "protocol_declaration":
+        _extract_protocol(child, file_path, module_id, graph)
     elif child.type == "category_interface":
         _extract_class_interface(child, file_path, module_id, graph)
     elif child.type == "category_implementation":
@@ -294,6 +301,31 @@ def _find_function_identifier(node: Node) -> str:
         if name:
             return name
     return ""
+
+
+def _extract_protocol(node: Node, file_path: str, module_id: str, graph: CodeGraph) -> None:
+    """A protocol and a class can share a name, even in the same file."""
+    name = _first_identifier_text(node)
+    if not name:
+        return
+    owner = f"{module_id}:{protocol_name(name)}"
+    if owner not in graph.nodes:
+        graph.nodes[owner] = CodeUnit(
+            id=owner,
+            name=name,
+            kind=NodeKind.INTERFACE,
+            location=make_location(node, file_path),
+            attributes=(("objc_protocol", True),),
+        )
+        add_contains_edge(graph, module_id, owner)
+    for child in node.named_children:
+        if child.type == "method_declaration":
+            _extract_method_signature(child, file_path, owner, graph)
+        elif child.type == "qualified_protocol_interface_declaration":
+            optional = first_child_by_type(child, "@optional") is not None
+            for method in child.named_children:
+                if method.type == "method_declaration":
+                    _extract_method_signature(method, file_path, owner, graph, optional=optional)
 
 
 def _extract_class_interface(
@@ -369,14 +401,21 @@ def _extract_method_signature(
     file_path: str,
     class_id: str,
     graph: CodeGraph,
+    *,
+    optional: bool = False,
 ) -> None:
-    """Add a method node for an `@interface` method_declaration (no body)."""
+    """Add a method node for an interface or protocol declaration without a body."""
     selector = _objc_selector(node)
     if not selector:
         return
     method_id = _method_id(node, class_id, selector)
     if method_id in graph.nodes:
         return
+    attributes: list[Attribute] = [("objc_method_definition", False)]
+    if graph.nodes[class_id].kind == NodeKind.INTERFACE:
+        attributes.append(("executable", False))
+        if optional:
+            attributes.append(("objc_optional", True))
     params = _extract_objc_parameters(node)
     return_type = _extract_objc_return_type(node)
     graph.nodes[method_id] = CodeUnit(
@@ -387,7 +426,7 @@ def _extract_method_signature(
         parameters=tuple(params),
         return_type=return_type,
         cyclomatic_complexity=1,
-        attributes=(("objc_method_definition", False),),
+        attributes=tuple(attributes),
     )
     add_contains_edge(graph, class_id, method_id)
 

@@ -47,6 +47,18 @@ class CExportFacts:
     extern_c: bool
 
 
+@dataclass
+class ObjCTypeScope:
+    """Declarations and written base names in one Objective-C translation unit."""
+
+    imports: dict[str, int] = field(default_factory=dict)
+    declarations: dict[str, tuple[int, int] | None] = field(default_factory=dict)
+    implementations: dict[str, tuple[int, int] | None] = field(default_factory=dict)
+    forwards: dict[str, tuple[int, int]] = field(default_factory=dict)
+    macros: dict[str, int] = field(default_factory=dict)
+    bases: list[CodeEdge] = field(default_factory=list)
+
+
 @dataclass(frozen=True)
 class CDeclarationIndex:
     """Callable declarations of one file's unmodified parse, keyed by 1-based start point.
@@ -77,6 +89,7 @@ class CHeaderFacts:
 @dataclass
 class ParseState:
     references: dict[str, PendingReference] = field(default_factory=dict)
+    objc_types: dict[str, ObjCTypeScope] = field(default_factory=dict)
     arguments: dict[str, dict[str, ArgumentScope]] = field(default_factory=dict)
     resolved_type_files: set[str] = field(default_factory=set)
     call_sites: dict[str, CallSite] = field(default_factory=dict)
@@ -95,6 +108,7 @@ class ParseState:
 
     def merge(self, other: ParseState) -> None:
         self.references.update(other.references)
+        self.objc_types.update(other.objc_types)
         for owner, scopes in other.arguments.items():
             self.arguments.setdefault(owner, {}).update(scopes)
         self.resolved_type_files.update(other.resolved_type_files)

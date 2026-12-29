@@ -327,7 +327,11 @@ def _escape_proxy_symbol(raw_symbol: str) -> str:
 def _type_index(graph: CodeGraph) -> dict[str, str | None]:
     index: dict[str, str | None] = {}
     for node_id, node in graph.nodes.items():
-        if node.kind not in _TYPE_KINDS or dict(node.attributes).get("macro_template"):
+        if node.kind not in _TYPE_KINDS:
+            continue
+        # Objective-C protocols occupy a separate namespace from bare class types.
+        attrs = dict(node.attributes)
+        if attrs.get("macro_template") or attrs.get("objc_protocol"):
             continue
         for key in {
             node_id,

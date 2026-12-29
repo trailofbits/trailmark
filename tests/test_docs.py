@@ -1709,6 +1709,16 @@ def test_cpp_h_directory_discovery_contract() -> None:
     assert "`.h` alone does not trigger automatic detection" in text
 
 
+def test_objc_type_relationship_contract() -> None:
+    guide = _flat("docs/parser-coverage.md")
+    assert "`@interface Dog : Animal <Greeter>` inherits from `Animal` and implements" in guide
+    assert "protocol uses `module:@protocol(Greeter)`" in guide
+    assert "`executable=False` and cannot supply delegate entrypoints" in guide
+    assert "An `@optional` signature has `objc_optional=True`" in guide
+    assert "A forward `@class` declaration cannot supply a superclass" in guide
+    assert "These edges do not imply runtime dispatch" in guide
+
+
 def test_objc_conditional_implementation_contract() -> None:
     guide = _flat("docs/languages.md")
     assert "Objective-C parser retains recognized method definitions inside conditional" in guide
