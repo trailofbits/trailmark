@@ -491,6 +491,16 @@ entrypoint rule. A Lua shebang marks the outer chunk. Trailmark recognizes
 selected LÖVE callbacks in `main.lua`. Other host callbacks need overrides. Lua
 syntax errors produce a warning and can leave an incomplete graph.
 
+For a direct [`dofile`](https://www.lua.org/manual/5.5/manual.html#pdf-dofile)
+with one plain relative `.lua` path, `lua.dofile` evidence relates the
+written call to a chunk selected under the same source root. For example,
+`src/app.lua` calling `dofile("lib.lua")` can identify `lib.lua` at the
+root. The process working directory determines which file Lua opens. A
+missing or excluded file leaves the target unresolved. A shadowed loader
+does not establish this reference. Escapes, parent paths, computed names
+and arbitrary environment updates are outside the rule. The original call
+stays in the graph. The evidence adds no call to the chunk or entrypoint tag.
+
 ## R
 
 The R frontend detects `.r` and `.R` through case-insensitive extension matching.
