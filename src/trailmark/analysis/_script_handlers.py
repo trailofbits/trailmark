@@ -14,7 +14,7 @@ from trailmark.models.annotations import AssetValue, EntrypointKind, EntrypointT
 from trailmark.models.edges import EdgeKind
 from trailmark.models.entrypoints import EntrypointEvidence
 from trailmark.models.graph import CodeGraph
-from trailmark.models.nodes import NodeKind
+from trailmark.models.nodes import NodeKind, SourceLocation
 from trailmark.parsers._binding_index import syntax_nodes
 from trailmark.parsers._common import make_location, node_text
 from trailmark.parsers.julia.parser import _definition as julia_definition
@@ -218,7 +218,7 @@ def _mojo_base(item: Node) -> str:
 
 def _perl_handlers(root: Node) -> _Handlers:
     framework = ""
-    loaded: set[str] = set()
+    imported: set[str] = set()
     local = {
         _field(stmt, "name")
         for stmt in root.named_children
@@ -227,16 +227,16 @@ def _perl_handlers(root: Node) -> _Handlers:
     for item in root.named_children:
         if item.type == "package_statement":
             framework = ""
-            loaded.clear()
+            imported.clear()
         if item.type == "use_statement":
             module = _field(item, "module")
             imports = item.children[0].type == "use" and not any(
                 c.type == "stub_expression" for c in item.named_children
             )
             if imports:
-                loaded.add(module)
+                imported.add(module)
             else:
-                loaded.discard(module)
+                imported.discard(module)
             if module in _PERL_WEB:
                 framework = module if imports else ""
             if _mojo_base(item) == "Mojolicious":
@@ -261,17 +261,13 @@ def _perl_handlers(root: Node) -> _Handlers:
             continue
         if (
             framework == "Dancer2"
-            and "Dancer2::Plugin::Auth::Extensible" in loaded
+            and "Dancer2::Plugin::Auth::Extensible" in imported
             and "require_login" not in local
             and _field(handler, "function") == "require_login"
         ):
             handler = handler.child_by_field_name("arguments")
-        if handler and handler.type == "anonymous_subroutine_expression":
+        if handler and handler.type in {"anonymous_subroutine_expression", "refgen_expression"}:
             yield handler, call, framework
-        elif handler and handler.type == "refgen_expression":
-            module = node_text(handler).removeprefix("\\&").rpartition("::")[0]
-            if module in loaded:
-                yield handler, call, framework
 
 
 def _perl_route_argument(call: Node, method: str) -> Node | None:
@@ -370,10 +366,10 @@ def _mojo_handlers(body: Node, *, application: bool) -> _Handlers:
 
 
 class _PerlImports:
-    """Resolve qualified code references through the parser's package import edges."""
+    """Match qualified callback sites and conventional controller actions."""
 
     def __init__(self, graph: CodeGraph, declarations: DeclarationCache) -> None:
-        self.packages: dict[tuple[str, str], str | None] = {}
+        self.references: dict[SourceLocation, str | None] = {}
         self.functions: dict[tuple[str, str], str | None] = {}
         self.controllers: dict[Path, str] = {}
         self.routers: dict[str, list[Path]] = {}
@@ -402,7 +398,7 @@ class _PerlImports:
                 # A routing helper may sit below the application's package.
                 self.routers[path] = [file, *file.parents[: len(parts) - 1]]
         for edge in graph.edges:
-            if edge.kind not in {EdgeKind.IMPORTS, EdgeKind.CONTAINS}:
+            if edge.kind not in {EdgeKind.REFERENCES, EdgeKind.CONTAINS}:
                 continue
             source = graph.nodes.get(edge.source_id)
             target = graph.nodes.get(edge.target_id)
@@ -412,9 +408,13 @@ class _PerlImports:
                 or lower_suffix(source.location.file_path) not in {".pl", ".pm"}
             ):
                 continue
-            if edge.kind == EdgeKind.IMPORTS and target.kind == NodeKind.NAMESPACE:
-                key = source.location.file_path, target.name
-                self.packages[key] = target.id if key not in self.packages else None
+            if (
+                edge.kind == EdgeKind.REFERENCES
+                and edge.location
+                and target.kind == NodeKind.FUNCTION
+            ):
+                site = edge.location
+                self.references[site] = target.id if site not in self.references else None
             elif (
                 edge.kind == EdgeKind.CONTAINS
                 and source.kind == NodeKind.NAMESPACE
@@ -422,11 +422,6 @@ class _PerlImports:
             ):
                 key = source.id, target.name
                 self.functions[key] = target.id if key not in self.functions else None
-
-    def resolve(self, path: str, reference: str) -> str | None:
-        package, _, name = reference.removeprefix("\\&").rpartition("::")
-        owner = self.packages.get((path, package))
-        return self.functions.get((owner, name)) if owner else None
 
     def controller(self, path: str, action: str) -> str | None:
         """Require a unique conventional controller in the same package tree."""
@@ -531,7 +526,7 @@ def detect_script_handlers(
                 if perl is None:
                     perl = _PerlImports(graph, declarations)
                 if handler.type == "refgen_expression":
-                    target = perl.resolve(path, node_text(handler))
+                    target = perl.references.get(make_location(handler, path))
                 else:
                     target = perl.controller(path, _field(handler, "content"))
             else:

@@ -272,7 +272,9 @@ whether a route is mounted or a server starts.
   and `runGadget`. Use `shiny::`, `library`, `require` or an attached
   roxygen import. A gadget can also wrap a `shinyApp` call.
 - **Perl.** Dancer, Dancer2 and Mojolicious::Lite routes accept anonymous
-  subs or qualified references to unique imported package functions.
+  subs or [qualified references](entrypoint-patterns.md#perl) to functions
+  in a uniquely identified package. The route DSL must be imported, but
+  the referenced function need only be loaded.
   Dancer2 also supports `require_login` from `Dancer2::Plugin::Auth::Extensible`.
   A Mojolicious application can register an inline callback on
   `$self->routes` or a local router assigned directly from it. A literal
