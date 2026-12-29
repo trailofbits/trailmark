@@ -254,6 +254,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/entrypoint-patterns.md", "must start with a warp path or verb filter"),
     ("docs/entrypoint-patterns.md", "Trailmark tags the trailing verb lambda"),
     ("docs/entrypoint-patterns.md", "An async main attribute"),
+    ("docs/entrypoints.md", "Grouping parentheses preserve the callback."),
+    ("docs/entrypoints.md", "its own `onOpenURL` in the same file"),
     ("docs/entrypoint-patterns.md", "The second argument supplies buffers"),
     ("docs/entrypoint-patterns.md", "String-based connections and custom signals do not match"),
     ("docs/parser-coverage.md", "at most 64 syntactic source profiles"),
