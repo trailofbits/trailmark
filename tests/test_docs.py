@@ -1813,6 +1813,19 @@ def test_csharp_constructor_site_contract() -> None:
     assert "namespace imports block binding to outer namesakes" in text
 
 
+def test_powershell_declared_class_bases() -> None:
+    guide = _flat("docs/languages.md")
+    for phrase in (
+        "an `inferred` `inherits` edge from `Route`",
+        "A later declaration blocks a same-named import",
+        "leading literal `using module ./lib.psm1`",
+        "`Import-Module` does not make classes available",
+        "The first name can itself be an interface",
+        "types and interface implementations unlinked",
+    ):
+        assert phrase in guide
+
+
 def test_cpp_h_directory_discovery_contract() -> None:
     text = _flat("docs/languages.md")
     assert "C, C++, and Objective-C directory scopes accept `.h` headers" in text

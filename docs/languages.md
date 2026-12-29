@@ -546,6 +546,21 @@ header and `param` parameters, type annotations/defaults, branches, literal
 bodies with byte-offset IDs. An `else` or `elseif` on a new line after an
 assigned `if` stays in its containing callable. Repeated declarations also
 gain offset suffixes.
+
+For `class Route : Base, IDisposable`, Trailmark adds an `inferred` `inherits`
+edge from `Route` to a unique inspected class named `Base`. It checks the first
+simple name only, case-insensitively. A top-level class in the same script
+must precede its use. A later declaration blocks a same-named import.
+Directory parsing also checks leading literal `using module ./lib.psm1`
+directives with exact relative paths to inspected script modules.
+`Import-Module` does not make classes available for this lookup.
+
+The first name can itself be an interface. Trailmark leaves external .NET
+types and interface implementations unlinked. Check the header directly for
+qualified or generic names, nested declarations, ambiguous imports and
+modules loaded by name. A diagnostic in a later interface can coexist
+with an intact class edge.
+
 Unique lexical function names resolve case-insensitively as `inferred`, respecting
 script declaration order. Scoped names, receiver/static method dispatch, aliases,
 call operators and callbacks remain uncertain proxies. Alias/function-provider
