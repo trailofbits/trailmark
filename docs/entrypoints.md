@@ -218,8 +218,10 @@ whether a route is mounted or a server starts.
 - **Ruby.** Sinatra requires a bare verb block with a literal slash path
   after `require 'sinatra'` or in a direct subclass of `Sinatra::Base` or
   `Sinatra::Application`. After `register Sinatra::Namespace`, a subclass
-  can wrap routes in one literal `namespace` block. Rails, Rack and job
-  callbacks must be public instance methods.
+  can wrap routes in one literal `namespace` block. Rails controller,
+  Rack and Sidekiq callbacks must be public instance methods.
+  [Rails Active Job](entrypoint-patterns.md#rails-active-job) can also
+  invoke protected or private `perform` methods on job instances.
 - **Go.** Trailmark checks router imports, constructors, typed parameters,
   fields and embedded routers. An exported function in another inspected
   package can bind when the import matches its path under the same

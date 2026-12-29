@@ -1051,40 +1051,54 @@ def _detect_swift(
     return None
 
 
+def _active_job_base(cache: _SourceCache, owner: str) -> bool:
+    """Follow a unique inspected hierarchy to a conventional Rails base."""
+    seen: set[str] = set()
+    while owner not in seen:
+        seen.add(owner)
+        bases = set(cache.bases.get(owner, ()))
+        if len(bases) != 1:
+            return False
+        owner = bases.pop()
+        if owner not in cache.owners:
+            # Preserve Ruby's explicit top-level qualifier without accepting a
+            # suffix match on an unrelated namespace such as Other::ApplicationJob.
+            name = owner.partition(":")[2].removeprefix("::")
+            return name in {"ApplicationJob", "ActiveJob::Base"}
+    return False
+
+
 def _detect_ruby(
     cache: _SourceCache,
     unit: CodeUnit,
     path: str,
 ) -> EntrypointTag | None:
-    """Match Sinatra blocks and public instance callbacks."""
+    """Match Sinatra blocks and the dispatch rules of instance callbacks."""
     attributes = dict(unit.attributes)
     if attributes.get("ruby_sinatra_verb"):
         return api_tag("Sinatra route block")
-    if (
-        unit.kind != NodeKind.METHOD
-        or attributes.get("ruby_receiver") != "instance"
-        or attributes.get("ruby_visibility") != "public"
-    ):
+    if unit.kind != NodeKind.METHOD or attributes.get("ruby_receiver") != "instance":
         return None
-    if attributes.get("ruby_controller") is True and unit.name != "initialize":
-        return api_tag("Rails controller action")
-    if unit.name == "call" and len(unit.parameters) == 1 and unit.parameters[0].name == "env":
-        return api_tag("Rack call(env) handler")
-    if unit.name == "perform":
-        owner = cache.owners.get(unit.id, "")
-        active_job = any(
-            base.endswith((":ApplicationJob", ":ActiveJob::Base"))
-            for base in cache.bases.get(owner, [])
+    visibility = attributes.get("ruby_visibility")
+    if visibility == "public":
+        if attributes.get("ruby_controller") is True and unit.name != "initialize":
+            return api_tag("Rails controller action")
+        if unit.name == "call" and len(unit.parameters) == 1 and unit.parameters[0].name == "env":
+            return api_tag("Rack call(env) handler")
+    if unit.name != "perform" or visibility not in {"public", "protected", "private"}:
+        return None
+    # Active Job invokes perform on implicit self. Sidekiq's processor calls
+    # instance.perform from outside the job and needs a public method.
+    active_job = _active_job_base(cache, cache.owners.get(unit.id, ""))
+    if active_job or (visibility == "public" and attributes.get("ruby_worker") is True):
+        return EntrypointTag(
+            kind=EntrypointKind.THIRD_PARTY,
+            trust_level=TrustLevel.SEMI_TRUSTED_EXTERNAL,
+            description="Rails Active Job perform method"
+            if active_job
+            else "Sidekiq worker perform method",
+            asset_value=AssetValue.MEDIUM,
         )
-        if attributes.get("ruby_worker") is True or active_job:
-            return EntrypointTag(
-                kind=EntrypointKind.THIRD_PARTY,
-                trust_level=TrustLevel.SEMI_TRUSTED_EXTERNAL,
-                description="Rails Active Job perform method"
-                if active_job
-                else "Sidekiq worker perform method",
-                asset_value=AssetValue.MEDIUM,
-            )
     return None
 
 

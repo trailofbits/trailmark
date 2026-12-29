@@ -382,6 +382,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/entrypoints.md", "Existing `main` and framework tags take precedence"),
     ("docs/entrypoints.md", "Callback arrays can use `__CLASS__`"),
     ("docs/entrypoints.md", "After `register Sinatra::Namespace`"),
+    ("docs/entrypoints.md", "invoke protected or private `perform` methods"),
     ("docs/entrypoints.md", "`@MutationMapping` and `@SubscriptionMapping`"),
     ("docs/entrypoints.md", "A `@RabbitHandler` method needs `@RabbitListener`"),
     ("docs/entrypoints.md", "`shinyApp`, `shinyServer` and `runGadget`"),
@@ -1289,6 +1290,16 @@ def test_documented_example_graph(tmp_path: Path) -> None:
     assert [n["id"] for n in engine.ancestors_of("Auth._check_sig")] == ["app:Auth.verify"]
     unresolved = engine.unresolved_calls("handle_request")
     assert [row["target"] for row in unresolved] == ["proxy.unresolved:auth.verify"]
+
+
+def test_active_job_visibility_example(tmp_path: Path) -> None:
+    source = _code_block_after("docs/entrypoint-patterns.md", "### Rails Active Job", "ruby")
+    (tmp_path / "example.rb").write_text(source)
+    engine = QueryEngine.from_directory(str(tmp_path), language="auto")
+    [entry] = engine.attack_surface()
+    assert entry["node_id"] == "example:SendReceipt.perform"
+    assert entry["description"] == "Rails Active Job perform method"
+    assert entry["attributes"]["ruby_visibility"] == "private"
 
 
 def test_shared_route_handler_example(tmp_path: Path) -> None:
