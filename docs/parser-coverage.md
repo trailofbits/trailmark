@@ -692,9 +692,13 @@ Qualified and imported calls preserve their module, and variable targets remain
 uncertain. OTP callback invocation and higher-order target recovery are not inferred.
 
 Haskell links explicit imports to unique source module headers. Qualified
-calls can use the module name or an imported alias. Named exports, import
-lists, `qualified` and `hiding` constrain lookup. Ambiguous headers and
-unresolved re-exports do not establish targets.
+calls can use the module name or an imported alias. An unqualified call
+can resolve to one visible imported function or operator even when an
+unrelated file defines the same name. Named exports, import lists,
+`qualified` and `hiding` constrain lookup. Multiple visible definitions,
+ambiguous headers and unresolved re-exports do not establish targets.
+Trailmark does not expand implicit Prelude imports or enumerate the exports
+of unavailable packages.
 
 Haskell local where/let declarations have owner-qualified IDs and separate body
 metrics. Function/lambda/case binders prevent unrelated global binding. Parenthesized,

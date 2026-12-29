@@ -1711,6 +1711,7 @@ def test_zig_typed_local_navigation_contract() -> None:
         ("parser-coverage", "the static prefix `found.vars` identifies the rule"),
         ("parser-coverage", "Ruby records literal top-level `require_relative` imports"),
         ("parser-coverage", "Haskell links explicit imports to unique source module headers"),
+        ("parser-coverage", "one visible imported function or operator"),
         ("parser-coverage", "unconditional forwarding macro"),
         ("parser-coverage", "`objc_declaration_markers`"),
     ],
