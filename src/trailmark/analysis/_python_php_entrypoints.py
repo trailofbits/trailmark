@@ -72,7 +72,7 @@ _DRF_GENERIC_BASES = {
     "rest_framework.viewsets.ModelViewSet",
     "rest_framework.viewsets.ReadOnlyModelViewSet",
 }
-_LARAVEL_METHODS = {"get", "post", "put", "patch", "delete", "options", "any", "match"}
+_LARAVEL_METHODS = {"get", "post", "put", "patch", "delete", "options", "query", "any", "match"}
 
 
 @dataclass(frozen=True)
