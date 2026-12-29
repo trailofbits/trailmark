@@ -13,6 +13,7 @@ from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import TYPE_KINDS, CodeUnit, NodeKind, SourceLocation
 from trailmark.parsers._binding_index import scope_index, syntax_nodes
 from trailmark.parsers._common import first_child_by_type, make_location, node_text
+from trailmark.parsers._java_inheritance import JavaInheritance
 
 
 def explicit_imports(root: Node, *, wildcards: set[str] | None = None) -> dict[str, str | None]:
@@ -226,12 +227,16 @@ class QualifiedCalls:
         self.calls: dict[SourceLocation, tuple[str, str, int]] = {}
         self.members: dict[str, set[SourceLocation]] = defaultdict(set)
         self.base_names: dict[SourceLocation, set[str]] = defaultdict(set)
+        self._java = JavaInheritance()
 
     def collect(self, graph: CodeGraph, root: Node, package: str) -> None:
         self.packages[graph.root_path] = package
         if root.has_error:
             return
-        imports = explicit_imports(root)
+        wildcards: set[str] = set()
+        imports = explicit_imports(root, wildcards=wildcards)
+        if graph.language == "java":
+            self._java.collect(root, graph.root_path, imports, wildcards)
         extra = _extra_bindings(root, graph.root_path, self.members)
         # Kotlin delegation clauses and some Java generic or interface bases
         # have no resolved graph edge. Keep their names for shadow checks only.
@@ -266,6 +271,7 @@ class QualifiedCalls:
 
     def link(self, graph: CodeGraph) -> None:
         """Resolve a single fixed-arity declaration, never a name-only match."""
+        self._java.link(graph, self.packages)
         if not self.calls:
             return
         owners: dict[str, str] = {}

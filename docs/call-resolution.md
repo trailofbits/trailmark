@@ -154,6 +154,26 @@ allows. The limit includes unnamed and defaulted parameters. Variadic
 signatures, parameter packs and unresolved signature macros do not
 supply this limit.
 
+## Java inherited methods
+
+Inside a named Java subclass, a bare call such as `alpha(7)` can reach an
+inspected superclass method with `inferred` confidence. Trailmark searches
+the class chain before falling back to an enclosing method. Matching uses
+fixed positional arity and keeps the nearest override of a known signature.
+A static caller needs a static target. Package access must hold along the
+entire inheritance path.
+
+For `class Pair extends Base`, Trailmark checks enclosing types, explicit
+imports and the current package. A qualified superclass name or a unique
+inspected wildcard import can also identify the base. The same lookup
+governs the superclass edge and explicit `super()` constructor chaining.
+
+This lookup covers top-level and member classes. Competing same-arity
+overloads, varargs, missing ancestors, cycles and interface dispatch can
+leave inherited calls unresolved. An enclosing class’s inherited member
+type can also block an import. The parser does not simulate the classpath,
+infer argument types or select an override at runtime.
+
 ## Java and Kotlin type calls
 
 A simple type name can identify a Java static method or a Kotlin object or
