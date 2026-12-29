@@ -239,6 +239,8 @@ whether a route is mounted or a server starts.
   Named handlers can resolve locally or through `crate`, `self` or `super`
   paths into inspected modules. Inline modules and path overrides block
   conventional file lookup. Direct closures bind by source position.
+  For these three frameworks, grouping parentheses preserve registration.
+  An immutable local alias can bind to the named handler at its initializer.
 - **C and C++.** The `libuv.stream` rule checks the third argument of
   `uv_read_start` and `uv_listen` against same-file callback signatures.
   In C++, `qt.connect` matches selected Qt input signals with `this` as

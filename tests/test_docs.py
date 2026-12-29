@@ -163,6 +163,12 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/entrypoints.md", "Unary gRPC methods require an embedded server stub"),
     ("docs/entrypoints.md", "`axum.route`, `actix-web.route` and `warp.route`"),
     ("docs/entrypoints.md", "Direct closures bind by source position"),
+    ("docs/entrypoints.md", "An immutable local alias can bind to the named handler"),
+    (
+        "docs/entrypoint-patterns.md",
+        "initializer and keeps `selected` in the registration evidence",
+    ),
+    ("docs/entrypoint-patterns.md", "Mutable bindings, alias chains and computed handler values"),
     ("docs/entrypoints.md", "Ktor requires a routing import"),
     ("docs/entrypoint-patterns.md", "a unique top-level extension with a Ktor receiver"),
     (

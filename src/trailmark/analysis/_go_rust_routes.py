@@ -18,9 +18,10 @@ from trailmark.models.annotations import AssetValue, EntrypointKind, EntrypointT
 from trailmark.models.entrypoints import EntrypointEvidence
 from trailmark.models.graph import CodeGraph, source_manifests
 from trailmark.models.nodes import NodeKind
-from trailmark.parsers._binding_index import ScopeIndex, syntax_nodes
+from trailmark.parsers._binding_index import ScopeIndex, pattern_names, syntax_nodes
 from trailmark.parsers._common import make_location, node_text
 from trailmark.parsers.go.parser import _RECEIVER_BINDINGS, _RECEIVER_SCOPES
+from trailmark.parsers.rust._contract_syntax import _local_patterns
 from trailmark.parsers.rust._scopes import _use_paths
 
 
@@ -712,13 +713,30 @@ def _actix_adapters(root: Node) -> Iterator[str]:
                 yield _field(receiver, "type")
 
 
+def _rust_expression(node: Node) -> Node:
+    """Look through grouping without changing the source node kept for evidence."""
+    while node.type == "parenthesized_expression" and not node.has_error:
+        node = next(child for child in node.named_children if not child.is_extra)
+    return node
+
+
+def _rust_spellings(name: str) -> tuple[str, str]:
+    """The raw identifier prefix is not part of the name."""
+    name = name.removeprefix("r#")
+    return name, f"r#{name}"
+
+
 def _let_value(scope: ScopeIndex, node: Node) -> Node | None:
-    name = node_text(node)
-    binding = scope.declaration(node, name, ordered=True)
+    spellings = _rust_spellings(node_text(node))
+    binding = max(
+        (decl for name in spellings if (decl := scope.declaration(node, name, ordered=True))),
+        key=lambda decl: decl.start_byte,
+        default=None,
+    )
     if (
         binding
         and binding.type == "let_declaration"
-        and _field(binding, "pattern") == name
+        and _field(binding, "pattern") in spellings
         and not any(c.type == "mutable_specifier" for c in binding.named_children)
     ):
         return binding.child_by_field_name("value")
@@ -750,12 +768,23 @@ class _RustModule:
                 if target:
                     self.functions.setdefault(_field(item, "name"), []).append(target)
 
-    def _shadowed(self, node: Node, name: str) -> bool:
-        if self.scope.declaration(node, name, ordered=True):
+    def _shadowed(self, node: Node, name: str, *, since: Node | None = None) -> bool:
+        spellings = _rust_spellings(name)
+        if since is None and any(self.scope.declaration(node, n, ordered=True) for n in spellings):
             return True
         # A block's imports and items apply even before their declaration.
-        parent = node.parent
-        while parent and parent != self.module:
+        child = node
+        while (parent := child.parent) and parent != self.module:
+            if since is not None:
+                if parent.start_byte < since.start_byte:
+                    break
+                if parent.type == "function_item":
+                    return True
+            if any(
+                not pattern_names(p).isdisjoint(spellings)
+                for p in _local_patterns(parent, child, node.start_byte)
+            ):
+                return True
             if parent.type == "block":
                 if parent not in self.local_items:
                     names = set()
@@ -767,12 +796,13 @@ class _RustModule:
                         ):
                             names.update(alias for _, alias in _use_paths(arg))
                     self.local_items[parent] = names
-                if name in self.local_items[parent] or "*" in self.local_items[parent]:
+                if not self.local_items[parent].isdisjoint((*spellings, "*")):
                     return True
-            parent = parent.parent
+            child = parent
         return False
 
     def qualified(self, function: Node) -> tuple[str, ...]:
+        function = _rust_expression(function)
         if function.type not in {"identifier", "scoped_identifier"}:
             return ()
         parts = node_text(function).split("::")
@@ -788,9 +818,15 @@ class _RustModule:
         return ""
 
     def bind(self, handler: Node) -> list[str]:
+        handler = _rust_expression(handler)
         if handler.type == "closure_expression":
             target = self.targets.get((handler.start_point.row + 1, handler.start_point.column))
             return [target] if target else []
+        if handler.type == "identifier" and (value := _let_value(self.scope, handler)):
+            if self._shadowed(handler, node_text(handler), since=value):
+                return []
+            # Resolve one immutable binding at the initializer's source position.
+            handler = _rust_expression(value)
         if handler.type == "identifier":
             name = node_text(handler)
             if name not in self.imports and not self._shadowed(handler, name):
@@ -798,6 +834,7 @@ class _RustModule:
         return [target for key in self.references(handler) for target in self.files.get(key, [])]
 
     def actix(self, handler: Node, adapters: set[tuple[Path, str]]) -> list[str]:
+        handler = _rust_expression(handler)
         if handler.type != "call_expression":
             return self.bind(handler)
         constructor = handler.child_by_field_name("function")
@@ -858,6 +895,7 @@ class _RustModule:
             node = pending.pop()
             if node is None:
                 break
+            node = _rust_expression(node)
             if node.type == "identifier":
                 pending.append(_let_value(self.scope, node))
                 continue
@@ -892,6 +930,7 @@ def _warp_filter_head(node: Node | None, scope: ScopeIndex) -> Node | None:
     for _ in range(32):
         if node is None:
             break
+        node = _rust_expression(node)
         if node.type == "identifier":
             node = _let_value(scope, node)
             continue
@@ -964,7 +1003,7 @@ def _rust_routes(
                 yield _Registration(call, "axum", "FALLBACK", args[0], None, bindings.bind(args[0]))
             continue
         if registration == "to":
-            if receiver and (builder := receiver.child_by_field_name("function")):
+            if receiver and (builder := _rust_expression(receiver).child_by_field_name("function")):
                 path = bindings.qualified(builder)
                 if path[:-1] == ("actix_web", "web") and path[-1] in _VERBS | {"route"}:
                     yield _Registration(
@@ -978,7 +1017,10 @@ def _rust_routes(
             continue
         current = args[1]
         pending: list[tuple[str, Node]] = []
-        while current is not None and current.type == "call_expression":
+        while current is not None:
+            current = _rust_expression(current)
+            if current.type != "call_expression":
+                break
             verb = current.child_by_field_name("function")
             handlers = _named(current.child_by_field_name("arguments"))
             if verb is None or len(handlers) != 1:
