@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import re
 from collections.abc import Iterator
+from itertools import pairwise
 from pathlib import Path
 
 import tree_sitter_sql
@@ -114,6 +115,8 @@ def _extract_declaration(
     file_path: str,
     module_id: str,
     graph: CodeGraph,
+    *,
+    routine_options: list[_Token] | None = None,
 ) -> None:
     qualified = _declaration_name(node)
     if qualified is None:
@@ -154,7 +157,11 @@ def _extract_declaration(
     add_contains_edge(graph, container_id, unit_id)
 
     if kind in {NodeKind.VIEW, NodeKind.FUNCTION, NodeKind.PROCEDURE}:
-        _add_dependencies(node, unit_id, qualified, module_id, file_path, graph)
+        # Prefer native relation locations. A routine declaration can be intact
+        # even when its quoted body is opaque or missing from the syntax tree.
+        linked = _add_dependencies(node, unit_id, qualified, module_id, file_path, graph)
+        if routine_options is not None and (not linked or node.has_error):
+            _routine_dependencies(_routine_body(routine_options), unit_id, module_id, graph, linked)
 
 
 def _declaration_name(node: Node) -> tuple[str | None, str] | None:
@@ -210,11 +217,19 @@ def _add_dependencies(
     module_id: str,
     file_path: str,
     graph: CodeGraph,
-) -> None:
+) -> set[str]:
     skipped_declaration = False
     seen: set[str] = set()
-    for child in _walk(node):
-        if child.type != "object_reference":
+    children = _walk(node)
+    # Recovery can consume the closing $$ as the end of an identifier. Let
+    # the statement scanner check the delimiter before accepting those names.
+    if node.has_error and any(c.type == "dollar_quote" and c.is_missing for c in children):
+        return seen
+    ignored = set()
+    if node.has_error or any(child.type == "cte" for child in children):
+        ignored = _native_non_tables(node)
+    for child in children:
+        if child.type != "object_reference" or child.start_byte in ignored:
             continue
         reference = _object_reference(child)
         if reference is None:
@@ -238,6 +253,7 @@ def _add_dependencies(
                 attributes=(("relationship", "sql_dependency"),),
             )
         )
+    return seen
 
 
 def _is_relation_reference(node: Node) -> bool:
@@ -246,6 +262,14 @@ def _is_relation_reference(node: Node) -> bool:
     # INSERT INTO and DELETE FROM contain the target directly.
     if parent is not None and parent.type in {"insert", "from"}:
         return True
+    # MERGE places both simple operands directly on the statement.
+    if parent is not None and parent.type == "statement":
+        previous = node.prev_named_sibling
+        return (
+            previous is not None
+            and previous.type in {"keyword_into", "keyword_using"}
+            and any(child.type == "keyword_merge" for child in parent.named_children)
+        )
     while parent is not None:
         if parent.type == "invocation":
             return False
@@ -346,6 +370,7 @@ def _extract_routines(
         end_params = _parameter_end(tokens, cursor)
         if end_params == cursor:
             continue
+        options = tokens[end_params + 1 :]
         start, end = tokens[0][1], tokens[-1][2]
         byte_start = len(text[:start].encode("utf-8"))
         declaration_end = tokens[-2][2] if tokens[-1][0] == ";" else end
@@ -353,7 +378,14 @@ def _extract_routines(
         # Error recovery may absorb following declarations or stop inside a
         # quoted body. Only trust a native routine with the same lexical bounds.
         if native is not None and native.end_byte == len(text[:declaration_end].encode("utf-8")):
-            _extract_declaration(native, kind, file_path, module_id, graph)
+            _extract_declaration(
+                native,
+                kind,
+                file_path,
+                module_id,
+                graph,
+                routine_options=options,
+            )
             continue
         location = SourceLocation(
             file_path,
@@ -375,7 +407,7 @@ def _extract_routines(
         )
         container = f"{module_id}:{schema}" if schema else module_id
         add_contains_edge(graph, container if container in graph.nodes else module_id, unit_id)
-        _routine_dependencies(_routine_body(tokens[end_params + 1 :]), unit_id, module_id, graph)
+        _routine_dependencies(_routine_body(options), unit_id, module_id, graph)
 
 
 def _routine_header(tokens: list[_Token]) -> tuple[NodeKind, str | None, str, int] | None:
@@ -413,55 +445,222 @@ def _parameter_end(tokens: list[_Token], cursor: int) -> int:
 
 
 def _routine_body(body: list[_Token]) -> list[_Token]:
-    # Dollar/single quoted AS bodies are SQL at one deeper lexical level.
+    """Exclude routine options such as SET work_mem FROM CURRENT."""
     for index, token in enumerate(body[:-1]):
-        if token[0].upper() != "AS":
+        word = token[0].upper()
+        if word == "RETURN" or (word == "BEGIN" and body[index + 1][0].upper() == "ATOMIC"):
+            return body[index:]
+        if word != "AS":
             continue
         literal = body[index + 1][0]
-        tag = _dollar_quote_tag(literal, 0)
-        if tag:
-            return list(_tokens(literal[len(tag) : -len(tag)]))
+        # LANGUAGE can follow AS. A C routine's library name, for example,
+        # uses the same quoting syntax but contains no SQL.
+        sql = any(
+            key.upper() == "LANGUAGE"
+            and (value in {"'sql'", "'plpgsql'"} or _identifier(value) in {"sql", "plpgsql"})
+            for (key, _, _), (value, _, _) in pairwise(body)
+        )
+        if not sql:
+            return []
         if literal.startswith("'"):
+            if not literal.endswith("'") or literal.count("'") % 2:
+                return []
+            # A continuation can split even a table name across literals.
+            if index + 2 < len(body) and body[index + 2][0].startswith("'"):
+                return []
             return list(_tokens(literal[1:-1].replace("''", "'")))
+        if (tag := _dollar_quote_tag(literal, 0)) and literal.endswith(tag):
+            return list(_tokens(literal[len(tag) : -len(tag)]))
         break
-    return body
+    return []
 
 
-def _routine_dependencies(
-    body: list[_Token], unit_id: str, module_id: str, graph: CodeGraph
-) -> None:
-    seen: set[str] = set()
+def _cte_reads(body: list[_Token]) -> Iterator[tuple[int, int]]:
+    """Yield (FROM/JOIN/USING index, identifier offset) for local WITH references."""
+    if not any(token.upper() == "WITH" for token, _, _ in body):
+        return
+    words = [word.upper() for word, _, _ in body]
+    # A reverse pass pairs parentheses and bounds each WITH by its containing
+    # query. Jumping over balanced groups keeps deeply nested CTEs linear.
+    limits = [len(words)]
+    closes: dict[int, int] = {}
+    starts: dict[int, list[tuple[str, int]]] = {}
+    for index in reversed(range(len(words))):
+        word = words[index]
+        if word == ";":
+            limits = [index]
+        elif word == ")":
+            limits.append(index)
+        elif word == "(" and len(limits) > 1:
+            closes[index] = limits.pop()
+        elif word == "WITH":
+            cursor = index + 1
+            recursive = words[cursor : cursor + 1] == ["RECURSIVE"]
+            if recursive:
+                cursor += 1
+            while cursor < limits[-1] and re.fullmatch(_IDENTIFIER, body[cursor][0]):
+                name = _identifier(body[cursor][0])
+                cursor += 1
+                if cursor in closes:  # Optional output column list.
+                    cursor = closes[cursor] + 1
+                if words[cursor : cursor + 1] != ["AS"]:
+                    break
+                cursor += 1
+                if words[cursor : cursor + 2] == ["NOT", "MATERIALIZED"]:
+                    cursor += 2
+                elif words[cursor : cursor + 1] == ["MATERIALIZED"]:
+                    cursor += 1
+                if cursor not in closes:
+                    break
+                cursor = closes[cursor] + 1
+                # Nonrecursive definitions see only preceding siblings.
+                start = index if recursive else cursor
+                starts.setdefault(start, []).append((name, limits[-1]))
+                if words[cursor : cursor + 1] != [","]:
+                    break
+                cursor += 1
+
+    visible: dict[str, int] = {}
+    for index, word in enumerate(words[:-1]):
+        for name, end in starts.get(index, ()):
+            # A nested namesake must not shorten an outer binding.
+            visible[name] = max(visible.get(name, 0), end)
+        if word not in {"FROM", "JOIN", "USING"} or (
+            word == "FROM" and index and words[index - 1] == "DELETE"
+        ):
+            continue
+        cursor = index + 1
+        if words[cursor] == "ONLY":
+            cursor += 1
+            if words[cursor : cursor + 1] == ["("]:
+                cursor += 1
+        if cursor < len(body) and words[cursor + 1 : cursor + 2] != ["."]:
+            name, offset, _ = body[cursor]
+            if visible.get(_identifier(name), 0) > index:
+                yield index, offset
+
+
+def _update_action(body: list[_Token], index: int) -> bool:
+    """Row locks, conflict actions and MERGE actions name no new table."""
+    previous = body[index - 1][0].upper() if index else ""
+    return previous in {"FOR", "KEY", "DO"} or (
+        previous == "THEN" and body[index + 1][0].upper() == "SET"
+    )
+
+
+def _native_non_tables(node: Node) -> set[int]:
+    """Exclude local reads and misparsed lock operands at their exact byte offsets."""
+    sites: set[int] = set()
+    for clause in node.named_children:
+        if clause.type not in {"function_body", "procedure_body"}:
+            continue
+        # Scan inside a dollar literal, or across a BEGIN ATOMIC block. An
+        # ERROR node can split a lock clause between separate statements.
+        start = next(
+            (n.end_byte for n in clause.named_children if n.type == "dollar_quote"),
+            clause.start_byte,
+        )
+        text = (clause.text or b"")[start - clause.start_byte :].decode("utf-8")
+        body = list(_tokens(text))
+        offsets = {offset for _, offset in _cte_reads(body)}
+        offsets.update(
+            body[i + 1][1]
+            for i, token in enumerate(body[:-1])
+            if token[0].upper() == "UPDATE" and _update_action(body, i)
+        )
+        previous, position = 0, start
+        for offset in sorted(offsets):
+            position += len(text[previous:offset].encode())
+            previous = offset
+            sites.add(position)
+    return sites
+
+
+def _relation_operand(body: list[_Token], index: int) -> tuple[str | None, str] | None:
+    """Read a possible relation operand in a routine."""
+    cursor = index + 1
+    modifier = body[cursor][0].upper()
+    if modifier == "LATERAL":
+        # A subquery is scanned separately. A function is not a relation edge.
+        return None
+    if modifier == "ONLY":
+        cursor += 1
+        if cursor < len(body) and body[cursor][0] == "(":
+            cursor += 1
+    if cursor >= len(body) or not re.fullmatch(_IDENTIFIER, body[cursor][0]):
+        return None
+    schema, name = None, body[cursor][0]
+    cursor += 1
+    if cursor < len(body) and body[cursor][0] == ".":
+        cursor += 1
+        if cursor >= len(body) or not re.fullmatch(_IDENTIFIER, body[cursor][0]):
+            return None
+        schema, name = name, body[cursor][0]
+        cursor += 1
+    # INSERT INTO can have a column list at the same position as call arguments.
+    if body[index][0].upper() != "INTO" and cursor < len(body) and body[cursor][0] == "(":
+        return None
+    return schema, name
+
+
+def _relation_keywords(body: list[_Token]) -> Iterator[int]:
+    """Yield positions where a statement can introduce a table reference."""
     expressions: list[str] = []
+    cursor_command = False
+    using_depth = None
     for index, token in enumerate(body[:-1]):
         word = token[0].upper()
         previous = body[index - 1][0].upper() if index else ""
-        if word == "(":
+        if word == ";":
+            cursor_command = False
+            using_depth = None
+        elif word in {"FETCH", "MOVE"} and previous in {"", ";", "BEGIN", "THEN", "ELSE", "LOOP"}:
+            cursor_command = True
+        elif word == "(":
             expressions.append(previous)
         elif word == ")" and expressions:
             expressions.pop()
+        # USING introduces a source in MERGE and DELETE, but can also pass
+        # arguments to EXECUTE or give a list of columns in JOIN.
+        if (previous, word) in {("DELETE", "FROM"), ("MERGE", "INTO")}:
+            using_depth = len(expressions)
+        if word == "USING" and using_depth == len(expressions):
+            using_depth = None
+            yield index
         if word not in {"FROM", "JOIN", "UPDATE", "INTO"}:
             continue
         # SELECT INTO names local variables. EXTRACT and similar expressions
         # use FROM to introduce a value, not a relation.
         if word == "INTO" and previous not in {"INSERT", "MERGE"}:
             continue
-        if (
-            word == "FROM"
-            and expressions
-            and expressions[-1] in {"EXTRACT", "SUBSTRING", "TRIM", "OVERLAY"}
-        ):
+        if word == "UPDATE" and _update_action(body, index):
             continue
-        target_name = body[index + 1][0]
-        if re.fullmatch(_IDENTIFIER, target_name) is None:
+        if word == "FROM":
+            if cursor_command and not expressions:
+                continue
+            if expressions and expressions[-1] in {"EXTRACT", "SUBSTRING", "TRIM", "OVERLAY"}:
+                continue
+            # DISTINCT alone can be a column label, as in SELECT id AS distinct FROM t.
+            if previous == "DISTINCT":
+                before = [t[0].upper() for t in body[max(0, index - 3) : index - 1]]
+                if before[-1:] == ["IS"] or before == ["IS", "NOT"]:
+                    continue
+        yield index
+
+
+def _routine_dependencies(
+    body: list[_Token], unit_id: str, module_id: str, graph: CodeGraph, seen: set[str] | None = None
+) -> None:
+    if seen is None:
+        seen = set()
+    local_reads = {i for i, _ in _cte_reads(body)}
+    for index in _relation_keywords(body):
+        if index in local_reads:
             continue
-        target_schema = None
-        after_name = index + 2
-        if index + 3 < len(body) and body[index + 2][0] == ".":
-            target_schema, target_name = target_name, body[index + 3][0]
-            after_name = index + 4
-        if word != "INTO" and after_name < len(body) and body[after_name][0] == "(":
+        operand = _relation_operand(body, index)
+        if operand is None:
             continue
-        target = _sql_reference_id(graph, module_id, target_schema, target_name)
+        target = _sql_reference_id(graph, module_id, *operand)
         if target not in seen:
             seen.add(target)
             graph.edges.append(
