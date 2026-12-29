@@ -603,7 +603,9 @@ namespaces, modules, classes/structures/interfaces/enums, methods, constructors,
 property accessor bodies, lambdas, parameters/defaults/types, return types,
 branches and imports. IDs include containers (`file:Demo.App.Main`); overloads
 are distinct nodes with source-position suffixes. Lambdas own their bodies and
-have byte-offset IDs.
+have byte-offset IDs. Method and parameter attributes can appear on the
+same line as their declarations. In `Sub Run(<Input> value As String)`,
+the attribute belongs to `value` and cannot mark `Run` as an entrypoint.
 
 Unique same-container calls and explicit calls through known local modules or
 Shared methods resolve case-insensitively as `inferred`. Parameter/local shadows,
