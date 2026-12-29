@@ -998,6 +998,14 @@ assignment such as `r = gin.Default()`.
 A direct inline callback binds by its source position. A bare function
 name resolves in the same package and directory.
 
+Grouping parentheses preserve the HTTP handler binding. Trailmark also
+follows one local alias such as `h := serve` or `var h http.HandlerFunc = serve`.
+The initializer must name a function or method value. Evidence keeps the
+written argument and registration span. A write to the alias or taking
+its address blocks resolution, even inside a branch or closure. Package
+variables, alias chains and custom named function types remain unresolved.
+A local type or alias cannot supply the fields or methods of a package namesake.
+
 For an exported function such as `pages.Show`, Trailmark checks the import
 path against the inspected package's directory and module name. It honors
 import aliases. Both packages must share the same nearest `go.mod` within
