@@ -453,9 +453,12 @@ After each file is parsed, Trailmark links the graph by name:
   and competing base methods stay unresolved. A missing external base does not
   discard a unique local or free-function match, but that match is `inferred`.
 - `inherits` and `implements` edges link to unique type declarations within one
-  language before entrypoint detection runs. These links are name-based and
-  `inferred`, except that Python bases use lexical import and local bindings;
-  an unavailable or ambiguous Python base never falls back to an unrelated name.
+  language before entrypoint detection runs. These links generally use names
+  and `inferred` confidence. Python bases use lexical import and local bindings,
+  so an unavailable or ambiguous Python base never falls back to an unrelated name.
+  Solidity bases respect [named and namespace imports](call-resolution.md)
+  and a single plain import. An unavailable or ambiguous import in these cases
+  cannot select an unrelated type by name.
 - `type_uses` edges link type names to type declarations. They are linked
   within each language first; in a polyglot parse, a reference still unmatched
   after that can link to a same-named type in another language. Lean owns its

@@ -37,7 +37,7 @@ from trailmark.parsers._declarations import (
     resolve_local_method_calls,
 )
 from trailmark.parsers._evidence import collect_source_evidence
-from trailmark.parsers._solidity_syntax import callee_start
+from trailmark.parsers._solidity_syntax import call_receiver, callee_start
 from trailmark.parsers._walk import walk_owned
 from trailmark.parsers.solidity._libraries import mark_library_calls, resolve_library_calls
 from trailmark.parsers.solidity._modifiers import link_calls, resolve_modifier_calls
@@ -47,6 +47,7 @@ from trailmark.parsers.solidity._state import (
     collect_storage_types,
     extract_state_variables,
 )
+from trailmark.parsers.solidity._super import link_imported_bases, resolve_super_calls, super_call
 
 _BRANCH_NODE_TYPES = frozenset(
     {
@@ -95,8 +96,10 @@ class SolidityParser:
         module_id = module_id_from_path(file_path)
         with callable_scope(graph):
             _visit_module(tree.root_node, file_path, module_id, graph)
+        link_imported_bases(tree.root_node, file_path, graph)
         resolve_local_method_calls(graph)
         resolve_inherited_method_calls(graph)
+        resolve_super_calls(graph)
         resolve_modifier_calls(graph)
         mark_library_calls(tree.root_node, file_path, module_id, graph)
         resolve_library_calls(graph)
@@ -200,10 +203,9 @@ def _extract_inheritance(
 
 def _extract_type_name(node: Node) -> str:
     """Extract a type name from a user_defined_type or identifier node."""
-    for child in node.children:
-        if child.type == "identifier":
-            return node_text(child)
-    return node_text(node)
+    return ".".join(node_text(c) for c in node.children if c.type == "identifier") or node_text(
+        node
+    )
 
 
 def _visit_contract_body(
@@ -419,7 +421,13 @@ def _function_attributes(
             attributes.append(("solidity_override", "true"))
     if container_kind is not None:
         attributes.append(("solidity_container_kind", container_kind.value))
-    if container_kind == NodeKind.LIBRARY:
+    if (
+        container_kind == NodeKind.CONTRACT
+        and node.type == "function_definition"
+        and node.child_by_field_name("body") is None
+    ):
+        attributes.append(("solidity_declaration_kind", "abstract"))
+    if container_kind in {NodeKind.LIBRARY, NodeKind.CONTRACT}:
         # Unnamed parameters are omitted from the public named-parameter list.
         parameters = [c for c in node.named_children if c.type == "parameter"]
         if any(p.child_by_field_name("name") is None for p in parameters):
@@ -545,7 +553,15 @@ def _add_call_edges(
             if modifier
             else (),
         )
-        graph.edges.append(edge if modifier else guard_call(edge, call_node, graph=graph))
+        receiver = call_receiver(call_node)
+        if (
+            receiver is not None
+            and receiver.type == "identifier"
+            and node_text(receiver) == "super"
+        ):
+            graph.edges.append(super_call(edge, call_node))
+        else:
+            graph.edges.append(edge if modifier else guard_call(edge, call_node, graph=graph))
 
 
 def _call_confidence(call_name: str) -> EdgeConfidence:
