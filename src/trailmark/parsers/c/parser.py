@@ -781,6 +781,24 @@ def _find_func_declarator(node: Node | None) -> Node | None:
     return result
 
 
+def fixed_parameter_count(node: Node, named_count: int) -> int | None:
+    """Count C23 unnamed parameters without adding synthetic names to the graph."""
+    declarator = _find_func_declarator(node.child_by_field_name("declarator"))
+    params = declarator.child_by_field_name("parameters") if declarator else None
+    if params is None or params.has_error:
+        return None
+    fields = [p for p in params.named_children if not p.is_extra]
+    if any(p.type != "parameter_declaration" for p in fields):
+        return None
+    if len(fields) == 1:
+        # A whole parameter-list macro looks like one type in unexpanded source.
+        if named_count > 1:
+            return named_count
+        if fields[0].text == b"void":
+            return 0
+    return len(fields)
+
+
 def _parse_param_declaration(node: Node) -> Parameter | None:
     """Parse a parameter_declaration into a Parameter."""
     type_node = node.child_by_field_name("type")

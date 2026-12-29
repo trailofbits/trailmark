@@ -166,6 +166,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/parser-coverage.md", "These nodes own their calls and branches"),
     ("docs/parser-coverage.md", "a function literal returned as the sole result"),
     ("docs/parser-coverage.md", "Rust closures inside functions and methods"),
+    ("docs/entrypoint-patterns.md", "including unnamed parameters in C23"),
+    ("docs/entrypoint-patterns.md", "an ellipsis disqualifies the definition"),
     ("docs/call-resolution.md", "the closure owns the call to `render`"),
     ("docs/entrypoints.md", "Unary gRPC methods require an embedded server stub"),
     ("docs/entrypoints.md", "stable local aliases"),

@@ -235,6 +235,12 @@ def is_main(unit: CodeUnit, declarations: DeclarationCache) -> bool:
             return False
         if unit.name not in {"WinMain", "wWinMain"}:
             return unit.name in {"main", "wmain"}
+        if extension == ".c":
+            from trailmark.parsers.c.parser import fixed_parameter_count as c_parameter_count
+
+            node = declarations.declaration(unit)
+            if node is not None:
+                return c_parameter_count(node, len(unit.parameters)) == 4
         if extension in {".cc", ".cpp", ".cxx"}:
             from trailmark.parsers.cpp.parser import fixed_parameter_count
 

@@ -803,6 +803,11 @@ Trailmark recognizes free functions named `main` or `wmain` and four-argument
 `WinMain` or `wWinMain` functions. The startup tag defaults to `user_input`,
 `trusted_internal`, `low`.
 
+For C definitions of `WinMain` and `wWinMain`, Trailmark counts all four
+parameters, including unnamed parameters in C23. A fifth parameter or
+an ellipsis disqualifies the definition. This source rule leaves the
+calling convention, subsystem and actual startup selection to the build.
+
 - **Scope:** function
 - **Pattern:** `^\s*int\s+main\s*\(` at file scope.
 - **Source:** C11 §5.1.2.2.1
