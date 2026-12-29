@@ -235,6 +235,14 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
         "Solidity receiver calls inside comparisons retain the callee text",
     ),
     (
+        "docs/call-resolution.md",
+        "Solidity `super.calc()` can reach the nearest implemented `internal` or `public` method",
+    ),
+    (
+        "docs/call-resolution.md",
+        "Adding a descendant with multiple bases can therefore turn an earlier `super` binding",
+    ),
+    (
         "docs/languages.md",
         "The inherited `effect` string is retained on unannotated implementations",
     ),

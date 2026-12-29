@@ -82,6 +82,19 @@ Solidity receiver calls inside comparisons retain the callee text and each call'
 own span, excluding preceding comparison operands. Repeated calls to the same
 unresolved receiver member share a proxy while retaining separate call-site rows.
 
+Solidity `super.calc()` can reach the nearest implemented `internal` or
+`public` method in a single inheritance chain. Trailmark checks the method
+name and argument count, including unnamed parameters. The inferred edge
+starts at the caller and skips its own override. A directory scan can follow
+named or namespace imports and a single plain import from selected relative
+paths. An unrelated contract with the same name does not establish the base.
+
+Solidity chooses the next implementation using the deployed contract's
+inheritance order. Adding a descendant with multiple bases can therefore
+turn an earlier `super` binding into an uncertain proxy. Missing or cyclic
+bases, named arguments and overloads that require argument types also stay
+unresolved. Private and external functions cannot serve as `super` targets.
+
 The report and `unresolved_calls()` work for every supported language.
 
 ## What unresolved calls mean for results
