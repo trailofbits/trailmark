@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 from tree_sitter import Node
 
@@ -128,15 +128,6 @@ def _hidden(decl: Node, unit: CodeUnit, language: str) -> set[str]:
                 names.update(node_text(n) for n in node.named_children)
     if language == "zig":
         names.update(p.name for p in unit.parameters)
-    if language == "rust":
-        current: Node | None = decl
-        while current:
-            params = current.child_by_field_name("type_parameters")
-            if params:
-                for param in params.named_children:
-                    if name := param.child_by_field_name("name"):
-                        names.add(node_text(name))
-            current = current.parent
     return names
 
 
@@ -168,7 +159,6 @@ def _compatible(root: Node, target: CodeUnit, leaf: Node, language: str) -> bool
 
 
 def _target(graph: CodeGraph, unit: CodeUnit, name: str) -> CodeUnit | None:
-    # Rust inline modules have separate namespaces within one source file.
     module, _, owner = unit.id.partition(":")
     if graph.language == "zig":
         while "." in owner:
@@ -179,10 +169,15 @@ def _target(graph: CodeGraph, unit: CodeUnit, name: str) -> CodeUnit | None:
 
 
 def link_signature_types(
-    root: Node, module: str, graph: CodeGraph, *, specs: dict[str, Node] | None = None
+    root: Node,
+    module: str,
+    graph: CodeGraph,
+    *,
+    specs: dict[str, Node] | None = None,
+    resolve: Callable[[CodeUnit, Node, str], CodeUnit | None] | None = None,
 ) -> None:
     """Link local declarations while the syntax tree can disambiguate type positions."""
-    if not any(u.kind in TYPE_KINDS for u in graph.nodes.values()):
+    if resolve is None and not any(u.kind in TYPE_KINDS for u in graph.nodes.values()):
         return
     for unit in graph.nodes.values():
         if unit.kind not in {NodeKind.FUNCTION, NodeKind.METHOD} or dict(unit.attributes).get(
@@ -196,10 +191,11 @@ def link_signature_types(
         )
         if not decl:
             continue
-        seen = _hidden(decl, unit, graph.language)
+        hidden = _hidden(decl, unit, graph.language) if resolve is None else set()
+        linked: set[str] = set()
         for ty in _signature(decl):
-            # Simple named types already use the ordinary type resolver.
-            if ty.type in {"identifier", "type_identifier"}:
+            # A lexical resolver also owns simple names that generic lookup could shadow.
+            if resolve is None and ty.type in {"identifier", "type_identifier"}:
                 parent = ty.parent
                 if (
                     graph.language != "go"
@@ -212,14 +208,14 @@ def link_signature_types(
                     continue
             for leaf in _leaves(ty, graph.language):
                 name = node_text(leaf)
-                if name in seen:
+                if name in hidden:
                     continue
-                target = _target(graph, unit, name)
-                if target is None or target.kind not in TYPE_KINDS:
+                target = resolve(unit, decl, name) if resolve else _target(graph, unit, name)
+                if target is None or target.kind not in TYPE_KINDS or target.id in linked:
                     continue
                 if not _compatible(root, target, leaf, graph.language):
                     continue
-                seen.add(name)
+                linked.add(target.id)
                 graph.edges.append(
                     CodeEdge(
                         source_id=unit.id,

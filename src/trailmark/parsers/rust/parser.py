@@ -41,6 +41,7 @@ from trailmark.parsers._signature_types import link_signature_types
 from trailmark.parsers.rust._contracts import RustContracts
 from trailmark.parsers.rust._scopes import VerusScope, resolve_calls, verus_scope
 from trailmark.parsers.rust._templates import extract_templates, finalize_templates
+from trailmark.parsers.rust._type_scopes import SignatureTypes
 from trailmark.parsers.rust._verus import (
     PROOF_NODES,
     declaration_clauses,
@@ -137,10 +138,12 @@ class RustParser:
                 root, source, file_path, namespace, graph, owner=owner
             ),
         )
-        resolve_calls(graph, self._uses, module_id, self._declarations, source)
+        context = resolve_calls(graph, self._uses, module_id, self._declarations, source)
         finalize_templates(graph, templates)
         order_contracts(graph)
-        link_signature_types(tree.root_node, module_id, graph)
+        types = SignatureTypes(context, source)
+        link_signature_types(tree.root_node, module_id, graph, resolve=types.resolve)
+        types.preserve_bare_names()
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
         return graph
 

@@ -193,10 +193,14 @@ def materialize_type_use_edges(graph: CodeGraph) -> None:
     bound = _bound_type_names(graph)
     new_edges: list[CodeEdge] = []
     for unit in graph.nodes.values():
-        if unit.location.file_path in graph._parse_state.resolved_type_files or dict(
-            unit.attributes
-        ).get("macro_template"):
+        attrs = dict(unit.attributes)
+        if unit.location.file_path in graph._parse_state.resolved_type_files or attrs.get(
+            "macro_template"
+        ):
             continue
+        scoped = attrs.get("rust_scoped_type_names")
+        if isinstance(scoped, str):
+            bound.setdefault(unit.id, set()).update(scoped.split())
         for type_ref in unit_type_refs(unit):
             if not type_ref.module and type_ref.name in bound.get(unit.id, ()):
                 continue

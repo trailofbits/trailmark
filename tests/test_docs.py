@@ -145,6 +145,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/python-api.md", "zero-based UTF-8 byte columns"),
     ("docs/graph-model.md", "ignoring both source positions"),
     ("docs/graph-model.md", "Compound signatures can name more than one local declaration"),
+    ("docs/graph-model.md", "in the nearest enclosing block before the module"),
+    ("docs/graph-model.md", "`rust_scoped_type_names` lists the bare names"),
     ("docs/graph-model.md", "This lookup skips qualified paths"),
     ("docs/parser-coverage.md", "## Verification clauses"),
     ("docs/parser-coverage.md", "a single direct wildcard import"),

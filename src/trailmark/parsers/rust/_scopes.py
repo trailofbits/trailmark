@@ -370,8 +370,8 @@ def resolve_calls(
     root: str,
     functions: dict[str, Node],
     source: bytes,
-) -> None:
-    """Link lexical helpers and imports only when a declaration exists in this file."""
+) -> _Resolution:
+    """Link lexical helpers and retain the same-file import table for signatures."""
     imports: dict[str, list[tuple[str, str, Node]]] = {}
     context = _Resolution(graph, {}, _scope_members(graph, functions), functions, root)
     for scope, node in uses:
@@ -407,3 +407,4 @@ def resolve_calls(
                         attributes=(("reference_context", region), ("spelling", node_text(head))),
                     )
                 )
+    return context

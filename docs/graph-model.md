@@ -322,6 +322,14 @@ types and error union payloads. This lookup skips qualified paths and
 array length expressions. It does not expand aliases or resolve imported
 types inside these wrappers.
 
+Rust looks up an unqualified signature type in the nearest enclosing
+block before the module. A block item can appear before or after the
+signature. An alias, an import or competing declarations can hide an outer
+type without supplying a target. On affected declarations,
+`rust_scoped_type_names` lists the bare names already checked in lexical
+scope so a later graph merge cannot add a spurious module-level edge.
+The names are sorted and separated by spaces.
+
 Call edge attributes can preserve binding provenance. `import_binding` marks a
 definite Python lexical import binding or a JavaScript/TypeScript literal
 `require` named-export binding and prevents unrelated free-function fallback.
