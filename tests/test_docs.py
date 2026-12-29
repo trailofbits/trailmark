@@ -1648,6 +1648,7 @@ def test_zig_typed_local_navigation_contract() -> None:
         ("languages", "intact ordinary methods can retain bare same-container links"),
         ("languages", "Local declarations such as `Dim x As New Box(Value())`"),
         ("languages", "`offset` is a value argument"),
+        ("languages", "the complete concatenation is one argument to `Show`"),
         ("languages", "Custom infix applications and parenthesized operator names"),
         ("languages", "Parenthesized predicates and function terms in equalities"),
         ("parser-coverage", "Python treats that root as a package for relative imports"),

@@ -7,6 +7,7 @@ import pytest
 from trailmark.models.edges import EdgeKind
 from trailmark.models.nodes import NodeOrigin
 from trailmark.parse import parse_directory, parse_file
+from trailmark.parsers.vb.parser import VisualBasicParser
 from trailmark.query.api import QueryEngine
 
 
@@ -148,6 +149,65 @@ def test_generic_calls_keep_of_prefix_names_and_only_value_arguments(
     assert following["syntax"] == "Read(offset, 4)"
     assert [a["expression"] for a in following["arguments"]] == ["offset", "4"]
     assert following["bindings"] == [{"target_id": "sample:App.Read", "confidence": "inferred"}]
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize("space", [" ", "\n    ", "\r\n    "])
+def test_continued_expressions_keep_argument_and_statement_boundaries(
+    tmp_path: Path, space: str
+) -> None:
+    path = tmp_path / "sample.vb"
+    argument = f"text &{space}Part()"
+    outer = f"Show(value:={space}{argument})"
+    path.write_bytes(
+        (
+            'Module App\n Function Part() As String\n  Return "x"\n End Function\n'
+            " Sub Show(value As String)\n End Sub\n Sub Main()\n"
+            f"  Dim text ={space}Part() &{space}Part()\n"
+            f"  text ={space}{argument}\n  text &={space}Part()\n"
+            f"  {outer}\n  Show(text)\n End Sub\nEnd Module\n"
+        ).encode()
+    )
+    graph = parse_file(str(path), "vb")
+    assert not graph.parse_diagnostics
+    sites = QueryEngine.from_graph(graph).call_sites("sample:App.Main")
+    assert [s["syntax"] for s in sites] == ["Part()"] * 4 + [outer, "Part()", "Show(text)"]
+    assert [s["bindings"][0]["target_id"] for s in sites] == ["sample:App.Part"] * 4 + [
+        "sample:App.Show",
+        "sample:App.Part",
+        "sample:App.Show",
+    ]
+    (value,) = sites[4]["arguments"]
+    assert (value["name"], value["expression"]) == ("value", argument)
+    assert value["location"]["end_line"] == sites[5]["location"]["end_line"]
+    assert sites[6]["location"]["start_line"] == sites[5]["location"]["end_line"] + 1
+
+
+@pytest.mark.mutation_fast
+def test_continued_expressions_distinguish_assignment_and_comparison() -> None:
+    raw = (
+        b"Module App\n Sub Run(x As Integer, y As Integer)\n"
+        b"  x =\n   y\n  If x =\n   y Then\n   x +=\n    y\n  End If\n"
+        b" End Sub\nEnd Module\n"
+    )
+    root = VisualBasicParser()._parser.parse(raw).root_node
+    assert not root.has_error
+    pending = [root]
+    expressions = []
+    while pending:
+        node = pending.pop()
+        if node.type in {
+            "assignment_statement",
+            "compound_assignment_statement",
+            "binary_expression",
+        }:
+            expressions.append((node.type, node.text))
+        pending.extend(reversed(node.named_children))
+    assert expressions == [
+        ("assignment_statement", b"x =\n   y\n"),
+        ("binary_expression", b"x =\n   y"),
+        ("compound_assignment_statement", b"x +=\n    y\n"),
+    ]
 
 
 def test_local_arrays_static_primitive_calls_and_colon_calls_keep_main_body(tmp_path: Path) -> None:

@@ -619,6 +619,9 @@ Local declarations such as `Dim x As New Box(Value())` retain both the
 constructor and the call to `Value`. In `Read(Of Integer)(offset)`, only
 `offset` is a value argument. Parameter and argument lists can break after
 the opening parenthesis, after a comma or before the closing parenthesis.
+Expressions can continue after a binary operator, a local assignment or
+the `:=` in a named argument. In `Show(value:= x &` followed on the next
+line by `Part())`, the complete concatenation is one argument to `Show`.
 
 Explicit Main methods are CLI entrypoints when they belong to a Module or are
 Shared, accept no parameters or one String() parameter, and return nothing or

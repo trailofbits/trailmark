@@ -469,7 +469,10 @@ module.exports = grammar({
         optional($.array_bounds),
         choice(
           seq(kw('As'), field('initializer', $.new_expression)),
-          seq(optional($.as_clause), optional(seq('=', field('initializer', $.expression))))
+          seq(
+            optional($.as_clause),
+            optional(seq('=', optional($._newline), field('initializer', $.expression)))
+          )
         )
       )),
       $._terminator
@@ -480,16 +483,20 @@ module.exports = grammar({
     compound_assignment_statement: $ => seq(
       field('left', $.left_hand_side),
       field('operator', choice('+=', '-=', '*=', '/=', '\\=', '^=', '&=', '<<=', '>>=')),
+      optional($._newline),
       field('right', $.expression),
       $._terminator
     ),
 
-    assignment_statement: $ => seq(
+    // At statement level "x = y" assigns even though the same tokens
+    // also parse as an equality expression in a condition.
+    assignment_statement: $ => prec.dynamic(1, seq(
       field('left', $.left_hand_side),
       '=',
+      optional($._newline),
       field('right', $.expression),
       $._terminator
-    ),
+    )),
     left_hand_side: $ => choice(
       $.identifier,
       $.member_access,
@@ -761,7 +768,7 @@ module.exports = grammar({
     argument_list: $ => parenList($, $.argument),
     argument: $ => choice(
       $.expression,
-      seq(field('name', $.identifier), ':', '=', $.expression)  // named argument (Name:=Expr)
+      seq(field('name', $.identifier), ':', '=', optional($._newline), $.expression)
     ),
 
     // Member access (object.member) possibly spanning lines after the dot
@@ -839,7 +846,7 @@ module.exports = grammar({
         [7, choice('^')],                              // exponentiation (right-associative in VB)
         [6, choice('*', '/', '\\', kw('Mod'))],        // multiplication, division, integer division, modulo
         [5, choice('+', '-')],                         // addition and subtraction
-        [4, kw('&')],                                  // string concatenation
+        [4, '&'],                                      // let the longer &= token win
         [3, choice('<<', '>>')],                       // bit shifts
         [2, choice('=', '<>', '<', '>', '<=', '>=', kw('Is'), kw('IsNot'), kw('Like'))],  
         [1, choice(kw('TypeOf'))],                     // TypeOf ... Is ... (treated separately if needed)
@@ -848,7 +855,10 @@ module.exports = grammar({
       ];
       // Build binary expression rules for each operator with correct precedence and associativity
       return choice(...table.map(([precedence, operator]) =>
-        prec.left(precedence, seq(field('left', $.expression), field('operator', operator), field('right', $.expression)))
+        prec.left(precedence, seq(
+          field('left', $.expression), field('operator', operator),
+          optional($._newline), field('right', $.expression)
+        ))
       ));
     },
 
