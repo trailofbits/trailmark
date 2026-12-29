@@ -1200,6 +1200,14 @@ def test_language_keys_match_registry() -> None:
     assert set(keys) == set(supported_languages())
 
 
+def test_android_callback_scope() -> None:
+    assert "use the direct component base and parameter types" in _flat("docs/entrypoints.md")
+    guide = _flat("docs/entrypoint-patterns.md")
+    assert "API 35 overloads with a trailing `ComponentCaller`" in guide
+    assert "except the final `onBind`, plus `onStartJob` and `onStopJob`" in guide
+    assert "This fallback excludes the two job callbacks" in guide
+
+
 def test_entrypoint_coverage_lists_every_frontend() -> None:
     section = _raw("docs/entrypoints.md").split("## Framework coverage", 1)[1].split("###", 1)[0]
     rows = re.findall(r"^\| ([^|]+?) \| (.+) \|$", section, re.MULTILINE)

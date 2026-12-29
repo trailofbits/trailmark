@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from tree_sitter import Node
 
+from trailmark.analysis._android import ANDROID_METHODS, android_callback
 from trailmark.analysis._entrypoint_declarations import DeclarationCache, _owned_attributes
 from trailmark.models.annotations import AssetValue, EntrypointKind, EntrypointTag, TrustLevel
 from trailmark.models.entrypoints import EntrypointEvidence
@@ -26,29 +27,6 @@ _LISTENERS = {
     "RabbitListener": ("org.springframework.amqp.rabbit.annotation", "RabbitMQ listener"),
     "JmsListener": ("org.springframework.jms.annotation", "JMS listener"),
     "SqsListener": ("io.awspring.cloud.sqs.annotation", "SQS listener"),
-}
-_ANDROID_METHODS = {
-    "onCreate",
-    "onStart",
-    "onResume",
-    "onNewIntent",
-    "onActivityResult",
-    "onReceive",
-    "onBind",
-    "onHandleIntent",
-    "onStartCommand",
-}
-_ANDROID_BASES = {
-    "Activity",
-    "ComponentActivity",
-    "AppCompatActivity",
-    "FragmentActivity",
-    "Service",
-    "IntentService",
-    "JobService",
-    "BroadcastReceiver",
-    "Application",
-    "ContentProvider",
 }
 _HTTP = {
     "HttpGet",
@@ -107,9 +85,9 @@ def jvm_handler(cache: DeclarationCache, unit: CodeUnit, *, kotlin: bool) -> Ent
                     AssetValue.MEDIUM,
                 )
     if (
-        unit.name in _ANDROID_METHODS
+        unit.name in ANDROID_METHODS
         and unit.kind == NodeKind.METHOD
-        and _android_component(cache, unit)
+        and _android_component(cache, unit, kotlin=kotlin)
     ):
         return api_tag("Android component lifecycle method")
     return None
@@ -308,29 +286,25 @@ def ktor_route(
     return None
 
 
-def _android_component(cache: DeclarationCache, unit: CodeUnit) -> bool:
-    """Require an instance method in a component or a conventionally named class."""
-    attributes = dict(unit.attributes)
-    if attributes.get("java_static") or attributes.get("java_private"):
+def _android_component(cache: DeclarationCache, unit: CodeUnit, *, kotlin: bool) -> bool:
+    flags = dict(unit.attributes)
+    if flags.get("java_static") or flags.get("java_private") or flags.get("java_package_private"):
         return False
     method = cache.declaration(unit)
     if method is None or method.parent is None or method.parent.type != "class_body":
         return False
-    if "private" in _modifiers(method):
+    modifiers = _modifiers(method)
+    if modifiers & {"private", "suspend", "internal"}:
         return False
     owner = method.parent.parent
-    if owner is None:
-        return False
-    for child in owner.named_children:
-        if child.type in {"identifier", "type_identifier"} and node_text(child).endswith(
-            "Activity"
-        ):
-            return True
-        if child.type in {"superclass", "delegation_specifier"}:
-            base = node_text(child).removeprefix("extends ").split("(", 1)[0].strip()
-            if base.rsplit(".", 1)[-1] in _ANDROID_BASES:
-                return True
-    return False
+    return owner is not None and android_callback(
+        unit,
+        method,
+        owner,
+        cache.jvm_type_bindings(unit.location.file_path),
+        kotlin=kotlin,
+        protected="protected" in modifiers or bool(flags.get("java_protected")),
+    )
 
 
 def _modifiers(method: Node) -> set[str]:

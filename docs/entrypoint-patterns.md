@@ -931,6 +931,43 @@ class Worker {
 - **Kind:** `third_party` · **Trust:** `semi_trusted_external` · **Asset:** `medium`
 - **Source:** <https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/listener-annotation.html>
 
+### Android component callbacks
+
+Trailmark checks the direct component base, method visibility and
+parameter list in Java and Kotlin. Qualified types, explicit imports and
+Kotlin aliases can identify a platform type. A same-file top-level type
+can rule out a match on a bare name. In this example, only the first
+method receives the Android tag.
+
+```kotlin
+import android.app.Activity as Screen
+import android.content.Intent
+
+class Detail : Screen() {
+    override fun onNewIntent(intent: Intent) {}
+    fun onResume(count: Int) {}
+}
+```
+
+| Direct component | Callbacks |
+| --- | --- |
+| [Activity](https://developer.android.com/reference/android/app/Activity), ComponentActivity, AppCompatActivity, FragmentActivity | `onCreate`, `onStart`, `onResume`, `onNewIntent`, `onActivityResult` |
+| [Service](https://developer.android.com/reference/android/app/Service) | `onCreate`, `onStart`, `onStartCommand`, `onBind` |
+| IntentService | Service callbacks and `onHandleIntent` |
+| [JobService](https://developer.android.com/reference/android/app/job/JobService) | Service callbacks except the final `onBind`, plus `onStartJob` and `onStopJob` |
+| BroadcastReceiver | `onReceive(Context, Intent)` |
+| Application, ContentProvider | `onCreate()` |
+
+The Activity rule includes the API 35 overloads with a trailing
+`ComponentCaller`. The source alone cannot establish the runtime API
+level, manifest registration or actual dispatch. Trailmark does not
+validate return types or follow arbitrary component hierarchies.
+
+When a component base is unknown, the legacy class-name convention can
+still tag instance methods on classes ending in `Activity` by name alone.
+This fallback excludes the two job callbacks. Check the declaration
+before relying on a name-only match.
+
 ### Ktor server routes
 
 ```kotlin
