@@ -1695,6 +1695,14 @@ def test_swift_self_and_cleanup_resolution_contract() -> None:
     assert "Actual closures nested inside cleanup code keep their own nodes and calls" in text
 
 
+def test_mvc_http_attribute_contract() -> None:
+    assert "`NonController` excludes the class" in _flat("docs/entrypoints.md")
+    guide = _flat("docs/entrypoint-patterns.md")
+    assert "A C# class method defaults to private" in guide
+    assert "A VB.NET class method defaults to public" in guide
+    assert "snippets without a controller name or marker" in guide
+
+
 def test_csharp_constructor_site_contract() -> None:
     text = _flat("docs/call-resolution.md")
     assert "Explicit C# `new Type(...)` expressions retain constructor call sites" in text
