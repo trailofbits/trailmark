@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.parse_work import count_work
 from trailmark.models.edges import EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import NodeKind
@@ -92,6 +93,22 @@ def _parse_sample() -> tuple[CSharpParser, CodeGraph]:
         graph = parser.parse_file(f.name)
     os.unlink(f.name)
     return parser, graph
+
+
+@pytest.mark.mutation_fast
+def test_unresolved_base_still_allows_exception_alias_lookup(tmp_path: Path) -> None:
+    source = tmp_path / "app.cs"
+    source.write_text(
+        "using Failure = System.InvalidOperationException;\n"
+        "class App : ExternalBase { void Run() { throw new Failure(); } }\n"
+    )
+    # Both the namespace search and the enclosing-type search must terminate.
+    graph, _ = count_work(lambda: CSharpParser().parse_file(str(source)), max_work=20_000)
+    assert not graph.parse_diagnostics
+    assert not any(edge.kind == EdgeKind.INHERITS for edge in graph.edges)
+    assert graph.error_evidence["app:App.Run"].imports == (
+        ("Failure", "System.InvalidOperationException"),
+    )
 
 
 class TestCSharpParserNodes:

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.parse_work import count_work
 from trailmark.analysis.entrypoints import detect_entrypoints
 from trailmark.parse import parse_directory
 from trailmark.query.api import QueryEngine
@@ -37,6 +38,27 @@ def _expect(engine: QueryEngine, owner: str | None) -> None:
         )
         assert sites[0]["details"] == {"framework": "HTTP.jl"}
         assert sites[0]["reported"] and sites[0]["unresolved"] == ["runtime_activation"]
+
+
+def test_julia_http_nested_shadow_does_not_hide_sibling(tmp_path: Path) -> None:
+    source = """module Service
+import HTTP as H
+function run()
+    let H = foreign
+        H.listen(8080) do x
+            ignore(x)
+        end
+    end
+    H.listen!(8081) do stream
+        consume(stream)
+    end
+end
+end"""
+    # Process each scope once, even when a nested binding shadows the import.
+    engine, _ = count_work(lambda: _query(tmp_path, source), max_work=50_000)
+    owner = f"app:Service.run.<lambda>@{source.index('do stream')}"
+    _expect(engine, owner)
+    assert engine.call_sites(owner)[0]["syntax"] == "consume(stream)"
 
 
 @pytest.mark.parametrize("method", ["serve", "serve!", "listen", "listen!"])
@@ -157,26 +179,6 @@ def test_julia_http_do_arity(tmp_path: Path, args: str, selected: bool) -> None:
 )
 def test_julia_http_requires_unambiguous_visible_binding(tmp_path: Path, source: str) -> None:
     _expect(_query(tmp_path, source), None)
-
-
-def test_julia_http_nested_shadow_does_not_hide_sibling(tmp_path: Path) -> None:
-    source = """module Service
-import HTTP as H
-function run()
-    let H = foreign
-        H.listen(8080) do x
-            ignore(x)
-        end
-    end
-    H.listen!(8081) do stream
-        consume(stream)
-    end
-end
-end"""
-    engine = _query(tmp_path, source)
-    owner = f"app:Service.run.<lambda>@{source.index('do stream')}"
-    _expect(engine, owner)
-    assert engine.call_sites(owner)[0]["syntax"] == "consume(stream)"
 
 
 @pytest.mark.parametrize(
