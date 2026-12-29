@@ -1224,6 +1224,11 @@ iterator's `.map(handler)` is insufficient.
   uses its own directory. Custom target paths in Cargo manifests are
   outside this rule.
   Direct closures inside functions bind by source position.
+  Grouping parentheses around a handler or route builder preserve the
+  written registration. For a single immutable local such as
+  `let selected = page::show;`, Trailmark resolves `page::show` at the
+  initializer and keeps `selected` in the registration evidence. Mutable
+  bindings, alias chains and computed handler values stay unresolved.
 - **Source:** <https://docs.rs/warp/latest/warp/>
 
 ### clap derive
