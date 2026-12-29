@@ -358,10 +358,15 @@ whether a route is mounted or a server starts.
   location.
 - **Julia.** Script and module functions named `main` qualify for startup.
   A local function inside another function does not. For HTTP.jl,
-  import HTTP before the registration. A module-level
-  `HTTP.serve` or `HTTP.serve!` can name a unique preceding local function.
-  These calls and `HTTP.listen` or `HTTP.listen!` also accept `do` blocks,
-  including in a function body.
+  import the module or the server function before the registration.
+  Module-level calls to `HTTP.serve`, `HTTP.serve!`, `HTTP.listen` or `HTTP.listen!`
+  can name a unique preceding local function. All four calls also accept
+  `do` blocks, including in a function body. Explicit imports such as
+  `import HTTP as H` and `import HTTP: listen! as start` work in the declaring
+  module. A local parameter or binding can hide the imported name.
+  The handler must accept one positional request or stream without mandatory
+  keywords. Trailmark checks the source signature. Runtime type dispatch,
+  imported handlers and overload selection remain unresolved.
 - **Erlang.** The declaring module's behaviour and export arity distinguish
   OTP `handle_call/3`, `handle_cast/2` and `handle_info/2` from ordinary
   exports. Cowboy recognizes `init/2` and WebSocket `websocket_handle/2`.
