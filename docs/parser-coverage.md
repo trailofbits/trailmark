@@ -302,6 +302,18 @@ public modules in that same package to a public procedure. A bare invocation
 cannot reach a private procedure in another file. Missing module roots and
 conflicting paths can leave proxies. Some branch forms remain unsupported.
 
+Miden signatures preserve named parameters, nested pointers and multiple
+results. Signatures, simple aliases and struct fields link to unique types
+declared in the same file. Each owner has one `type_uses` edge per referenced
+declaration. Aliases link directly to their targets. A procedure that uses an
+alias links to the alias itself. Result labels and built-in names do not
+create type edges. The bundled grammar can report diagnostics on arrays,
+qualified types and pointers in aliases or fields.
+
+On a typed procedure, `@locals(N)` sets `masm_num_locals` independently of the
+parameter list. Procedures without a signature retain the synthetic
+`num_locals` parameter. Trailmark does not infer stack arguments at call sites.
+
 Bash command effects use statically decoded words without shell evaluation.
 An unconditional nested function definition can bind later calls in the same
 body; it does not establish a script-wide binding. Alias changes after an
