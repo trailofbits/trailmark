@@ -1071,6 +1071,7 @@ def test_exception_evidence_contract_is_documented() -> None:
     for term in (
         "graph_boundary",
         "possible_bypass",
+        "For FunC, `catch (_, code)` and other simple wildcard handlers",
         "ambient",
         "trigger_error",
         "fmt.Errorf",
@@ -1659,6 +1660,8 @@ def test_zig_typed_local_navigation_contract() -> None:
         ("parser-coverage", "a unique public sibling function"),
         ("parser-coverage", "A `mod.masm` can link to a unique selected child file"),
         ("parser-coverage", "FunC treats `op::item` as one name"),
+        ("parser-coverage", "FunC can recover wildcard catches"),
+        ("parser-coverage", "throughout the file and a clean second parse"),
         ("parser-coverage", "Sway records top-level `use` paths"),
         ("parser-coverage", "Erlang can resolve `?MODULE:name(args)`"),
         ("parser-coverage", "Circom records `imports` edges"),
