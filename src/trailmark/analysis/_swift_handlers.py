@@ -203,8 +203,8 @@ def _app_shadows(roots: dict[str, Node]) -> dict[Path, set[str]]:
     return shadows
 
 
-def _app_startup(root: Node, shadows: set[str]) -> Iterator[tuple[Node, Node]]:
-    """Require a direct SwiftUI import, conformance spelling and owned @main."""
+def _startup_types(root: Node, shadows: set[str]) -> Iterator[tuple[Node, Node, bool]]:
+    """Find top-level @main types and check whether SwiftUI can supply main()."""
     imports = set()
     for item in root.named_children:
         if item.type != "import_declaration":
@@ -216,32 +216,43 @@ def _app_startup(root: Node, shadows: set[str]) -> Iterator[tuple[Node, Node]]:
         if path == "SwiftUI.App" and not any(c.type == "protocol" for c in item.children):
             continue
         imports.add(path)
-    if not imports & {"SwiftUI", "SwiftUI.App"}:
-        return
     names = set()
-    if "SwiftUI" not in shadows:
-        names.add("SwiftUI.App")
-    if "App" not in shadows and not any(i.endswith(".App") and i != "SwiftUI.App" for i in imports):
-        names.add("App")
-    for item in root.named_children:
-        if item.type != "class_declaration" or not any(
-            _field(base, "inherits_from") in names
-            for base in item.named_children
-            if base.type == "inheritance_specifier"
+    if imports & {"SwiftUI", "SwiftUI.App"}:
+        if "SwiftUI" not in shadows:
+            names.add("SwiftUI.App")
+        if "App" not in shadows and not any(
+            i.endswith(".App") and i != "SwiftUI.App" for i in imports
         ):
+            names.add("App")
+    for item in root.named_children:
+        if item.type != "class_declaration":
             continue
         modifiers = first_child_type(item, {"modifiers"})
         if modifiers:
             for marker in modifiers.named_children:
                 if marker.type == "attribute" and node_text(marker) == "@main":
-                    yield item, marker
+                    yield (
+                        item,
+                        marker,
+                        any(
+                            _field(base, "inherits_from") in names
+                            for base in item.named_children
+                            if base.type == "inheritance_specifier"
+                        ),
+                    )
 
 
 def detect_swift_handlers(
-    graph: CodeGraph, declarations: DeclarationCache, owners: dict[str, str]
+    graph: CodeGraph,
+    declarations: DeclarationCache,
+    owners: dict[str, str],
+    mains: dict[str, EntrypointTag],
 ) -> dict[str, EntrypointTag]:
+    """Find source handlers and remove CLI fallbacks displaced by a known startup."""
     files: dict[str, dict[tuple[int, int | None], str]] = {}
-    explicit = set()
+    candidates: dict[Path, set[str]] = {}
+    explicit: dict[str, set[str]] = {}
+    startups: dict[Path, list[set[str] | None]] = {}
     for unit in graph.nodes.values():
         loc = unit.location
         if lower_suffix(loc.file_path) != ".swift":
@@ -255,22 +266,32 @@ def detect_swift_handlers(
             NodeKind.ENUM,
         }:
             targets[loc.start_line, loc.start_col] = unit.id
-        if (
-            unit.name == "main"
-            and unit.id in owners
-            and dict(unit.attributes).get("swift_static_labels") == ""
-        ):
-            explicit.add(owners[unit.id])
+        if unit.id in mains:
+            folder = Path(loc.file_path).parent
+            candidates.setdefault(folder, set()).add(unit.id)
+            owner = graph.nodes.get(owners.get(unit.id, ""))
+            if (
+                owner is not None
+                and dict(unit.attributes).get("swift_static_labels") == ""
+                and Path(owner.location.file_path).parent == folder
+            ):
+                explicit.setdefault(owner.id, set()).add(unit.id)
     roots = {path: root for path in files if (root := declarations.syntax_root(path)) is not None}
     shadows = _app_shadows(roots)
     result = {}
     for path, root in roots.items():
         targets = files[path]
         hidden = shadows.get(Path(path), set()) | shadows.get(Path(path).parent, set())
-        for app, marker in _app_startup(root, hidden):
+        for app, marker, swiftui in _startup_types(root, hidden):
             target = targets.get((app.start_point.row + 1, app.start_point.column))
-            if target is None or target in explicit:
+            if target is None:
                 continue
+            # An empty set selects SwiftUI's default. None leaves the marker unresolved.
+            choices = startups.setdefault(Path(path).parent, [])
+            if target in explicit or not swiftui:
+                choices.append(explicit.get(target))
+                continue
+            choices.append(set())
             result[target] = EntrypointTag(
                 kind=EntrypointKind.USER_INPUT,
                 trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
@@ -307,4 +328,8 @@ def detect_swift_handlers(
                             unresolved=("runtime_activation",),
                         )
                     )
+    for folder, choices in startups.items():
+        if len(choices) == 1 and choices[0] is not None:
+            for node_id in candidates.get(folder, set()) - choices[0]:
+                del mains[node_id]
     return result

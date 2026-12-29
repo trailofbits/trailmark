@@ -334,12 +334,24 @@ signature depend on `launcher_version`. Older launchers
 without preview features require that classic signature. Trailmark does
 not model all generic substitutions or classes outside the inspected sources.
 
+Swift startup follows the [`@main` type](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0281-main-attribute.md).
+When a source directory has one top-level `@main` type with a zero-argument
+type method `main`, only that method keeps the Swift `main_name` fallback.
+Trailmark checks methods on the type and linked extensions in that directory.
+A method declared directly on the type also receives the Swift app tag.
+Without a selected startup, the name alone can still produce a low-value
+CLI tag, even in a library that would fail to link as an executable.
+Separate directories keep their own candidates. Directory boundaries
+approximate build targets.
+
 SwiftUI can supply a [default main method](https://developer.apple.com/documentation/swiftui/app).
 For a top-level `@main` type that directly lists `App` or `SwiftUI.App`,
 `swiftui.app` records the attribute on the type as a startup candidate.
 Trailmark requires `import SwiftUI` or `import protocol SwiftUI.App` in that
 file. An explicit zero-argument type method `main` takes precedence. The
 graph adds no method or call for an implementation supplied by SwiftUI.
+Selecting this default also removes unrelated Swift CLI fallbacks in the
+same directory.
 
 A visible type or alias named `App` in the same source directory blocks
 the bare spelling. Qualify the protocol as `SwiftUI.App` to distinguish it.

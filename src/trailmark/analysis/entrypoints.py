@@ -181,10 +181,9 @@ def detect_entrypoints(graph: CodeGraph, root_path: str) -> dict[str, Entrypoint
     #   4. Override file — hand-curated, authoritative.
     cache = _SourceCache(graph.language, graph._parse_state.c_declarations)  # noqa: SLF001
     detected: dict[str, EntrypointTag] = {}
-    for tags, rule in (
-        (_detect_main_functions(graph, cache.declarations), "main_name"),
-        (_detect_framework_entrypoints(graph, cache), "source_pattern"),
-    ):
+    mains = _detect_main_functions(graph, cache.declarations)
+    frameworks = _detect_framework_entrypoints(graph, cache, mains)
+    for tags, rule in ((mains, "main_name"), (frameworks, "source_pattern")):
         detected.update(tags)
         for node_id, tag in tags.items():
             graph.add_entrypoint_evidence(_tag_evidence(graph.nodes[node_id], tag, rule))
@@ -276,9 +275,9 @@ def _configuration_scopes(graph: CodeGraph, root_path: str) -> list[tuple[CodeGr
 
 
 def _detect_framework_entrypoints(
-    graph: CodeGraph, cache: _SourceCache
+    graph: CodeGraph, cache: _SourceCache, mains: dict[str, EntrypointTag]
 ) -> dict[str, EntrypointTag]:
-    """Scan source files for framework-specific entrypoint markers.
+    """Find framework markers and narrow startup candidates before recording evidence.
 
     Covers Python web/task/CLI decorators, Rust handler/FFI attributes,
     and Solidity visibility. Dispatch uses the source extension; shared C and
@@ -323,7 +322,7 @@ def _detect_framework_entrypoints(
     if ".cs" in extensions:
         result.update(detect_minimal_api(graph, cache.declarations))
     if ".swift" in extensions:
-        result.update(detect_swift_handlers(graph, cache.declarations, cache.owners))
+        result.update(detect_swift_handlers(graph, cache.declarations, cache.owners, mains))
     if extensions & {".jl", ".r", ".pl", ".pm", ".ps1", ".psm1"}:
         result.update(detect_script_handlers(graph, cache.declarations))
     _annotate_overridden_solidity_entrypoints(graph, result)
