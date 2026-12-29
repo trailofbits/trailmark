@@ -19,13 +19,14 @@ don't collide in node IDs.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
 
 from tree_sitter import Node, Parser, Tree
 from tree_sitter_language_pack import get_language
 
+from trailmark.models._parsing import ObjCVisibility
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import (
@@ -43,8 +44,8 @@ from trailmark.parsers._c_conditional_recovery import (
     mark_conditional_calls,
     recover_conditional_profiles,
 )
+from trailmark.parsers._c_headers import HeaderSources
 from trailmark.parsers._c_signature_macros import (
-    _expander,
     recover_signature_macros,
     signature_attributes,
     signature_for,
@@ -64,11 +65,13 @@ from trailmark.parsers._common import (
     module_id_from_path,
     node_text,
     parse_directory,
+    planned_source,
 )
 from trailmark.parsers._declarations import add_type, callable_scope
 from trailmark.parsers._nesting import bounded_nesting
 from trailmark.parsers._walk import walk_owned
-from trailmark.parsers.c.parser import visit_c_declaration
+from trailmark.parsers.c._macros import DeclarationMacros
+from trailmark.parsers.c.parser import _extract_parameters, _static, visit_c_declaration
 from trailmark.parsers.objc._enum_macros import EnumMacro, point, recover_enum_macros
 from trailmark.parsers.objc._implementation_macros import recover_implementation_macros
 from trailmark.parsers.objc._nullability import parse_nullability_regions
@@ -110,11 +113,13 @@ class ObjCParser:
         """Parse one file, retaining bounded conditional owner alternatives."""
         source = Path(file_path).read_bytes()
         original = self._parser.parse(source)
-        expand = _expander(self._parser, original, file_path)
+        # Use the file as the lookup root so only its own definitions can expand.
+        headers = HeaderSources(Path(file_path), Parser(self._parser.language))
+        macros = DeclarationMacros(original.root_node, file_path, headers)
 
         def parse_view(tree: Tree, view: bytes) -> tuple[CodeGraph, Tree]:
             return self._parse_view(
-                file_path, view, tree, original=original, physical=source, expand=expand
+                file_path, view, tree, original=original, physical=source, macros=macros
             )
 
         return recover_conditional_profiles(self._parser, source, original, parse_view)
@@ -128,7 +133,7 @@ class ObjCParser:
         *,
         original: Tree,
         physical: bytes,
-        expand: Callable[[str, int], str | None],
+        macros: DeclarationMacros,
     ) -> tuple[CodeGraph, Tree]:
         tree, nullability_regions = parse_nullability_regions(self._parser, source, tree)
         tree, enum_macros = recover_enum_macros(self._parser, source, tree)
@@ -136,7 +141,7 @@ class ObjCParser:
         tree, trailing_markers = recover_trailing_annotations(self._parser, source, tree)
         trailing_markers = (*method_markers, *trailing_markers)
         tree, signatures = recover_signature_macros(
-            self._parser, source, tree, path=file_path, language="objc", expand=expand
+            self._parser, source, tree, path=file_path, language="objc", expand=macros.expand_object
         )
         graph = CodeGraph(language="objc", root_path=file_path)
         module_id = module_id_from_path(file_path)
@@ -147,7 +152,7 @@ class ObjCParser:
             add_module_node(original.root_node, file_path, module_id, graph)
         with signature_scope(signatures):
             with callable_scope(graph):
-                _visit_module(tree.root_node, file_path, module_id, graph)
+                _visit_module(tree.root_node, file_path, module_id, graph, macros)
                 _add_enum_macros(graph, module_id, file_path, source, enum_macros)
             if preserve_original:
                 unit = graph.nodes[module_id]
@@ -208,10 +213,12 @@ def _visit_module(
     file_path: str,
     module_id: str,
     graph: CodeGraph,
+    macros: DeclarationMacros,
 ) -> None:
     add_module_node(root, file_path, module_id, graph)
+    graph._parse_state.objc_visibility[module_id] = ObjCVisibility()
     for child in root.children:
-        _visit_top_level_node(child, file_path, module_id, graph)
+        _visit_top_level_node(child, file_path, module_id, graph, macros)
 
 
 def _visit_top_level_node(
@@ -219,9 +226,18 @@ def _visit_top_level_node(
     file_path: str,
     module_id: str,
     graph: CodeGraph,
+    macros: DeclarationMacros,
 ) -> None:
     if child.type == "function_definition":
-        _extract_c_function(child, file_path, module_id, graph)
+        _extract_c_function(child, file_path, module_id, graph, macros)
+    elif child.type == "class_declaration":
+        # A forward declaration introduces the class name, without supplying a method.
+        scope = graph._parse_state.objc_visibility[module_id]
+        for name in child.named_children:
+            if name.type == "identifier":
+                scope.classes.setdefault(
+                    node_text(name), (name.start_point.row + 1, name.start_point.column)
+                )
     elif child.type == "class_interface":
         _extract_class_interface(child, file_path, module_id, graph)
     elif child.type == "class_implementation":
@@ -231,10 +247,10 @@ def _visit_top_level_node(
     elif child.type == "category_implementation":
         _extract_class_implementation(child, file_path, module_id, graph)
     elif child.type == "preproc_include":
-        _extract_import(child, graph)
+        _extract_import(child, module_id, graph)
     elif child.type in {"preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif", "ERROR"}:
         for nested in child.children:
-            _visit_top_level_node(nested, file_path, module_id, graph)
+            _visit_top_level_node(nested, file_path, module_id, graph, macros)
     else:
         visit_c_declaration(child, file_path, module_id, graph)
 
@@ -245,15 +261,42 @@ def _extract_c_function(
     file_path: str,
     module_id: str,
     graph: CodeGraph,
+    macros: DeclarationMacros,
 ) -> None:
     """Extract a top-level C function such as `int main(...)`."""
     signature = signature_for(node)
-    func_name = signature.name if signature is not None else _c_function_name(node)
-    if not func_name:
-        return
+    wrapper = macros.signature(node) if signature is None else None
+    if signature is not None:
+        # Complete signature recovery already tracks these names in signature_scope.
+        func_name = signature.name
+        params = signature.parameters
+        return_type = signature.return_type
+        macro_parameters: frozenset[str] = frozenset()
+    else:
+        func_name = wrapper.name if wrapper is not None else _c_function_name(node)
+        if not func_name:
+            return
+        expanded = (
+            wrapper.declaration if wrapper is not None else macros.parameter_declaration(node)
+        )
+        params = (
+            _extract_parameters(expanded) if expanded is not None else _extract_c_parameters(node)
+        )
+        return_type = _extract_c_return_type(wrapper.declaration if wrapper is not None else node)
+        # List macros and wrappers leave no parameter names in the physical tree.
+        macro_parameters = (
+            frozenset(p.name for p in params) if expanded is not None else frozenset()
+        )
+    attributes = signature_attributes(node)
+    if wrapper is not None:
+        attributes += (
+            ("macro_wrapper", wrapper.wrapper),
+            ("source_alias", wrapper.source_alias),
+            ("expansion_alias", wrapper.name),
+        )
+        if _static(wrapper.declaration):
+            attributes += (("internal_linkage", True),)
     func_id = f"{module_id}:{func_name}"
-    params = signature.parameters if signature is not None else _extract_c_parameters(node)
-    return_type = signature.return_type if signature is not None else _extract_c_return_type(node)
     body = node.child_by_field_name("body")
 
     branches, exception_types, calls = _collect_func_body(body, file_path)
@@ -269,12 +312,12 @@ def _extract_c_function(
         exception_types=tuple(exception_types),
         cyclomatic_complexity=complexity,
         branches=tuple(branches),
-        attributes=signature_attributes(node),
+        attributes=attributes,
     )
     graph.nodes[func_id] = unit
     add_contains_edge(graph, module_id, func_id)
-    _add_blocks(body, file_path, func_id, graph)
-    _add_call_edges(calls, func_id, file_path, graph)
+    _add_blocks(body, file_path, func_id, graph, macro_parameters)
+    _add_call_edges(calls, func_id, file_path, graph, macro_parameters)
 
 
 def _c_function_name(node: Node) -> str:
@@ -342,8 +385,9 @@ def _extract_class_implementation(
         )
         add_contains_edge(graph, module_id, class_id)
 
+    category = node.child_by_field_name("category") is not None
     for method in _implementation_methods(node):
-        _extract_method_definition(method, file_path, class_id, graph)
+        _extract_method_definition(method, file_path, class_id, graph, category=category)
     record_class(node, class_id, graph)
 
 
@@ -398,12 +442,18 @@ def _extract_method_definition(
     file_path: str,
     class_id: str,
     graph: CodeGraph,
+    *,
+    category: bool,
 ) -> None:
     """Replace or add a method node with its implementation body."""
     selector = _objc_selector(node)
     if not selector:
         return
     method_id = _method_id(node, class_id, selector)
+    if category:
+        graph._parse_state.objc_visibility[class_id.split(":", 1)[0]].category_methods.add(
+            method_id
+        )
     params = _extract_objc_parameters(node)
     return_type = _extract_objc_return_type(node)
     body = first_child_by_type(node, "compound_statement")
@@ -444,20 +494,16 @@ def _objc_selector(node: Node) -> str:
     in order. With K parameters, a selector looks like
     ``key1:key2:...:keyK:``; a zero-parameter selector is just ``key``.
     """
-    keywords: list[str] = []
-    param_count = 0
+    parts: list[str] = []
+    keyword = ""
     for child in node.children:
-        if child.type == "identifier":
-            keywords.append(node_text(child))
+        if child.type == "identifier" and not keyword:
+            keyword = node_text(child)
         elif child.type == "method_parameter":
-            param_count += 1
-    if not keywords:
-        return ""
-    if param_count == 0:
-        return keywords[0]
-    if len(keywords) < param_count:
-        return ""
-    return "".join(f"{k}:" for k in keywords[:param_count])
+            # An empty keyword still contributes a colon, as in send::.
+            parts.append(keyword + ":")
+            keyword = ""
+    return "".join(parts) if parts else keyword
 
 
 def _extract_objc_parameters(node: Node) -> list[Parameter]:
@@ -568,11 +614,10 @@ def _collect_func_body(
             body, root_is_owner=False, boundaries=frozenset({"block_literal"})
         ):
             if message.type == "message_expression":
-                methods = message.children_by_field_name("method")
-                selector = (
-                    "".join(node_text(m) + ":" for m in methods)
-                    if any(c.type == ":" for c in message.children)
-                    else "".join(node_text(m) for m in methods)
+                selector = "".join(
+                    node_text(child)
+                    for index, child in enumerate(message.children)
+                    if child.type == ":" or message.field_name_for_child(index) == "method"
                 )
                 receiver = message.child_by_field_name("receiver")
                 calls.append(
@@ -590,6 +635,7 @@ def _add_call_edges(
     source_id: str,
     file_path: str,
     graph: CodeGraph,
+    macro_parameters: frozenset[str] = frozenset(),
 ) -> None:
     for call_name, call_node in calls:
         message = call_node.type == "message_expression"
@@ -618,8 +664,8 @@ def _add_call_edges(
             location=make_location(call_node, file_path),
             attributes=attributes,
         )
-        receiver = message_receiver(edge, call_node, graph) if message else None
-        if receiver is not None:
+        receiver = message_receiver(call_node) if message else None
+        if receiver is not None and receiver not in macro_parameters:
             edge = replace(edge, attributes=(*edge.attributes, ("objc_bare_receiver", receiver)))
         graph.edges.append(
             guard_call(
@@ -630,7 +676,7 @@ def _add_call_edges(
         )
 
 
-def _extract_import(node: Node, graph: CodeGraph) -> None:
+def _extract_import(node: Node, module_id: str, graph: CodeGraph) -> None:
     """Extract `#import <...>` / `#include "..."` dependencies."""
     for child in node.children:
         if child.type in {"system_lib_string", "string_literal"}:
@@ -638,6 +684,17 @@ def _extract_import(node: Node, graph: CodeGraph) -> None:
             dep = raw.rsplit("/", 1)[-1].removesuffix(".h")
             if dep and dep not in graph.dependencies:
                 graph.dependencies.append(dep)
+            # Only earlier, direct imports of a selected local header prove visibility.
+            if (
+                child.type == "string_literal"
+                and raw.endswith(".h")
+                and node.parent is not None
+                and node.parent.type == "translation_unit"
+                and (target := planned_source(str(Path(graph.root_path).parent / raw)))
+                and target[1] == "objc"
+            ):
+                scope = graph._parse_state.objc_visibility[module_id]
+                scope.imports.setdefault(target[0], node.start_point.row + 1)
 
 
 def _first_identifier_text(node: Node) -> str:
@@ -655,7 +712,13 @@ def _method_id(node: Node, owner: str, selector: str) -> str:
 
 
 @bounded_nesting
-def _add_blocks(body: Node | None, file_path: str, owner: str, graph: CodeGraph) -> None:
+def _add_blocks(
+    body: Node | None,
+    file_path: str,
+    owner: str,
+    graph: CodeGraph,
+    macro_parameters: frozenset[str] = frozenset(),
+) -> None:
     if body is None:
         return
     for block in walk_owned(body, root_is_owner=False, boundaries=frozenset({"block_literal"})):
@@ -682,8 +745,8 @@ def _add_blocks(body: Node | None, file_path: str, owner: str, graph: CodeGraph)
             cyclomatic_complexity=compute_complexity(branches),
         )
         add_contains_edge(graph, owner, ident)
-        _add_blocks(nested_body, file_path, ident, graph)
-        _add_call_edges(calls, ident, file_path, graph)
+        _add_blocks(nested_body, file_path, ident, graph, macro_parameters)
+        _add_call_edges(calls, ident, file_path, graph, macro_parameters)
 
 
 def _bind_self_messages(graph: CodeGraph) -> None:
