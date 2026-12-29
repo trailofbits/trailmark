@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 
 from tree_sitter import Node, Parser
@@ -38,30 +39,10 @@ from trailmark.parsers._ecmascript_imports import import_scope
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._receiver_index import concrete_receiver, receiver_scope
 
-_BRANCH_NODE_TYPES = frozenset(
-    {
-        "if_statement",
-        "for_statement",
-        "for_in_statement",
-        "while_statement",
-        "do_statement",
-        "switch_case",
-        "catch_clause",
-        "ternary_expression",
-    }
-)
-
-_THROW_TYPES = frozenset({"throw_statement"})
-
 _FUNCTION_DECL_TYPES = frozenset({"function_declaration", "generator_function_declaration"})
 
 _FUNCTION_EXPR_TYPES = frozenset(
     {"arrow_function", "function", "function_expression", "generator_function"}
-)
-_FUNCTION_SCOPE_TYPES = (
-    _FUNCTION_DECL_TYPES
-    | _FUNCTION_EXPR_TYPES
-    | frozenset({"method_definition", "class", "class_declaration", "abstract_class_declaration"})
 )
 
 _EXTENSIONS = (".ts", ".tsx")
@@ -134,6 +115,9 @@ def _visit_module(
             name_override=name,
             owner_id=owner,
             is_method=class_member_callable(node, class_owner),
+        ),
+        partial(
+            _add_call_edges, module_id=module_id, class_id=None, file_path=file_path, graph=graph
         ),
     )
 
@@ -651,9 +635,6 @@ def _function_unit(
     branches, exception_types, calls = body_info(
         body,
         file_path,
-        branch_types=_BRANCH_NODE_TYPES,
-        throw_types=_THROW_TYPES,
-        boundaries=_FUNCTION_SCOPE_TYPES,
         parameters=node.child_by_field_name("parameters"),
     )
 

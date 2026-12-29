@@ -751,9 +751,24 @@ enclosing function's `this`. Arrow-valued class fields retain method kind. Modul
 `const`/`let` arrows and function expressions, including exports, are callable
 declarations; noncallable values remain blocked. Duplicate callable bodies retain
 their own binding identities. TypeScript signature-only parameters do not introduce
-runtime bindings. Local-class heritage, static blocks, computed keys and field
-initializers retain calls under the enclosing callable; method bodies keep their
-own owners. Repeated TypeScript namespace blocks share a container and resolve
+runtime bindings.
+
+In JavaScript, JSX, TypeScript and TSX, the module owns calls made while
+evaluating a top-level class. The enclosing callable owns those calls for a
+local class. This includes the `extends` expression, computed member names,
+static field values and static blocks. For example, in
+`class Box { static { mark() } run() { mark() } }`, the module calls `mark`
+at the first site and `Box.run` calls it at the second. Computed keys run before
+static fields and blocks, even when a key appears later in the source.
+The graph preserves source locations and does not model a runtime schedule.
+
+The class node owns instance field initializers. In `[key()] = value()`,
+`key()` runs at class definition and `value()` runs at construction. An
+explicit constructor retains its own body and call edges. Trailmark does not
+insert an implicit call from the constructor to the field initializers.
+Methods and callbacks retain their own body calls.
+
+Repeated TypeScript namespace blocks share a container and resolve
 their functions across blocks, including class/function namespace merging and
 the legacy `module` spelling. A namespace merged with a function uses a separate
 `$namespace` container so its members do not collide with function locals or create
