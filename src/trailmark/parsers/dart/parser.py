@@ -22,6 +22,7 @@ Throw and rethrow expressions retain source evidence and constructor type hints.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 
@@ -134,7 +135,9 @@ def _visit_module(
 
 
 _GENERATIVE = frozenset({"constructor_signature", "constant_constructor_signature"})
-_CONSTRUCTORS = _GENERATIVE | {"factory_constructor_signature"}
+_FACTORY_REDIRECT = "redirecting_factory_constructor_signature"
+_EXPLICIT_CONSTRUCTIONS = frozenset({"new_expression", "const_object_expression"})
+_CONSTRUCTORS = _GENERATIVE | {"factory_constructor_signature", _FACTORY_REDIRECT}
 _SIGNATURES = _CONSTRUCTORS | {"function_signature", "method_signature"}
 
 
@@ -210,7 +213,7 @@ def _extract_class(
 def _add_redirects(
     body: Node, class_id: str, class_name: str, file_path: str, graph: CodeGraph
 ) -> None:
-    """Bind this(...) and this.name(...) only to a generative constructor here."""
+    """Bind generative redirects here. Factory targets can appear later in the file."""
     constructors: dict[str, list[Node]] = {}
     redirects = []
     for child in body.named_children:
@@ -218,10 +221,13 @@ def _add_redirects(
         if signature is None:
             continue
         inner = _unwrap_method_signature(signature)
-        if inner.type not in _CONSTRUCTORS:
+        name = _constructor_name(inner, class_name)
+        if name is None:
             continue
-        name = _constructor_name(inner)
         constructors.setdefault(name, []).append(inner)
+        if inner.type == _FACTORY_REDIRECT:
+            _add_factory_redirect(inner, class_id, name, file_path, graph)
+            continue
         redirect = first_child_by_type(child, "redirection")
         if redirect is not None and inner.type in _GENERATIVE and not child.has_error:
             redirects.append((name, redirect))
@@ -248,8 +254,66 @@ def _add_redirects(
         )
 
 
-def _constructor_name(signature: Node) -> str:
-    return ".".join(node_text(c) for c in signature.named_children if c.type == "identifier")
+def _constructor_name(signature: Node, class_name: str) -> str | None:
+    """Separate the declared name from any identifiers after the parameter list."""
+    if signature.type not in _CONSTRUCTORS:
+        return None
+    names = []
+    for child in signature.children:
+        if child.type == "formal_parameter_list":
+            break
+        if child.type == "identifier":
+            names.append(node_text(child))
+        elif child.type == "new" and not names:
+            names.append(class_name)
+    # Dart 3.13 also accepts `factory()`, `factory named()` and `new named()`.
+    if signature.type not in _GENERATIVE and (not names or names[0] != class_name):
+        names.insert(0, class_name)
+    # An untyped ordinary method can have the same CST shape as a constructor.
+    if not names or names[0] != class_name:
+        return None
+    return ".".join(names).removesuffix(".new")
+
+
+def _add_factory_redirect(
+    signature: Node, class_id: str, name: str, file_path: str, graph: CodeGraph
+) -> None:
+    """Retain an explicit target without treating the declaration as an invocation."""
+    assignment = first_child_by_type(signature, "=")
+    if assignment is None or signature.has_error:
+        return
+    target = _constructor_reference(signature, assignment.end_byte)
+    if target:
+        graph.edges.append(
+            _constructor_call(
+                f"{class_id}.{name}",
+                target,
+                _merge_locations(assignment, signature, file_path),
+            )
+        )
+
+
+def _constructor_reference(node: Node, start: int = 0) -> str:
+    """Read the direct name tokens, skipping comments and nested type arguments."""
+    return ".".join(
+        node_text(child)
+        for child in node.named_children
+        if child.start_byte >= start and child.type in {"type_identifier", "identifier"}
+    )
+
+
+def _constructor_call(
+    source: str, target: str, location: SourceLocation, *, shadowed: bool = False
+) -> CodeEdge:
+    """Explicit constructions cannot fall back to a same-named function."""
+    return CodeEdge(
+        source,
+        target,
+        EdgeKind.CALLS,
+        EdgeConfidence.UNCERTAIN,
+        location,
+        (("dart_constructor_call", True),) + ((("binding_blocked", True),) if shadowed else ()),
+    )
 
 
 @bounded_nesting
@@ -265,15 +329,11 @@ def _extract_function_from_signature(
 ) -> None:
     """Pair a signature with its body (if present) into a CodeUnit."""
     inner = _unwrap_method_signature(signature)
+    constructor_name = _constructor_name(inner, graph.nodes[container_id].name)
     name_node = _function_name_node(inner)
-    if name_node is None and name_override is None:
+    if name_node is None and name_override is None and constructor_name is None:
         return
-    constructor = inner.type in _CONSTRUCTORS
-    func_name = (
-        _constructor_name(inner)
-        if constructor
-        else name_override or (node_text(name_node) if name_node is not None else "")
-    )
+    func_name = constructor_name or name_override or (node_text(name_node) if name_node else "")
     is_method = container_id != module_id and graph.nodes[container_id].kind not in {
         NodeKind.FUNCTION,
         NodeKind.METHOD,
@@ -294,12 +354,12 @@ def _extract_function_from_signature(
         kind=NodeKind.METHOD if is_method else NodeKind.FUNCTION,
         location=location,
         parameters=tuple(_extract_parameters(inner)),
-        return_type=_extract_return_type(inner),
+        return_type=None if constructor_name else _extract_return_type(inner),
         exception_types=tuple(exception_types),
         type_parameters=extract_type_parameters(inner),
         cyclomatic_complexity=compute_complexity(branches),
         branches=tuple(branches),
-        attributes=(("dart_constructor", constructor),),
+        attributes=(("dart_constructor", constructor_name is not None),),
     )
     graph.nodes[func_id] = unit
     add_contains_edge(graph, container_id, func_id)
@@ -352,6 +412,10 @@ def _extract_parameters(signature: Node) -> list[Parameter]:
     for child in plist.children:
         if child.type == "formal_parameter":
             _extract_single_param(child, params)
+        elif child.type == "optional_formal_parameters" and signature.type == _FACTORY_REDIRECT:
+            for parameter in child.named_children:
+                if parameter.type == "formal_parameter":
+                    _extract_single_param(parameter, params)
     return params
 
 
@@ -431,6 +495,9 @@ def _collect_dart_calls(body: Node, calls: list[tuple[str, Node]]) -> None:
     ):
         if node.type in {"function_expression", "lambda_expression"}:
             continue
+        if node.type in _EXPLICIT_CONSTRUCTIONS and (target := _constructor_reference(node)):
+            calls.append((target, node))
+            continue
         # Check each pair of adjacent children inside this node for the
         # "callee identifier -> arguments-bearing selector" pattern.
         children = node.children
@@ -497,6 +564,9 @@ def _resolve_dart_callee(children: list[Node], selector_idx: int) -> str:
                 i -= 1
                 continue
         if prev.type == "selector" and not _selector_has_arguments(prev):
+            if first_child_by_type(prev, "type_arguments") is not None:
+                i -= 1
+                continue
             # e.g. `.method` — extract the identifier inside.
             inner = _selector_identifier(prev)
             if inner:
@@ -530,9 +600,20 @@ def _add_call_edges(
     for call_name, call_node in calls:
         confidence = EdgeConfidence.CERTAIN if "." not in call_name else EdgeConfidence.INFERRED
         receiver = call_name.split(".", 1)[0]
-        receiver_shadowed = "." in call_name and not namespace_receiver_matches(
+        explicit = call_node.type in _EXPLICIT_CONSTRUCTIONS or call_name.endswith(".new")
+        receiver_shadowed = (explicit or "." in call_name) and not namespace_receiver_matches(
             CodeEdge(source_id, receiver, EdgeKind.CALLS), call_node, graph, receiver
         )
+        if explicit:
+            graph.edges.append(
+                _constructor_call(
+                    source_id,
+                    call_name,
+                    make_location(call_node, file_path),
+                    shadowed=receiver_shadowed or call_node.has_error,
+                )
+            )
+            continue
         graph.edges.append(
             guard_call(
                 CodeEdge(
@@ -644,18 +725,47 @@ def _extract_nested_functions(
 
 def _bind_constructors(graph: CodeGraph) -> None:
     """Bind constructor spellings to unique declarations in this source file."""
-    constructors: dict[str, list[str]] = {}
-    for unit in graph.nodes.values():
-        if dict(unit.attributes).get("dart_constructor"):
-            constructors.setdefault(unit.name, []).append(unit.id)
+    # Duplicate declarations share a graph ID but retain separate containment edges.
+    declarations = Counter(e.target_id for e in graph.edges if e.kind == EdgeKind.CONTAINS)
+    owners = {}
+    constructors = {}
+    for edge in graph.edges:
+        if edge.kind != EdgeKind.CONTAINS:
+            continue
+        owners[edge.target_id] = edge.source_id
+        unit = graph.nodes[edge.target_id]
+        if (
+            dict(unit.attributes).get("dart_constructor")
+            and declarations[edge.source_id] == declarations[unit.id] == 1
+        ):
+            constructors[unit.name] = unit.id
     for index, edge in enumerate(graph.edges):
         if edge.kind != EdgeKind.CALLS or dict(edge.attributes).get("binding_blocked"):
             continue
-        candidates = constructors.get(edge.target_id, [])
-        if len(candidates) == 1:
+        explicit = dict(edge.attributes).get("dart_constructor_call")
+        name = edge.target_id.removesuffix(".new") if explicit else edge.target_id
+        if (
+            name in constructors
+            and declarations[edge.source_id] == 1
+            and not _type_parameter_shadows(graph, owners, edge.source_id, name.partition(".")[0])
+        ):
             graph.edges[index] = replace(
-                edge, target_id=candidates[0], confidence=EdgeConfidence.INFERRED
+                edge, target_id=constructors[name], confidence=EdgeConfidence.INFERRED
             )
+        elif explicit:
+            graph.edges[index] = replace(
+                edge, attributes=(*edge.attributes, ("binding_blocked", True))
+            )
+
+
+def _type_parameter_shadows(
+    graph: CodeGraph, owners: dict[str, str], source_id: str, name: str
+) -> bool:
+    while source_id in graph.nodes:
+        if any(p.name == name for p in graph.nodes[source_id].type_parameters):
+            return True
+        source_id = owners.get(source_id, "")
+    return False
 
 
 def _bind_this_methods(graph: CodeGraph) -> None:

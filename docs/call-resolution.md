@@ -273,10 +273,22 @@ caller and callee queries. Constructor binding has `inferred` confidence.
 Imported class aliases and inferred receiver types do not participate in
 constructor type lookup.
 
-The parser also retains `const` constructions and initializer arguments.
+The parser retains `const Box(...)`, `new Box(...)`, `Box.new(...)` and
+initializer arguments. A constructor tear-off such as `final create = Box.new`
+does not invoke the constructor.
 An explicit `this(...)` or `this.name(...)` redirect can target a unique
 generative constructor in the same class. A factory or ordinary method
 cannot satisfy a generative redirect.
+
+A redirecting factory such as `factory Box(int n) = Impl.named;` owns a
+separate `= Impl.named` call site. A call to `Box(7)` reaches `Box.Box`,
+then `Impl.Impl.named`. Each hop targets a unique explicit constructor in
+the same file. Missing, imported, ambiguous or shadowed targets remain
+unresolved. The factory keeps its declared parameters. Since the redirect
+forwards arguments implicitly, the site reports `argument_syntax_unavailable`.
+The graph preserves source links even in redirect cycles that Dart rejects.
+Concise constructors such as `factory make()` and `new named()` use the
+same IDs as their full spellings. Dart introduced this syntax in 3.13.
 
 ## Swift self and cleanup
 

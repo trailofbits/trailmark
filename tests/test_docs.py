@@ -1768,6 +1768,11 @@ def test_dart_constructor_resolution_contract() -> None:
         "Imported class aliases and inferred receiver types do not participate in "
         "constructor type lookup."
     ) in text
+    assert "`const Box(...)`, `new Box(...)`, `Box.new(...)`" in text
+    assert "A redirecting factory such as `factory Box(int n) = Impl.named;`" in text
+    assert "separate `= Impl.named` call site" in text
+    assert "forwards arguments implicitly, the site reports `argument_syntax_unavailable`" in text
+    assert "redirect cycles that Dart rejects" in text
 
 
 def test_dart_explicit_receiver_contract() -> None:
