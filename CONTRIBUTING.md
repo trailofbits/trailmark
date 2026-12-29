@@ -223,6 +223,21 @@ Deterministic work counters use Python's monitoring API alongside coverage, so
 they retain their work limits without replacing the coverage tracer or forcing
 every mutant to run every work-counting test.
 
+CI sets `TRAILMARK_MUTATION_PRECOMPILE=1` for coverage-driven runs. To opt in
+locally, set it for both the shared baseline and the workers. Each job compiles
+its own freshly instrumented modules once. Each subprocess still loads its
+own modules and reads the active mutation at import time. The loader checks
+the interpreter, compiler options, source origin and digests of both the
+instrumented tree and compiled code. Pytest assertion rewriting, compile
+warnings, mismatches and full-selection references use the original loader.
+The job discards compiled code with its private temporary directory.
+
+The campaign summary reports total, median and slowest mutation command times,
+full-pool selections, test executions and neutral checks. The startup share
+measures time before the first test across successful neutral checks, including
+collection. Process times overlap on parallel workers. These measurements
+do not affect scoring.
+
 After mutant execution, ordinary test failures receive a neutral failure-prefix
 check. The control collects the same selected tests, executes only through the
 test that failed, and includes fixture teardown. Matching complete-pool orders reuse

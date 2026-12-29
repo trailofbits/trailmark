@@ -45,6 +45,7 @@ env:
   MUTATION_TEST_SELECTION: ${{ github.event_name == 'pull_request' && 'coverage' || inputs.test-selection || 'coverage' }}
   MUTATION_TEST_ORDER: ${{ inputs.test-order || 'component' }}
   PYTHONHASHSEED: "0"
+  TRAILMARK_MUTATION_PRECOMPILE: "1"
   TRAILMARK_REQUIRE_BINARY_TOOLS: "1"
   TRAILMARK_LLVM_OBJDUMP: /usr/bin/llvm-objdump
   TRAILMARK_LLVM_SYMBOLIZER: /usr/bin/llvm-symbolizer

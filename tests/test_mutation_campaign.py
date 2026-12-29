@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from tests.mutation_campaign import combine, evaluate, main
+from tests.mutation_campaign import combine, evaluate, main, performance_summary
 
 pytestmark = pytest.mark.mutation_infrastructure
 
@@ -33,6 +33,27 @@ def test_campaign_score_is_independent_of_shard_boundaries() -> None:
     assert whole == split == Counter(zapped=998, timeout=1, survived=1)
     summary, passed = evaluate(split, "reviewed")
     assert passed and "99.800%" in summary and "0.100%" in summary
+
+
+def test_profile_weights_startup_by_process_time_and_leaves_score_unchanged() -> None:
+    reports = [_shard(1, 2, {"a": "zapped"}), _shard(2, 2, {"b": "zapped"})]
+    score = combine(reports, shards=2, scope="reviewed")
+    assert performance_summary(reports) == ""
+    for report, cost, startup in zip(reports, [60, 180], [30, 150], strict=True):
+        report["performance"] = {
+            "shard_seconds": cost,
+            "prefix_process_seconds": cost,
+            "prefix_before_first_test_seconds": startup,
+            "full_pool_mutants": 0,
+            "actual_mutant_test_executions": 3,
+            "distinct_prefix_controls": 1,
+            "executed_neutral_tests": 3,
+        }
+    profile = performance_summary(reports)
+    assert "4.0 runner minutes" in profile and "slowest 3.0 min" in profile
+    assert "2 neutral prefix checks" in profile and "6 mutant test executions" in profile
+    assert "75.0% of 4.0 process minutes" in profile
+    assert combine(reports, shards=2, scope="reviewed") == score
 
 
 @pytest.mark.parametrize(("scope", "first_passing"), [("reviewed", 942), ("repository", 816)])
