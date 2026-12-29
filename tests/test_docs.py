@@ -131,6 +131,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/languages.md", "`signature`, `axiom` or `assume_specification`"),
     ("docs/languages.md", "Trailmark omits bodyless signatures that lack recognized clauses"),
     ("docs/graph-model.md", "A `specification` node owns source clauses"),
+    ("docs/graph-model.md", "class declares `T` and the method declares `U`"),
     ("docs/python-api.md", "A bodyless Verus declaration can own clauses"),
     ("docs/languages.md", "in the result computation type remain"),
     ("docs/languages.md", "Bare exception lists supply an `exceptional_condition`"),

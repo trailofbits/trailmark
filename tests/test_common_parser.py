@@ -93,21 +93,36 @@ def test_cross_file_linker_prepares_only_cpp_facts_for_files_with_or_without_nod
 
 @pytest.mark.mutation_fast
 @pytest.mark.parametrize(
-    "header,expected",
+    ("language", "source", "kind", "expected"),
     [
-        ("public <T extends Base> T run() {}", "T extends Base"),
-        ("<T>(value: T) => value", "T"),
-        ("[T](value) => value", "T"),
-        ("public <T T run() {}", None),
-        ("class Box<T> {}", "T"),
-        ("fn run<T>(value: T) {}", "T"),
-        ("public T run<T>(T value) {}", "T"),
+        (
+            "java",
+            "class C { public <T extends Base> T run() {} }",
+            "method_declaration",
+            "T extends Base",
+        ),
+        ("typescript", "const run = <T>(value: T) => value", "arrow_function", "T"),
+        ("go", "package p\nfunc run[T any](v T) T { return v }", "function_declaration", "T any"),
+        ("java", "class C { public <T T run() {} }", "method_declaration", None),
+        ("typescript", "class Box<T> {}", "class_declaration", "T"),
+        ("swift", "func run<T>(_ value: T) {}", "function_declaration", "T"),
+        ("csharp", "class C { public T Run<T>(T value) {} }", "method_declaration", "T"),
+        (
+            "cpp",
+            "template<class T, /* second */ class U> struct Box {};",
+            "template_declaration",
+            "class T, class U",
+        ),
     ],
 )
 def test_generic_header_scanning_preserves_parameter_text(
-    header: str, expected: str | None
+    language: str, source: str, kind: str, expected: str | None
 ) -> None:
-    assert _generic_parameter_block(header) == expected
+    from trailmark.parsers._simple import descendants
+
+    root = get_parser(language).parse(source.encode()).root_node
+    declaration = next(n for n in descendants(root) if n.type == kind)
+    assert _generic_parameter_block(declaration) == expected
 
 
 @pytest.mark.mutation_fast
