@@ -24,6 +24,7 @@ from trailmark.models.nodes import (
 )
 from trailmark.parsers._binding_index import binding_scope, initialize_bindings
 from trailmark.parsers._bindings import guard_call
+from trailmark.parsers._c_conditional_guards import collect_guarded_evidence
 from trailmark.parsers._c_signature_macros import (
     recover_signature_macros,
     signature_attributes,
@@ -41,7 +42,6 @@ from trailmark.parsers._common import (
     parse_directory,
 )
 from trailmark.parsers._declarations import add_callable, add_type, callable_scope
-from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._walk import walk_owned
 from trailmark.parsers.c._callbacks import resolve_constant_callbacks
 from trailmark.parsers.c._calls import syntax_error_context, typedef_cast
@@ -127,7 +127,7 @@ class CParser:
                     source, file_path, module_id, graph, macros, self._parser
                 )
             collect_function_references(tree.root_node, module_id, graph)
-            collect_source_evidence(tree.root_node, file_path, graph, source=source)
+            collect_guarded_evidence(tree.root_node, file_path, graph, source=source)
         return graph
 
     def parse_directory(self, dir_path: str) -> CodeGraph:

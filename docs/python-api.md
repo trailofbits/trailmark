@@ -403,7 +403,12 @@ only [typed parameter policies](constraints.md#entailment-and-typed-precondition
 ### Constraint evidence (v0.10.0)
 
 `call_sites(name)` returns source occurrences, operand expressions and labels,
-current target bindings, and explicit gaps. `annotate_constraint(...)` saves a
+current target bindings, and explicit gaps. For C, C++, and Objective-C,
+`bindings[*].conditional_guards` lists the [preprocessor tests](parser-coverage.md#c-family-preprocessing-limitations)
+that select a guarded occurrence. The field is optional. A binding's
+`confidence` describes its target independently of the build configuration.
+
+`annotate_constraint(...)` saves a
 source-bound predicate claim; `constraints_of(name)` includes snapshot-relative
 freshness, `stale_reasons`, and a human-readable `rendered` predicate. The query
 summary also includes `rendered`. Typed predicates remain authoritative; display

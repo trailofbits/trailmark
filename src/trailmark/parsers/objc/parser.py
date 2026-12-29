@@ -38,6 +38,7 @@ from trailmark.models.nodes import (
 )
 from trailmark.parsers._binding_index import binding_scope
 from trailmark.parsers._bindings import guard_call
+from trailmark.parsers._c_conditional_guards import collect_guarded_evidence
 from trailmark.parsers._c_conditional_recovery import (
     mark_conditional_calls,
     recover_conditional_profiles,
@@ -65,7 +66,6 @@ from trailmark.parsers._common import (
     parse_directory,
 )
 from trailmark.parsers._declarations import add_type, callable_scope
-from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._nesting import bounded_nesting
 from trailmark.parsers._walk import walk_owned
 from trailmark.parsers.c.parser import visit_c_declaration
@@ -167,7 +167,7 @@ class ObjCParser:
                 )
             _bind_self_messages(graph)
             bind_ivar_messages(graph)
-            collect_source_evidence(tree.root_node, file_path, graph, source=physical)
+            collect_guarded_evidence(tree.root_node, file_path, graph, source=physical)
         return graph, tree
 
     def parse_directory(self, dir_path: str) -> CodeGraph:

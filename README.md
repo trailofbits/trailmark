@@ -79,7 +79,8 @@ print(engine.module_cycles())
 
 - [**Explore code**](https://github.com/trailofbits/trailmark/blob/main/docs/python-api.md).
   Query callers, callees, reachability, inheritance, type use,
-  and Solidity storage access. Generate Mermaid diagrams.
+  and Solidity storage access. Inspect the preprocessor conditions around
+  C, C++, and Objective-C calls. Generate Mermaid diagrams.
 - [**Find tangled calls**](https://github.com/trailofbits/trailmark/blob/main/docs/python-api.md#call-structure).
   Run `trailmark analyze --call-structure src` to find mutually recursive
   functions, see which calls create module cycles, and compare cyclomatic

@@ -110,10 +110,18 @@ def test_outer_macro_or_disabled_arm_can_prevent_forwarding(
         site = next(s for s in engine.call_sites(f"sample:{owner}") if s["syntax"] == f"run({i})")
         (binding,) = site["bindings"]
         if owner == "enabled":
-            assert binding == {"target_id": "sample:target", "confidence": "inferred"}
+            assert binding == {
+                "target_id": "sample:target",
+                "confidence": "inferred",
+                "conditional_guards": [{"expression": condition, "value": False}],
+            }
         else:
             assert graph.nodes[binding["target_id"]].kind == NodeKind.PROXY
             assert binding["confidence"] == "uncertain"
+            if owner == "disabled":
+                assert binding["conditional_guards"] == [{"expression": condition, "value": True}]
+            else:
+                assert "conditional_guards" not in binding
 
 
 @pytest.mark.parametrize("declaration", ["int (*target)(int);", "int target(int);"])
