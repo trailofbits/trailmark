@@ -625,10 +625,20 @@ and ambiguous paths can block matches. For a dotted rule head such as
 The parser retains dynamic selectors as expressions. Conflicting arities,
 malformed clauses and path collisions can prevent qualified links.
 
-Ruby records literal top-level `require_relative` imports. An explicit
-constant receiver can target a unique public singleton method in that
-required file, respecting lexical nesting. Assigned constants, nearer
-declarations, instance methods and conditional requires block this inference.
+Ruby records literal top-level `require_relative` imports. A call such as
+`Api.run` can target a unique public singleton method in the same file or a
+directly required file. These links have `inferred` confidence. Ruby looks for
+`Api` in lexical scopes before searching the innermost class’s ancestors and
+then the root. Use `::Api.run` to start at the root. A nearer constant hides
+outer candidates even when it lacks `run`. Unknown base classes and mixins
+can prevent fallback to a root constant.
+
+A transitive require can invalidate a target without supplying a new one.
+Trailmark checks the selected files for assignments to the receiver or its
+namespace, including parallel assignments. Reopened classes, conditional
+requires and dynamic changes to singleton methods can leave calls unresolved.
+Trailmark does not simulate load order or infer inherited singleton methods
+from explicit constant receivers.
 
 Ruby namespaces qualify nested type/method IDs. Instance methods use
 `file:Class.method`; singleton methods use `file:Class.self.method`. Bare method
@@ -642,7 +652,11 @@ Sinatra route blocks have their own callable nodes and retain their HTTP verb
 and path as `ruby_sinatra_verb` and `ruby_sinatra_path`.
 Inline visibility modifiers (`private def`, `protected def`, and `public def`)
 retain their method declarations, bodies, and visibility without changing the
-default visibility of following methods.
+default visibility of following methods. A class’s `private` default applies
+to instance methods. A following `def self.run` stays public. To hide the
+singleton method, use `private_class_method :run` or `private :run` inside
+`class << self`. Literal visibility changes apply in source order and leave
+a same-named method on the other receiver alone.
 Literal Ruby `alias_method` and `alias` declarations retain source-anchored
 `references` edges and bind calls to a unique prior method body in the same
 inspected class/module body and receiver. Conditional or dynamic aliases, writers,
