@@ -1215,6 +1215,15 @@ def test_language_extensions_match_registry() -> None:
         assert documented == expected, f"Language-guide extensions for {language} drifted"
 
 
+def test_powershell_script_module_export_evidence() -> None:
+    guide = _flat("docs/entrypoints.md")
+    assert "`powershell.implicit_export` records direct functions and filters" in guide
+    assert "`manifest_exports`, `import_selection` and `runtime_activation` unresolved" in guide
+    assert "An empty `Export-ModuleMember` disables default exports" in guide
+    assert "A later declaration of the same kind updates the exported body" in guide
+    assert "Default `.psm1` exports appear as [candidates]" in _flat("docs/languages.md")
+
+
 def test_language_overview_links_to_registry_checked_inventory() -> None:
     assert (
         "[language guide](https://github.com/trailofbits/trailmark/blob/main/docs/languages.md#supported-languages)"
