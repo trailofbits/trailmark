@@ -2299,6 +2299,14 @@ def test_java_record_contract() -> None:
         assert text in guide
 
 
+def test_dotnet_attribute_resolution_scope() -> None:
+    assert "local namespace and type aliases" in _flat("docs/entrypoints.md")
+    guide = _flat("docs/entrypoint-patterns.md")
+    assert "legacy in-process model uses `Microsoft.Azure.WebJobs.FunctionName`" in guide
+    assert "alias takes precedence over the local spelling" in guide
+    assert "does not reconstruct build-wide imports" in guide
+
+
 def test_javascript_and_typescript_handler_binding_limits() -> None:
     guide = _flat("docs/entrypoints.md")
     patterns = _flat("docs/entrypoint-patterns.md")

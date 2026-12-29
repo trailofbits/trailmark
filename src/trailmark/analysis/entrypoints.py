@@ -296,6 +296,8 @@ def _detect_framework_entrypoints(
         record_sql_triggers(graph)
     if ".java" in extensions:
         cache.servlets = servlet_callbacks(graph, cache.declarations)
+    if extensions & {".cs", ".vb"}:
+        cache.declarations.dotnet.collect(graph)
     if extensions & {".kt", ".kts"}:
         cache.ktor = KtorBindings(
             cache.declarations, {p for p in paths if lower_suffix(p) in {".kt", ".kts"}}

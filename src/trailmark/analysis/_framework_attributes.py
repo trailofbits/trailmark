@@ -44,7 +44,7 @@ _HTTP = {
     "AcceptVerbs",
 }
 _MVC = {"Microsoft.AspNetCore.Mvc", "System.Web.Http", "System.Web.Mvc"}
-_AZURE = {"Microsoft.Azure.WebJobs", "Microsoft.Azure.Functions.Worker"}
+_AZURE = {"FunctionName": "Microsoft.Azure.WebJobs", "Function": "Microsoft.Azure.Functions.Worker"}
 
 
 def api_tag(description: str) -> EntrypointTag:
@@ -320,35 +320,34 @@ def _modifiers(method: Node) -> set[str]:
     }
 
 
-_FUNCTIONS = {"Function", "FunctionName"}
+_FUNCTIONS = set(_AZURE)
 _CONTROLLERS = {"Controller", "ApiController"}
 _VB_NAMES = {
     s.casefold(): s for s in _HTTP | _FUNCTIONS | _CONTROLLERS | {"NonAction", "NonController"}
 }
-_VB_PACKAGES = {s.casefold(): s for s in _MVC | _AZURE}
+_VB_PACKAGES = {s.casefold(): s for s in _MVC | set(_AZURE.values())}
 
 
-def _dotnet_names(markers: list[str], *, vb: bool) -> set[str]:
+def _dotnet_names(
+    cache: DeclarationCache, method: Node, markers: list[str], *, vb: bool
+) -> set[str]:
     names = set()
     for marker in markers:
-        qualified = marker.removeprefix("[").partition("(")[0].removesuffix("]").strip()
-        qualified = (
-            qualified.casefold().removeprefix("global.")
-            if vb
-            else qualified.removeprefix("global::")
-        )
+        qualified = cache.dotnet.resolve(marker, method, vb=vb)
+        if not qualified:
+            continue
         package, _, name = qualified.rpartition(".")
         if vb:
             name = _VB_NAMES.get(name.removesuffix("attribute"), "")
             package = _VB_PACKAGES.get(package, package)
         else:
             name = name.removesuffix("Attribute")
-        if not package or package in (_AZURE if name in _FUNCTIONS else _MVC):
+        if not package or (package == _AZURE[name] if name in _FUNCTIONS else package in _MVC):
             names.add(name)
     return names
 
 
-def _mvc_attribute_action(method: Node, *, vb: bool) -> bool:
+def _mvc_attribute_action(cache: DeclarationCache, method: Node, *, vb: bool) -> bool:
     """Apply the controller and action exclusions before accepting an HTTP attribute."""
     modifiers = _modifiers(method)
     if modifiers & {"private", "protected", "internal", "friend", "static", "shared"}:
@@ -372,7 +371,7 @@ def _mvc_attribute_action(method: Node, *, vb: bool) -> bool:
             if previous.type == "attribute_block":
                 markers.extend(_attribute_texts(previous))
             previous = previous.prev_named_sibling
-    names = _dotnet_names(markers, vb=vb)
+    names = _dotnet_names(cache, method, markers, vb=vb)
     if "NonController" in names:
         return False
     if first_child_type(owner, {"type_parameter_list", "type_parameters"}):
@@ -406,11 +405,12 @@ def dotnet_handler(cache: DeclarationCache, unit: CodeUnit, *, vb: bool) -> Entr
     """Recognize grouped attributes and the optional Attribute suffix."""
     if unit.kind != NodeKind.METHOD:
         return None
-    names = _dotnet_names(cache.decorators(unit), vb=vb)
+    method = cache.declaration(unit)
+    if method is None:
+        return None
+    names = _dotnet_names(cache, method, cache.decorators(unit), vb=vb)
     if names & _FUNCTIONS:
         return api_tag("Azure Function")
-    if "NonAction" not in names and names & _HTTP:
-        method = cache.declaration(unit)
-        if method is not None and _mvc_attribute_action(method, vb=vb):
-            return api_tag("ASP.NET Core HTTP handler")
+    if "NonAction" not in names and names & _HTTP and _mvc_attribute_action(cache, method, vb=vb):
+        return api_tag("ASP.NET Core HTTP handler")
     return None

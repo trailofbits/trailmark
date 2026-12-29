@@ -963,19 +963,36 @@ app.MapGet("/hello", () => "Hello World!");
 
 ### Azure Functions
 
-`[FunctionName("X")]` attribute or `[Function("X")]` (isolated model) on a method.
+The isolated worker uses `Microsoft.Azure.Functions.Worker.Function`.
+The legacy in-process model uses `Microsoft.Azure.WebJobs.FunctionName`.
+The two names are specific to their namespaces.
+
+C# and VB.NET method attributes can use a namespace or type alias in the
+same file. This also applies to ASP.NET method attributes. A known
+alias takes precedence over the local spelling. For example, an alias
+named `HttpGet` that points to `FunctionAttribute` marks an Azure method.
+VB.NET names are case-insensitive and can use brackets such as
+`<[Function]("run")>`.
 
 ```csharp
-public class HttpTrigger {
-    [Function("GetUser")]
-    public HttpResponseData Run([HttpTrigger(...)] HttpRequestData req) { ... }
+using Microsoft.Azure.Functions.Worker;
+using Entry = Microsoft.Azure.Functions.Worker.FunctionAttribute;
+
+public class UserFunctions {
+    [Entry("GetUser")]
+    public string Run([HttpTrigger(AuthorizationLevel.Anonymous, "get")] string req) => "ok";
 }
 ```
 
 - **Scope:** class method
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- **Pattern:** `^\s*\[\s*Function(Name)?\s*\(`.
-- **Source:** <https://learn.microsoft.com/en-us/azure/azure-functions/functions-reference-csharp>
+- **Source:** [Isolated worker guide](https://learn.microsoft.com/en-us/azure/azure-functions/dotnet-isolated-process-guide)
+
+A bare name can still match by convention. An inspected
+`FunctionAttribute` class in an imported namespace blocks that
+assumption. Trailmark does not reconstruct build-wide imports, project
+references or generated metadata. A method marker alone does not establish
+public accessibility, a valid trigger or deployment.
 
 ---
 
