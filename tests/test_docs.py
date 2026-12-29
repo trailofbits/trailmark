@@ -241,6 +241,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/languages.md", "Routine recovery respects top-level statement boundaries"),
     ("docs/entrypoint-patterns.md", "### VM entry pragmas"),
     ("docs/entrypoint-patterns.md", "A literal `false` disables it"),
+    ("docs/entrypoint-patterns.md", "Trailmark accepts `_.pragma` from a core import only if"),
+    ("docs/entrypoint-patterns.md", "`// @dart=3.6` selects Dart 2.12 through 3.6"),
     ("docs/entrypoint-patterns.md", "`dart.vm_entry_point` candidate with `build_condition`"),
     ("docs/entrypoint-patterns.md", "Flutter lifecycle methods such as `build`"),
     ("docs/parser-coverage.md", "Inline visibility modifiers"),

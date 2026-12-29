@@ -19,6 +19,65 @@ def _engine(root: Path, source: str) -> QueryEngine:
 
 
 @pytest.mark.parametrize(
+    ("header", "enabled"),
+    [
+        ("", False),
+        ("// @dart=3.7\n", False),
+        ("// @dart=3.6\n", True),
+        ("// @dart=2.12\n", True),
+        ("// @dart=2.11\n", False),
+        ("// @dart=3.7\n// @dart=3.6\n", False),
+        ("// @dart=3.6\n// @dart=3.7\n", True),
+        ("#!/usr/bin/dart\n/* header */\n// @dart = 3.6\n", True),
+        ("/// @dart=3.6\n", False),
+        ("/*\n// @dart=3.6\n*/\n", False),
+        ("// @dart=3.6.0\n", False),
+        ("// @dart=3.6 // old\n", False),
+        ("library actor;\n// @dart=3.6\n", False),
+    ],
+)
+def test_wildcard_import_obeys_the_leading_language_version(
+    tmp_path: Path, header: str, enabled: bool
+) -> None:
+    engine = _engine(
+        tmp_path,
+        header + "import 'dart:core' as _;\n@_.pragma('vm:entry-point')\nvoid callback() {}\n",
+    )
+    assert engine._store.find_node_id("callback") == "app:callback"
+    expected = ["app:callback"] if enabled else []
+    assert [e["node_id"] for e in engine.attack_surface()] == expected
+    assert [e["node_id"] for e in engine.entrypoint_evidence()] == expected
+    assert engine.entrypoint_candidates() == []
+
+
+def test_wildcard_import_leaves_real_receiver_and_other_prefix_alone(tmp_path: Path) -> None:
+    engine = _engine(
+        tmp_path,
+        """import 'dart:core' show String;
+import 'dart:core' as _;
+import r'dart:core' as __ show pragma;
+class Guest {
+  const Guest();
+  String pragma(String text) => text;
+}
+class Host {
+  static const _ = Guest();
+  static String read() => _.pragma('vm:entry-point');
+  @__.pragma('vm:entry-point')
+  static void active() {}
+}
+""",
+    )
+    assert engine._store.find_node_id("Host.read") == "app:Host.read"
+    [entry] = engine.attack_surface()
+    assert entry["node_id"] == "app:Host.active"
+    [fact] = engine.entrypoint_evidence()
+    assert fact["node_id"] == entry["node_id"]
+    assert fact["location"]["start_line"] == 12
+    assert fact["unresolved"] == ["runtime_activation"]
+
+
+@pytest.mark.parametrize(
     "marker",
     [
         "@pragma('vm:entry-point')",

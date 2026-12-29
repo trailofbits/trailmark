@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from tree_sitter import Node
 
+from trailmark.analysis._dart_imports import dart_import
 from trailmark.analysis._framework_attributes import api_tag
 from trailmark.models.entrypoints import EntrypointEvidence
 from trailmark.parsers._binding_index import syntax_nodes
@@ -90,27 +91,16 @@ def _bindings(root: Node) -> tuple[set[str], dict[str, _Value]]:
     nodes = _named(root)
     for i, node in enumerate(nodes):
         if node.type == "import_or_export":
-            library = first_child_by_type(node, "library_import")
-            spec = first_child_by_type(library, "import_specification") if library else None
-            if spec is None:
+            binding = dart_import(root, node, "pragma")
+            if binding is None:
                 continue
-            uri = first_child_by_type(spec, "configurable_uri")
-            core = uri is not None and uri.text in {b"'dart:core'", b'"dart:core"'}
+            core = binding.uri == "dart:core"
             if core:
                 implicit_core = False
-            alias = first_child_by_type(spec, "identifier")
-            name = node_text(alias) + ".pragma" if alias else "pragma"
-            visible = True
-            shown = False
-            for clause in spec.named_children:
-                if clause.type == "combinator":
-                    show = clause.children[0].type == "show"
-                    includes = any(n.text == b"pragma" for n in _named(clause))
-                    visible &= show == includes
-                    shown |= show and includes
-            if visible and core:
+            name = f"{binding.prefix}.pragma" if binding.prefix else "pragma"
+            if binding.visible and core:
                 names.add(name)
-            elif visible and (shown or alias):
+            elif binding.visible and (binding.shown or binding.prefix):
                 hidden.add(name)
         elif node.type in {
             "class_definition",

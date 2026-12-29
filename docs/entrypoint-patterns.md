@@ -520,7 +520,11 @@ Trailmark accepts raw and adjacent plain strings, comments, parentheses,
 Boolean negation and simple `&&` or `||` expressions. A top-level function
 can also use a file-local constant with a literal value. Explicit
 `dart:core` prefixes, `show`, `hide` and local types can change which
-`pragma` a name denotes.
+`pragma` a name denotes. From Dart 3.7, [`as _`](https://dart.dev/language/libraries)
+is a wildcard. Trailmark accepts `_.pragma` from a core import only if a
+leading [language version comment](https://dart.dev/language/versioning)
+such as `// @dart=3.6` selects Dart 2.12 through 3.6. It does not read
+the package's default language version.
 
 When the marker name is known but the option depends on a build flag
 or an unsupported expression, the annotation produces a
