@@ -242,7 +242,11 @@ whether a route is mounted or a server starts.
 - **C and C++.** The `libuv.stream` rule checks the third argument of
   `uv_read_start` and `uv_listen` against same-file callback signatures.
   In C++, `qt.connect` matches selected Qt input signals with `this` as
-  the context. A lambda binds by position. A member pointer must identify
+  the context. A lambda binds by position.
+  Parentheses can group the registrar, signal, context or callback.
+  For a member pointer, write `(&Window::submit)`. C++ rejects
+  `&(Window::submit)` for a nonstatic member function.
+  A member pointer must identify
   a unique method of the enclosing class in the same directory.
 - **C# and VB.NET.** ASP.NET attributes support groups, qualified names,
   the `Attribute` suffix and `NonAction`. C# can recognize a conventional
