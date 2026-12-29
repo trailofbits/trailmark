@@ -1790,6 +1790,20 @@ def test_csharp_qualified_static_call_contract() -> None:
     assert "later declarations can retract a per-file candidate" in guide
 
 
+def test_csharp_module_initializer_contract() -> None:
+    guide = _flat("docs/entrypoints.md")
+    for text in (
+        "For C# 9+, `csharp.module_initializer` records",
+        "It adds no attack-surface tag or caller edge",
+        "nonvirtual `static void` method with a body and no parameters",
+        "nongeneric and accessible from the module",
+        "explicit aliases and competing source types",
+        "Global imports use the same project groups",
+        "suppressed by `Conditional`",
+    ):
+        assert text in guide
+
+
 def test_csharp_optional_default_tie_contract() -> None:
     guide = _flat("docs/call-resolution.md")
     assert "a unique declaration with every parameter supplied wins" in guide

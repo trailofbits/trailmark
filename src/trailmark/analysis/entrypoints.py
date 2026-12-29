@@ -26,6 +26,7 @@ from typing import Any
 
 from trailmark._path_glob import compile_path_glob
 from trailmark._paths import lower_suffix
+from trailmark.analysis._csharp_initializers import record_csharp_initializers
 from trailmark.analysis._ecmascript_routes import detect_ecmascript_routes
 from trailmark.analysis._entrypoint_declarations import HTTP_EXPORT_NAMES, DeclarationCache
 from trailmark.analysis._framework_attributes import (
@@ -321,6 +322,7 @@ def _detect_framework_entrypoints(
     if extensions & {".c", ".cpp", ".cc", ".cxx"}:
         result.update(detect_native_callbacks(graph, cache.declarations))
     if ".cs" in extensions:
+        record_csharp_initializers(graph, cache.declarations, cache.owners, cache.bases)
         result.update(detect_minimal_api(graph, cache.declarations))
     if ".swift" in extensions:
         result.update(detect_swift_handlers(graph, cache.declarations))
