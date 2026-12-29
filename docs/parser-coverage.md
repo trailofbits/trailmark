@@ -173,10 +173,19 @@ methods and chained fields prevent this inference.
 Go gives direct callback arguments to selector calls such as
 `mux.HandleFunc("/", func(...) { ... })` their own `$lambda@line_column` nodes.
 The same rule covers a function literal returned as the sole result of a
-`return` statement or used as a keyed value in a composite literal such as
-`cobra.Command{Run: func(...) { ... }}`. These nodes own their calls and branches.
-A nested callback retains the uncertain `deferred` edge from its enclosing
-callable. Calls inside other function literals stay with the enclosing function.
+`return` statement, passed directly to `append`, assigned to a variable or
+stored in a composite literal such as `cobra.Command{Run: func(...) { ... }}`.
+These nodes own their calls and branches, including calls on a captured
+method receiver unless a local binding shadows it.
+
+In `fs = append(fs, func() { work() })`, the creator owns the `append` call
+and the closure owns `work()`. An uncertain `deferred` edge connects the
+creator to the closure. Failure traces stop at this edge with
+`unknown_execution`. Trailmark does not infer when a stored function runs
+or which loop variable values it observes. In
+`append(values, func() int { return read() }())`, the literal runs immediately
+and the enclosing function owns `read()`. Calls inside other unmodeled
+function literals also stay with the enclosing function.
 
 PHP namespace owners appear in declaration IDs, including semicolon namespaces;
 namespace separators become dots. Closures and arrows own their calls and body

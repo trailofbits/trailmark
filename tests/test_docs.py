@@ -156,6 +156,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/graph-model.md", "an unavailable or ambiguous Python base never falls back"),
     ("docs/graph-model.md", "Go containment resolves receiver declarations"),
     ("docs/parser-coverage.md", "Go gives direct callback arguments to selector calls"),
+    ("docs/parser-coverage.md", "the creator owns the `append` call"),
+    ("docs/parser-coverage.md", "Failure traces stop at this edge with `unknown_execution`"),
     ("docs/parser-coverage.md", "These nodes own their calls and branches"),
     ("docs/parser-coverage.md", "a function literal returned as the sole result"),
     ("docs/parser-coverage.md", "Rust closures inside functions and methods"),
