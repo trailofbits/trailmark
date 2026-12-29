@@ -28,8 +28,14 @@ on:
         default: component
 
 concurrency:
-  group: mutation-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}-${{ inputs.test-group || 'fast' }}-${{ inputs.test-selection || 'coverage' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Keep reruns of older main commits, manual runs and each audit pool independent.
+  group: >-
+    mutation-${{ github.workflow }}-${{
+      (github.event_name == 'pull_request' ||
+       (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1))
+      && github.ref || github.run_id
+    }}-${{ inputs.test-group || 'fast' }}-${{ inputs.test-selection || 'coverage' }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -87,7 +93,7 @@ jobs:
         run: |
           scope=()
           if [[ "$MUTATION_REVIEWED" == true ]]; then scope+=(--reviewed); fi
-          uv run --locked --extra binary python -m tests.run_mutations "${scope[@]}" --test-group="$MUTATION_TEST_GROUP" --test-selection="$MUTATION_TEST_SELECTION" --test-order="$MUTATION_TEST_ORDER" --baseline-shard="$BASELINE_SHARD"
+          uv run --no-sync python -m tests.run_mutations "${scope[@]}" --test-group="$MUTATION_TEST_GROUP" --test-selection="$MUTATION_TEST_SELECTION" --test-order="$MUTATION_TEST_ORDER" --baseline-shard="$BASELINE_SHARD"
       - name: Upload validated baselines
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
@@ -134,10 +140,10 @@ jobs:
         run: |
           scope=()
           if [[ "$MUTATION_REVIEWED" == true ]]; then scope+=(--reviewed); fi
-          uv run --locked --extra binary python -m tests.run_mutations "${scope[@]}" --test-group="$MUTATION_TEST_GROUP" --test-selection="$MUTATION_TEST_SELECTION" --test-order="$MUTATION_TEST_ORDER" --workers=4 --shard="$MUTATION_SHARD" --baselines=coverage/gremlins/baselines
+          uv run --no-sync python -m tests.run_mutations "${scope[@]}" --test-group="$MUTATION_TEST_GROUP" --test-selection="$MUTATION_TEST_SELECTION" --test-order="$MUTATION_TEST_ORDER" --workers=4 --shard="$MUTATION_SHARD" --baselines=coverage/gremlins/baselines
 
       - name: Validate mutation evidence
-        run: uv run --locked --extra binary python -m tests.mutation_gate --shard="$MUTATION_SHARD"
+        run: uv run --no-sync python -m tests.mutation_gate --shard="$MUTATION_SHARD"
 
       - name: Upload validated outcomes for campaign scoring
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -148,18 +154,20 @@ jobs:
           if-no-files-found: error
 
       - name: Record revision
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p coverage/gremlins
           git rev-parse HEAD > coverage/gremlins/revision.txt
 
       - name: Upload mutation reports
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: mutation-report-${{ github.sha }}-${{ env.MUTATION_TEST_GROUP }}-shard-${{ matrix.shard }}
           overwrite: true
-          path: coverage/gremlins/
+          path: |
+            coverage/gremlins/
+            !coverage/gremlins/baselines/**
           if-no-files-found: error
 
   mutation-gate:

@@ -53,7 +53,7 @@ jobs:
       - uses: $/.github/actions/setup-tree-sitter
       - run: uv sync --locked --all-groups
 
-      - run: uv run --locked ty check
+      - run: uv run --no-sync ty check
 
   test:
     name: Test
@@ -77,7 +77,7 @@ jobs:
       - uses: $/.github/actions/setup-tree-sitter
       - run: uv sync --locked --all-groups
 
-      - run: uv run --locked pytest -q tests/
+      - run: uv run --no-sync pytest -q tests/
 
   binary:
     name: Native Binaries (${{ matrix.backend }})
@@ -105,7 +105,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y llvm binutils-multiarch
       - uses: $/.github/actions/setup-tree-sitter
       - run: uv sync --locked --all-groups --extra binary
-      - run: uv run --locked --extra binary pytest -q tests/test_native_binary.py tests/test_binary_models.py
+      - run: uv run --no-sync pytest -q tests/test_native_binary.py tests/test_binary_models.py
 
   nix:
     name: Nix (${{ matrix.os }})
