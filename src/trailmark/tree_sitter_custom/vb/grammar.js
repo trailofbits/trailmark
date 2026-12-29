@@ -42,18 +42,28 @@ module.exports = grammar({
 
   rules: {
     
+    // Keep trivia outside each contiguous Option group and Imports statement.
     source_file: $ => seq(
-    optional($.option_statements),
-    repeat($.imports_statement),
-    repeat(choice(
-      $.attribute_block,
-      $.namespace_block,
-      $.type_declaration,
-      alias($._terminator, $.blank_line) // 
-    ))
-  ),
+      repeat($._file_blank),
+      repeat(seq($.option_statements, repeat1($._file_blank))),
+      optional($.option_statements),
+      repeat(seq($.imports_statement, repeat($._file_blank))),
+      repeat(seq(
+        choice($.attribute_block, $.namespace_block, $.type_declaration),
+        repeat($._file_blank)
+      ))
+    ),
 
-    
+    _file_blank: $ => choice(alias($._terminator, $.blank_line), $.header_region),
+
+    // Only a balanced region of comments and blank lines can act as file
+    // trivia. Never skip declarations or imports by scanning to #End Region.
+    header_region: $ => seq(
+      '#', kw('Region'), /"(?:""|[^"\r\n])*"/, $._newline,
+      repeat(choice($._newline, $.header_region)),
+      '#', token(seq(ci('End'), /[ \t\f\u00A0]+/, ci('Region'))), $._newline
+    ),
+
     option_statements: $ => repeat1(
       seq(
         kw('Option'),

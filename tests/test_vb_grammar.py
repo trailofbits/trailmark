@@ -1,13 +1,97 @@
 """VB grammar repairs retain real source spans without masking declarations."""
 
+import hashlib
 from pathlib import Path
 
 import pytest
+from tree_sitter import Language, Parser
 
 from trailmark.models.edges import EdgeKind
-from trailmark.models.nodes import NodeOrigin
+from trailmark.models.nodes import NodeOrigin, SourceLocation
 from trailmark.parse import parse_directory, parse_file
 from trailmark.query.api import QueryEngine
+from trailmark.tree_sitter_custom._native import bundled_language
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    ("preamble", "lines"),
+    [
+        ("Imports System\n", (1,)),
+        ("\n\nImports System\n", (3,)),
+        ("  ' π note\r\nImports System\r\n", (2,)),
+        ("REM note\nImports System\n", (2,)),
+        (":\nImports System\n", (2,)),
+        ('\ufeff#Region "A ""title"""\r\n\' π\r\n#End Region\r\nImports System\r\n', (4,)),
+        (
+            'Option Strict On\n#Region "one"\n#rEgIoN "two"\n\n'
+            "REM note\n#eNd Region\n#End Region\nImports System\n",
+            (8,),
+        ),
+        (
+            "\nOption Strict On\n\nOption Explicit On\n' π note\nImports System\n"
+            "\n REM note\nImports Writer = System.Console\n",
+            (6, 9),
+        ),
+    ],
+)
+def test_preamble_trivia_preserves_imports_and_call_spans(
+    tmp_path: Path, preamble: str, lines: tuple[int, ...]
+) -> None:
+    path = tmp_path / "sample.vb"
+    body = (
+        "Module App\n Sub Main()\n  Show(7)\n End Sub\n Sub Show(value As Integer)\n"
+        "  Console.WriteLine(value)\n End Sub\nEnd Module\n"
+    )
+    newline = "\r\n" if "\r\n" in preamble else "\n"
+    raw = (preamble + body.replace("\n", newline)).encode()
+    path.write_bytes(raw)
+    graph = parse_file(str(path), "vb", strict=True)
+    namespaces = ["System", "System.Console"][: len(lines)]
+    assert graph.dependencies == namespaces
+    assert [
+        (e.source_id, e.target_id, e.location) for e in graph.edges if e.kind == EdgeKind.IMPORTS
+    ] == [
+        ("sample", name, SourceLocation(str(path), line, line + 1, 0, 0))
+        for line, name in zip(lines, namespaces, strict=True)
+    ]
+    root = Parser(Language(bundled_language("vb"))).parse(raw).root_node
+    assert [
+        raw[n.start_byte : n.end_byte]
+        for n in root.named_children
+        if n.type in {"option_statements", "imports_statement"}
+    ] == [
+        line for line in raw.splitlines(keepends=True) if line.startswith((b"Option", b"Imports"))
+    ]
+    caller = "sample:App.Main"
+    (site,) = [s for s in graph.call_sites.values() if s.caller_id == caller]
+    line = lines[-1] + 3
+    assert site.syntax == "Show(7)" and site.location == SourceLocation(str(path), line, line, 2, 9)
+    assert site.source_sha256 == hashlib.sha256(raw).hexdigest()
+    assert [
+        e.target_id for e in graph.edges if e.kind == EdgeKind.CALLS and e.source_id == caller
+    ] == ["sample:App.Show"]
+
+
+@pytest.mark.mutation_fast
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "Malformed token\n",
+        "Imports System\nOption Strict On\n",
+        "Module Early\nEnd Module\n",
+        '#Region "unclosed"\n',
+        "#End Region\n",
+        '#Region "header"\nMalformed token\n#End Region\n',
+    ],
+)
+def test_preamble_trivia_keeps_invalid_order_and_code_visible(tmp_path: Path, prefix: str) -> None:
+    path = tmp_path / "sample.vb"
+    path.write_text(f"\n' note\n{prefix}Imports System.Text\nModule App\nEnd Module\n")
+    graph = parse_file(str(path), "vb")
+    assert any(d.kind == "syntax_error" for d in graph.parse_diagnostics)
+    with pytest.raises(ValueError, match="Incomplete source analysis"):
+        parse_file(str(path), "vb", strict=True)
 
 
 @pytest.mark.mutation_fast
