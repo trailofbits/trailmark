@@ -337,6 +337,8 @@ VB.NET uses a bundled grammar with source-preserving corrections for class herit
 generic argument parentheses, local array bounds, static primitive-type receivers,
 `Using ... As New`, interpolated apostrophes and identifiers beginning with `Rem`.
 Blank lines and comments can precede or separate `Option` and `Imports` statements.
+File headers can contain nested `#Region` blocks of comments and blank lines.
+The grammar checks their closing directives. It does not skip code inside a region.
 Imports keep their original source spans. Options must still precede imports, and
 imports must precede declarations.
 Construction sites retain their complete spans and resolve only to a unique inspected

@@ -54,7 +54,15 @@ module.exports = grammar({
       ))
     ),
 
-    _file_blank: $ => alias($._terminator, $.blank_line),
+    _file_blank: $ => choice(alias($._terminator, $.blank_line), $.header_region),
+
+    // Only a balanced region of comments and blank lines can act as file
+    // trivia. Never skip declarations or imports by scanning to #End Region.
+    header_region: $ => seq(
+      '#', kw('Region'), /"(?:""|[^"\r\n])*"/, $._newline,
+      repeat(choice($._newline, $.header_region)),
+      '#', token(seq(ci('End'), /[ \t\f\u00A0]+/, ci('Region'))), $._newline
+    ),
 
     option_statements: $ => repeat1(
       seq(

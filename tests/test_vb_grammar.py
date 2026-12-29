@@ -22,6 +22,12 @@ from trailmark.tree_sitter_custom._native import bundled_language
         ("  ' π note\r\nImports System\r\n", (2,)),
         ("REM note\nImports System\n", (2,)),
         (":\nImports System\n", (2,)),
+        ('\ufeff#Region "A ""title"""\r\n\' π\r\n#End Region\r\nImports System\r\n', (4,)),
+        (
+            'Option Strict On\n#Region "one"\n#rEgIoN "two"\n\n'
+            "REM note\n#eNd Region\n#End Region\nImports System\n",
+            (8,),
+        ),
         (
             "\nOption Strict On\n\nOption Explicit On\n' π note\nImports System\n"
             "\n REM note\nImports Writer = System.Console\n",
@@ -70,7 +76,14 @@ def test_preamble_trivia_preserves_imports_and_call_spans(
 @pytest.mark.mutation_fast
 @pytest.mark.parametrize(
     "prefix",
-    ["Malformed token\n", "Imports System\nOption Strict On\n", "Module Early\nEnd Module\n"],
+    [
+        "Malformed token\n",
+        "Imports System\nOption Strict On\n",
+        "Module Early\nEnd Module\n",
+        '#Region "unclosed"\n',
+        "#End Region\n",
+        '#Region "header"\nMalformed token\n#End Region\n',
+    ],
 )
 def test_preamble_trivia_keeps_invalid_order_and_code_visible(tmp_path: Path, prefix: str) -> None:
     path = tmp_path / "sample.vb"
