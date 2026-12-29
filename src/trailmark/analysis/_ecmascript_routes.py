@@ -954,10 +954,100 @@ def _member(call: Node) -> tuple[Node, str] | None:
     return receiver, node_text(member)
 
 
-def _imports(root: Node) -> tuple[dict[str, _Value], dict[str, str]]:
-    result: dict[str, _Value] = {}
-    types: dict[str, str] = {}
-    seen: set[str] = set()
+_NEST_PACKAGE = {
+    **dict.fromkeys(
+        ("Get", "Post", "Put", "Delete", "Patch", "Options", "Head", "All", "Sse"), "@nestjs/common"
+    ),
+    "SubscribeMessage": "@nestjs/websockets",
+    "MessagePattern": "@nestjs/microservices",
+    "EventPattern": "@nestjs/microservices",
+}
+_NEST_MARKER = re.compile(r"^@\s*([\w$]+)(?:\s*\.\s*([\w$]+))?\s*\(")
+
+
+class NestBindings:
+    """Resolve the package export behind a NestJS method decorator."""
+
+    def __init__(self, root: Node) -> None:
+        self.index = ScopeIndex(
+            root,
+            _SCOPES,
+            _FIELDS
+            + (
+                ("abstract_class_declaration", "name"),
+                ("enum_declaration", "name"),
+                ("internal_module", "name"),
+                ("function_signature", "name"),
+                ("import_require_clause", "name"),
+                ("import_alias", "name"),
+            ),
+        )
+        self.imports: dict[str, tuple[str, str] | None] = {}
+        for local, package, exported, type_only in _import_specifiers(root):
+            self.imports[local] = (
+                None if type_only or local in self.imports else (package, exported)
+            )
+
+    def resolve(self, method: Node, marker: str) -> str | None:
+        match = _NEST_MARKER.match(marker)
+        # The method's own parameters are not in scope at decorator evaluation.
+        body = method.parent
+        if match is None or body is None or body.type != "class_body":
+            return None
+        name, member = match.groups()
+        local = self.index.declaration(body, name, ordered=False)
+        if local is not None:
+            binding = self._require(local, name, body)
+        elif name in self.imports:
+            binding = self.imports[name]
+        else:
+            # Preserve the bare-name convention for snippets without a binding.
+            return name if member is None and name in _NEST_PACKAGE else None
+        if not binding:
+            return None
+        package, exported = binding
+        if member is not None:
+            if exported != "$namespace":
+                return None
+            exported = member
+        return exported if _NEST_PACKAGE.get(exported) == package else None
+
+    def _require(self, local: Node, name: str, body: Node) -> tuple[str, str] | None:
+        """Allow only const bindings to a direct, unshadowed package require."""
+        if (
+            local.type != "variable_declarator"
+            or local.end_byte > body.start_byte
+            or local.parent is None
+            or not any(c.type == "const" for c in local.parent.children)
+            or "require" in self.imports
+            or self.index.declaration(local, "require", ordered=False) is not None
+        ):
+            return None
+        pattern = local.child_by_field_name("name")
+        value = local.child_by_field_name("value")
+        if pattern is None or value is None:
+            return None
+        exported = (
+            "$namespace" if pattern.type == "identifier" else _destructured_key(pattern, name)
+        )
+        if value.type == "member_expression" and pattern.type == "identifier":
+            member = value.child_by_field_name("property")
+            value = value.child_by_field_name("object")
+            if member is None or member.type != "property_identifier":
+                return None
+            exported = node_text(member)
+        if value is None or value.type != "call_expression" or exported is None:
+            return None
+        function = value.child_by_field_name("function")
+        args = _arguments(value)
+        if function is None or node_text(function) != "require" or len(args) != 1:
+            return None
+        package = string_literal(args[0])
+        return (package, exported) if package else None
+
+
+def _import_specifiers(root: Node) -> Iterator[tuple[str, str, str, bool]]:
+    """Yield each local name, package, export and type-only flag."""
     for statement in root.named_children:
         if statement.type != "import_statement":
             continue
@@ -968,15 +1058,23 @@ def _imports(root: Node) -> tuple[dict[str, _Value], dict[str, str]]:
         package = string_literal(source) or ""
         runtime = not any(child.type == "type" for child in statement.children)
         for local, exported, type_only in import_names(clause):
-            if local in seen:
-                types.pop(local, None)
-                result[local] = _UNKNOWN
-                continue
-            seen.add(local)
-            if receiver := _RECEIVER_TYPES.get((package, exported)):
-                types[local] = receiver
-            if runtime and not type_only:
-                result[local] = _export(package, exported)
+            yield local, package, exported, not runtime or type_only
+
+
+def _imports(root: Node) -> tuple[dict[str, _Value], dict[str, str]]:
+    result: dict[str, _Value] = {}
+    types: dict[str, str] = {}
+    seen: set[str] = set()
+    for local, package, exported, type_only in _import_specifiers(root):
+        if local in seen:
+            types.pop(local, None)
+            result[local] = _UNKNOWN
+            continue
+        seen.add(local)
+        if receiver := _RECEIVER_TYPES.get((package, exported)):
+            types[local] = receiver
+        if not type_only:
+            result[local] = _export(package, exported)
     # Ignore ordinary imports unless they shadow a runtime global.
     values = {
         name: value for name, value in result.items() if value != _UNKNOWN or name in _GLOBALS
@@ -1012,16 +1110,21 @@ def _package_member(receiver: _Value, name: str) -> _Value:
 
 
 def _destructured(binding: Node, local: str, receiver: _Value) -> _Value:
+    key = _destructured_key(binding, local)
+    return _package_member(receiver, key) if key else _UNKNOWN
+
+
+def _destructured_key(binding: Node, local: str) -> str | None:
     """Read only direct package members, e.g. const { Router: R } = require('express')."""
     for field in binding.named_children:
         if field.type == "shorthand_property_identifier_pattern" and node_text(field) == local:
-            return _package_member(receiver, local)
+            return local
         if field.type == "pair_pattern":
             key = field.child_by_field_name("key")
             value = field.child_by_field_name("value")
             if key is not None and value is not None and node_text(value) == local:
-                return _package_member(receiver, node_text(key))
-    return _UNKNOWN
+                return node_text(key)
+    return None
 
 
 def _arguments(call: Node) -> list[Node]:

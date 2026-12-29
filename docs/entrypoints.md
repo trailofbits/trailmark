@@ -392,6 +392,8 @@ remain unresolved.
   wrapper may return a different function.
 - **NestJS.** HTTP decorators, `@Sse` and `@SubscribeMessage` mark API
   methods. `@MessagePattern` and `@EventPattern` mark `third_party` handlers.
+  [Decorator imports](entrypoint-patterns.md#nestjs) select the handler kind
+  by export name. Unbound bare names still match by convention.
 
 ### Elysia
 
