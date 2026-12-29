@@ -562,7 +562,9 @@ Under the same preprocessing conditions, Trailmark can recover
 function declaration or definition must accept an empty argument list.
 The inner call targets `factory`. The outer call stays indirect and keeps
 its own arguments. A local value or parameter named `factory` blocks this
-recovery.
+recovery. Trailmark skips cast disambiguation in recovered function bodies,
+including bodies reconstructed from conditional compilation profiles.
+Ordinary calls in those bodies can still appear with uncertain confidence.
 
 ## C, C++, and Objective-C headers
 

@@ -302,17 +302,6 @@
       "reason": "Unreachable defensive fallback through the registered Dart frontend: it emits an argument-selector call edge only after _resolve_dart_callee or the detached-arrow resolver found its adjacent callee prefix. After selector normalization, this helper therefore receives a prefix containing a named primary expression, not an empty or selector-only sequence. Exact bare/member/chained/parenthesized/literal receivers are tested. Arbitrary unbound CST fragments passed directly to this private helper are outside this exception; re-review if the Dart call producer changes. Redirects bypass the selector-only helper. Both selector producers still require an adjacent callee before creating an edge."
     },
     {
-      "fingerprint": "aeda6b1546bf225645260dd6975f0727b94d5ee6ab56826690b2acbd2350c0b3",
-      "source_hash": "59c6923419f741b3352e8ce044afc56dc43dc76da7b28f81b18bc7c8e4af2565",
-      "path": "src/trailmark/parsers/c/parser.py",
-      "function": "_extract_function",
-      "line": 434,
-      "operator": "boolean",
-      "original": "False",
-      "mutated": "True",
-      "reason": "Equivalent private default under both parser call paths: visit_c_declaration always passes resolve_casts explicitly. _recover_conditional_definitions omits it but always passes recovered=True, so the cast_shadows condition (resolve_casts and not recovered and not declaration.unresolved) is false with either default. No other production caller exists. Explicit cast-resolution policy, recovered-function metadata, and ordinary typedef-cast binding remain tested and are not exempted. Re-review if a caller begins omitting resolve_casts with recovered=False. Forwarding macros change call targets after cast handling. Both extraction paths still pass the same flags, so the default remains unobservable."
-    },
-    {
       "fingerprint": "121f63088d29390b7972cb93683409958298d68d1db6ac98b7a9bcea21366281",
       "source_hash": "76b3a22390fe6a7ab6ad20a77b4f17cc2399bfa87b5e4c56fa242781089dbd9f",
       "path": "src/trailmark/parsers/_c_conditional_profiles.py",

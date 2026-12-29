@@ -173,7 +173,15 @@ def _recover_conditional_definitions(
                 location = make_location(node, path)
                 if location in original:
                     continue
-                _extract_function(node, path, module, recovered, macros=macros, recovered=True)
+                _extract_function(
+                    node,
+                    path,
+                    module,
+                    recovered,
+                    macros=macros,
+                    recovered=True,
+                    resolve_casts=False,
+                )
         renamed = {}
         for key, unit in recovered.nodes.items():
             existing = next(
@@ -278,14 +286,15 @@ def visit_c_declaration(
 ) -> None:
     """Dispatch a single top-level C node."""
     if child.type == "function_definition":
+        is_recovered = child.start_byte in recovered
         _extract_function(
             child,
             file_path,
             module_id,
             graph,
             macros=macros,
-            recovered=child.start_byte in recovered,
-            resolve_casts=resolve_casts,
+            recovered=is_recovered,
+            resolve_casts=resolve_casts and not is_recovered,
         )
     elif child.type == "preproc_include":
         _extract_include(child, graph)
@@ -436,7 +445,7 @@ def _extract_function(
     *,
     macros: DeclarationMacros | None = None,
     recovered: bool,
-    resolve_casts: bool = False,
+    resolve_casts: bool,
 ) -> None:
     """Extract one declaration and its own call occurrences."""
     declaration = _function_declaration(node, macros)
@@ -445,7 +454,7 @@ def _extract_function(
     parameters = _declaration_parameters(node, declaration, macros)
     cast_shadows = (
         frozenset(parameter.name for parameter in parameters)
-        if resolve_casts and not recovered and not declaration.unresolved
+        if resolve_casts and not declaration.unresolved
         else None
     )
     branches, exceptions, calls = _body_info(

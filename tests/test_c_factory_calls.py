@@ -180,3 +180,50 @@ def test_missing_operand_blocks_only_the_broken_application(tmp_path: Path) -> N
     assert [row["location"]["start_line"] for row in q.parse_diagnostics()] == [4]
     assert not q.call_sites("broken")
     assert [s["syntax"] for s in q.call_sites("intact")] == ["(factory())(17)", "factory()"]
+
+
+def test_recovered_body_disables_cast_resolution_only_for_its_owner(tmp_path: Path) -> None:
+    (tmp_path / "app.c").write_text(
+        _BASE + "void action(void) {\n BLOCK { spare(1); (factory())(17); }\n}\n"
+        "void clean(void) { (factory())(17); }\n"
+    )
+    graph = parse_directory(str(tmp_path), "c")
+    recovered = dict(graph.nodes[_MODULE + "action"].attributes)
+    assert recovered["syntax_recovered"] and recovered["parse_incomplete"]
+    assert not dict(graph.nodes[_MODULE + "clean"].attributes).get("parse_incomplete")
+    engine = QueryEngine.from_graph(graph)
+    assert [s["syntax"] for s in engine.call_sites("action")] == ["spare(1)"]
+    assert {s["syntax"] for s in engine.call_sites("clean")} == {"factory()", "(factory())(17)"}
+
+
+def test_conditional_recovery_cannot_invent_a_factory_call(tmp_path: Path) -> None:
+    # Both branches contain an ordinary call and an ambiguous cast. A recovered
+    # profile supplies no evidence that preprocessing preserves the factory name.
+    (tmp_path / "app.c").write_text(
+        _BASE
+        + """void action(int b) {
+#ifdef TLS
+    if (b) {
+#ifdef PSK
+        if (b) {} else {
+#endif
+            spare(1); (factory())(17);
+#ifdef PSK
+        }
+#endif
+    } else
+#endif
+    { spare(2); (factory())(18); }
+}
+"""
+    )
+    graph = parse_directory(str(tmp_path), "c")
+    attributes = dict(graph.nodes[_MODULE + "action"].attributes)
+    assert attributes["conditional_source"] and attributes["syntax_recovered"]
+    assert attributes["parse_incomplete"]
+    calls = [e for e in graph.edges if e.kind == EdgeKind.CALLS]
+    assert [(e.source_id, e.target_id, e.confidence) for e in calls] == [
+        (_MODULE + "action", _MODULE + "spare", EdgeConfidence.UNCERTAIN)
+    ] * 2
+    sites = QueryEngine.from_graph(graph).call_sites("action")
+    assert sorted(site["syntax"] for site in sites) == ["spare(1)", "spare(2)"]
