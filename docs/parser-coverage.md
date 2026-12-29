@@ -631,6 +631,24 @@ preserving physical source locations, and records `objc_nullability_regions` on
 the module. Redefined, unmatched, nested or cross-branch annotations stay in the
 ordinary recovery path; unrelated syntax diagnostics remain visible.
 
+Objective-C and Objective-C++ record explicit superclass and protocol
+relationships with `inferred` confidence. For example,
+`@interface Dog : Animal <Greeter>` inherits from `Animal` and implements
+`Greeter`. A class named `Greeter` keeps `module:Greeter`, while the protocol
+uses `module:@protocol(Greeter)`. Protocols inherit their explicitly listed
+base protocols and own their method signatures. Protocol signatures have
+`executable=False` and cannot supply delegate entrypoints. An `@optional`
+signature has `objc_optional=True`. Categories and extensions can add protocol
+conformance. These edges do not imply runtime dispatch.
+
+Lookup uses earlier declarations and quoted `#import` or `#include` paths
+through inspected local headers. A prior implementation can supply a
+class interface when no explicit interface is available. A forward
+`@class` declaration cannot supply a superclass. A forward `@protocol`
+declaration needs an inspected definition. Ambiguous definitions,
+unselected SDK headers, conditional declarations outside a simple include
+guard and unexpanded macros can leave a relationship absent.
+
 Objective-C recovers complete translation-unit `NS_ENUM` and `NS_OPTIONS`
 typedefs as enum declarations without losing subsequent interfaces or bodies.
 The enum body must parse as C enum syntax. Recovery excludes only the original

@@ -1290,6 +1290,9 @@ def _detect_objc(unit: CodeUnit) -> EntrypointTag | None:
     reached after launch. Their signatures are stable enough that a
     name match is sufficient.
     """
+    # Protocol requirements describe selectors without supplying a callable body.
+    if dict(unit.attributes).get("executable") is False:
+        return None
     if unit.name in {
         "applicationDidFinishLaunching:",
         "applicationWillFinishLaunching:",
