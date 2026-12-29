@@ -305,6 +305,15 @@ Lua, Perl, PHP, PowerShell and R. Direct interpreter paths, `env` and `env -S`
 are recognized. A PowerShell `.ps1` with script parameters also qualifies.
 Other executable bodies remain candidates unless another rule applies.
 
+Julia retains the `main_name` heuristic for script and module methods,
+including older scripts that call `exit(main(ARGS))` explicitly.
+[Julia 1.11 introduced a launcher opt-in](https://docs.julialang.org/en/v1/manual/command-line-interface/#The-Main.main-entry-point).
+For a unique method, `julia.main` records the first unshadowed `@main`
+marker on its declaration or a subsequent standalone marker. The marker
+does not add a call from the script. The launcher version, availability
+of the binding in `Main`, dispatch on `ARGS` and runtime activation remain
+unresolved. Trailmark keeps overloaded methods separate.
+
 Python recognizes direct calls to uniquely resolved functions in a module-level
 `if __name__ == "__main__"` guard, including calls wrapped by `sys.exit`,
 `SystemExit` or `asyncio.run`. Existing `main` and framework tags take precedence.
