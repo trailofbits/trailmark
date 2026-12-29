@@ -36,6 +36,7 @@ from trailmark.analysis._framework_attributes import (
     ktor_route,
 )
 from trailmark.analysis._go_rust_routes import detect_go_rust_entrypoints
+from trailmark.analysis._java_servlets import servlet_callbacks
 from trailmark.analysis._minimal_api import detect_minimal_api
 from trailmark.analysis._native_callbacks import detect_native_callbacks
 from trailmark.analysis._python_decorators import DecoratorFact, python_decorators
@@ -57,6 +58,7 @@ from trailmark.models.nodes import CodeUnit, NodeKind, NodeOrigin, SourceLocatio
 from trailmark.parsers._common import node_text
 
 OVERRIDE_FILE = ".trailmark/entrypoints.toml"
+_SERVLET_TAG = api_tag("HttpServlet method")
 
 # Existing HTTP method conventions are applied to lexical binding evidence.
 _PY_HTTP_METHODS = frozenset(
@@ -202,7 +204,9 @@ def detect_entrypoints(graph: CodeGraph, root_path: str) -> dict[str, Entrypoint
 def _tag_evidence(unit: CodeUnit, tag: EntrypointTag, rule: str) -> EntrypointEvidence:
     """Keep launch assumptions distinct from framework registration evidence."""
     unresolved = ["runtime_activation"]
-    if rule == "main_name" and unit.name == "<top-level>":
+    if tag == _SERVLET_TAG and unit.name == "doPatch":
+        unresolved.append("servlet_version")
+    elif rule == "main_name" and unit.name == "<top-level>":
         rule = "csharp.top_level"
         unresolved.append("project_membership")
     elif rule == "main_name" and lower_suffix(unit.location.file_path) == ".java":
@@ -291,6 +295,8 @@ def _detect_framework_entrypoints(
     # Use file extensions even for mixed-language and manually merged graphs.
     paths = {u.location.file_path for u in graph.nodes.values()}
     extensions = {lower_suffix(path) for path in paths}
+    if ".java" in extensions:
+        cache.servlets = servlet_callbacks(graph, cache.declarations)
     if extensions & {".kt", ".kts"}:
         cache.ktor = KtorBindings(
             cache.declarations, {p for p in paths if lower_suffix(p) in {".kt", ".kts"}}
@@ -448,9 +454,9 @@ def _detect_for_unit(
             return None
         return jvm_handler(cache.declarations, unit, kotlin=True)
     if extension == ".java":
-        return _detect_java(
-            cache, unit, path, servlet_callback=_java_servlet_callback(graph, unit, cache)
-        )
+        if tag := jvm_handler(cache.declarations, unit, kotlin=False):
+            return tag
+        return _SERVLET_TAG if unit.id in cache.servlets else None
     if extension == ".h" and unit.kind == NodeKind.METHOD:
         return _detect_objc(unit)
     if extension == ".zig" and dict(unit.attributes).get("zig_export"):
@@ -780,68 +786,6 @@ def _detect_file_route(exported_names: set[str], path: str) -> EntrypointTag | N
             kind=EntrypointKind.API,
             trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
             description="Exported handler in API directory (convention)",
-            asset_value=AssetValue.HIGH,
-        )
-    return None
-
-
-def _java_servlet_callback(graph: CodeGraph, unit: CodeUnit, cache: _SourceCache) -> bool:
-    if (
-        unit.kind != NodeKind.METHOD
-        or dict(unit.attributes).get("java_static")
-        or dict(unit.attributes).get("java_private")
-        or len(unit.parameters) != 2
-        or unit.return_type is None
-        or unit.return_type.name != "void"
-    ):
-        return False
-    types = [
-        p.type_ref.name.rsplit(".", 1)[-1] if p.type_ref is not None else ""
-        for p in unit.parameters
-    ]
-    if types != ["HttpServletRequest", "HttpServletResponse"]:
-        return False
-    pending = [cache.owners.get(unit.id, "")]
-    seen = set()
-    while pending:
-        owner = pending.pop()
-        if owner in seen:
-            continue
-        seen.add(owner)
-        declaration = graph.nodes.get(owner)
-        if (
-            declaration is not None
-            and dict(declaration.attributes).get("java_servlet_base") is True
-        ):
-            return True
-        pending.extend(cache.bases.get(owner, ()))
-    return False
-
-
-def _detect_java(
-    cache: _SourceCache,
-    unit: CodeUnit,
-    path: str,
-    *,
-    servlet_callback: bool = False,
-) -> EntrypointTag | None:
-    if tag := jvm_handler(cache.declarations, unit, kotlin=False):
-        return tag
-    # Servlet convention: method names doGet/doPost/... on an HttpServlet.
-    if servlet_callback and unit.name in {
-        "doGet",
-        "doPost",
-        "doPut",
-        "doDelete",
-        "doHead",
-        "doOptions",
-        "doTrace",
-        "service",
-    }:
-        return EntrypointTag(
-            kind=EntrypointKind.API,
-            trust_level=TrustLevel.UNTRUSTED_EXTERNAL,
-            description="HttpServlet method",
             asset_value=AssetValue.HIGH,
         )
     return None
@@ -1322,6 +1266,7 @@ class _SourceCache:
     ) -> None:
         self.owners: dict[str, str] = {}
         self.bases: dict[str, list[str]] = {}
+        self.servlets: set[str] = set()
         self.ktor: KtorBindings | None = None
         self._haskell: dict[str, tuple[set[str], bool]] = {}
         self._behaviours: dict[str, set[str]] = {}

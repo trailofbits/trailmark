@@ -1702,6 +1702,14 @@ def test_csharp_constructor_site_contract() -> None:
     assert "namespace imports block binding to outer namesakes" in text
 
 
+def test_java_servlet_version_contract() -> None:
+    assert "Jakarta Servlet 6.1 `doPatch`" in _flat("docs/entrypoints.md")
+    text = _flat("docs/entrypoint-patterns.md")
+    assert "public `service(ServletRequest, ServletResponse)` overload" in text
+    assert "leaves `servlet_version` unresolved" in text
+    assert "`javax.servlet` API has no `doPatch` callback" in text
+
+
 def test_cpp_h_directory_discovery_contract() -> None:
     text = _flat("docs/languages.md")
     assert "C, C++, and Objective-C directory scopes accept `.h` headers" in text
