@@ -191,7 +191,7 @@ def test_duplicate_source_declarations_cannot_supply_a_unique_base(tmp_path: Pat
 def test_class_and_protocol_of_the_same_name_keep_separate_identities(tmp_path: Path) -> None:
     graph = _parse(
         tmp_path,
-        "@protocol Root\n@optional\n+ (void)clear;\n@required\n- (void)read;\n@end\n"
+        "@protocol Root\n- (void)run;\n@optional\n+ (void)clear;\n@required\n- (void)read;\n@end\n"
         + _ROOT
         + "@interface Child : Root <Root>\n- (void)read;\n@end\n"
         "@implementation Child\n- (void)read {}\n- (void)run { [self read]; }\n@end\n"
@@ -205,13 +205,16 @@ def test_class_and_protocol_of_the_same_name_keep_separate_identities(tmp_path: 
     assert graph.nodes["Main:Root"].kind == NodeKind.CLASS
     assert graph.nodes["Main:@protocol(Root)"].kind == NodeKind.INTERFACE
     assert graph.nodes["Main:@protocol(Root)"].name == "Root"
+    required = {"objc_method_definition": False, "executable": False}
     assert {
-        edge.target_id
+        edge.target_id: dict(graph.nodes[edge.target_id].attributes)
         for edge in graph.edges
         if edge.kind == EdgeKind.CONTAINS and edge.source_id == "Main:@protocol(Root)"
-    } == {"Main:@protocol(Root).read", "Main:@protocol(Root).+clear"}
-    assert dict(graph.nodes["Main:@protocol(Root).+clear"].attributes)["objc_optional"]
-    assert "objc_optional" not in dict(graph.nodes["Main:@protocol(Root).read"].attributes)
+    } == {
+        "Main:@protocol(Root).run": required,
+        "Main:@protocol(Root).+clear": {**required, "objc_optional": True},
+        "Main:@protocol(Root).read": required,
+    }
     (call,) = [edge for edge in graph.edges if edge.kind == EdgeKind.CALLS]
     assert (call.source_id, call.target_id) == ("Main:Child.run", "Main:Child.read")
     assert call.confidence == EdgeConfidence.INFERRED
