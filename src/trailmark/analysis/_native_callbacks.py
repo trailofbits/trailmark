@@ -13,6 +13,7 @@ from trailmark.models.entrypoints import EntrypointEvidence
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import CodeUnit, NodeKind
 from trailmark.parsers._binding_index import ScopeIndex
+from trailmark.parsers._callable_syntax import unwrap_callable
 from trailmark.parsers._common import make_location, node_text
 
 _CPP = {".cpp", ".cc", ".cxx"}
@@ -43,14 +44,16 @@ def _address(node: Node) -> Node | None:
 
 
 def _qt_callback(args: list[Node]) -> Node | None:
-    if len(args) not in {4, 5} or args[2].type != "this":
+    if len(args) not in {4, 5} or unwrap_callable(args[2]).type != "this":
         return None
-    signal = _address(args[1])
+    # (&Type::member) is a member pointer. &(Type::member) is not.
+    signal = _address(unwrap_callable(args[1]))
     if not signal or node_text(signal) not in _QT_INPUTS:
         return None
-    if args[3].type == "lambda_expression":
-        return args[3]
-    slot = _address(args[3])
+    callback = unwrap_callable(args[3])
+    if callback.type == "lambda_expression":
+        return callback
+    slot = _address(callback)
     return slot if slot and slot.type == "qualified_identifier" else None
 
 
@@ -170,7 +173,8 @@ def detect_native_callbacks(
             continue
         args = [a for a in arguments.named_children if not a.is_extra]
         name = node_text(callee)
-        if name in {"connect", "QObject::connect"}:
+        if (registrar := node_text(unwrap_callable(callee))) in {"connect", "QObject::connect"}:
+            name = registrar
             callback = _qt_callback(args)
             if not callback:
                 continue

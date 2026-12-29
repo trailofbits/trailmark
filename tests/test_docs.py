@@ -251,6 +251,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/entrypoints.md", "`objc.load` points to the selector"),
     ("docs/entrypoints.md", "These native hooks leave `runtime_activation` unresolved"),
     ("docs/languages.md", "Qt slots can resolve across C++ files in one directory"),
+    ("docs/entrypoints.md", "Parentheses can group the registrar, signal, context or callback."),
+    ("docs/entrypoints.md", "`&(Window::submit)` for a nonstatic member function."),
     ("docs/languages.md", "An axum, actix-web or warp builder"),
     ("docs/entrypoint-patterns.md", "At least one must come from the stub package"),
     ("docs/entrypoint-patterns.md", "Both packages must share the same nearest `go.mod`"),
