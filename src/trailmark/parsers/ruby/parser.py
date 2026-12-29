@@ -24,6 +24,7 @@ from trailmark.parsers._common import (
     add_contains_edge,
     add_module_node,
     compute_complexity,
+    link_type_relationships,
     make_location,
     module_id_from_path,
     node_text,
@@ -33,6 +34,12 @@ from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._nesting import bounded_nesting, nesting_diagnostic
 from trailmark.parsers.ruby._aliases import alias_index, record_aliases
 from trailmark.parsers.ruby._requires import RelativeRequires
+from trailmark.parsers.ruby._visibility import (
+    CLASS_VISIBILITIES,
+    VISIBILITIES,
+    visibility_modifier,
+    visibility_names,
+)
 
 _BRANCH_NODE_TYPES = frozenset(
     {
@@ -72,17 +79,21 @@ class RubyParser:
 
     def parse_file(self, file_path: str) -> CodeGraph:
         """Parse a single Ruby file into a CodeGraph."""
-        return self._parse_file(None, file_path)
+        requires = RelativeRequires()
+        graph = self._parse_file(requires, file_path)
+        # Match directory linking order before looking up inherited constants.
+        link_type_relationships(graph)
+        requires.link_singletons(graph)
+        return graph
 
     @binding_scope
-    def _parse_file(self, requires: RelativeRequires | None, file_path: str) -> CodeGraph:
+    def _parse_file(self, requires: RelativeRequires, file_path: str) -> CodeGraph:
         source = Path(file_path).read_bytes()
         tree = self._parser.parse(source)
         graph = CodeGraph(language="ruby", root_path=file_path)
         module_id = module_id_from_path(file_path)
         _visit_module(tree.root_node, file_path, module_id, graph)
-        if requires is not None:
-            requires.record(tree.root_node, file_path, module_id, graph)
+        requires.record(tree.root_node, file_path, module_id, graph)
         _bind_ruby_methods(graph)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
         return graph
@@ -255,9 +266,8 @@ def _visit_class_body(
     controller, worker, sinatra = _class_traits(node, body)
     namespaces = False
     visibility = "public"
-    named_visibility = {}
     for child in body.named_children:
-        if child.type == "identifier" and node_text(child) in {"private", "protected", "public"}:
+        if child.type == "identifier" and node_text(child) in VISIBILITIES:
             visibility = node_text(child)
         elif child.type == "call":
             if sinatra:
@@ -265,8 +275,7 @@ def _visit_class_body(
                 _extract_sinatra_route(
                     child, file_path, module_id, class_id, graph, namespaces=namespaces
                 )
-            _named_visibility(child, named_visibility)
-            inline_visibility, definitions = _inline_visibility(child)
+            modifier, definitions = _inline_visibility(child)
             for definition in definitions:
                 _extract_function(
                     definition,
@@ -275,10 +284,16 @@ def _visit_class_body(
                     class_id,
                     graph,
                     singleton=singleton,
-                    visibility=inline_visibility,
+                    visibility=modifier if modifier in VISIBILITIES else visibility,
                     controller=controller,
                     worker=worker,
                 )
+            if modifier:
+                args = child.child_by_field_name("arguments")
+                if modifier in VISIBILITIES and (args is None or not args.named_children):
+                    visibility = modifier
+                else:
+                    _apply_named_visibility(child, modifier, graph, class_id, singleton)
         elif child.type in {"method", "singleton_method"}:
             _extract_function(
                 child,
@@ -296,7 +311,6 @@ def _visit_class_body(
             extractor(child, file_path, module_id, graph, class_id)
         elif _self_singleton(child):
             _visit_class_body(child, file_path, module_id, class_id, graph, singleton=True)
-    _apply_named_visibility(graph, class_id, named_visibility)
     record_aliases(body, class_id, singleton, file_path, graph)
 
 
@@ -378,7 +392,10 @@ def _extract_function(
         attributes = (("ruby_sinatra_verb", route[0]), ("ruby_sinatra_path", route[1]))
     elif name_node is not None:
         func_name = node_text(name_node)
-        singleton = singleton or node.type == "singleton_method"
+        if node.type == "singleton_method":
+            # An instance visibility default does not apply to def self.method.
+            singleton = True
+            visibility = "public"
         attributes = _ruby_attributes(singleton, visibility, controller, worker)
     else:
         return
@@ -871,21 +888,21 @@ def _worker_include(node: Node) -> bool:
 
 
 def _apply_named_visibility(
-    graph: CodeGraph, class_id: str, named_visibility: dict[str, str]
+    call: Node, modifier: str, graph: CodeGraph, class_id: str, singleton: bool
 ) -> None:
-    owned = {
-        edge.target_id
-        for edge in graph.edges
-        if edge.kind == EdgeKind.CONTAINS and edge.source_id == class_id
-    }
-    for unit in list(graph.nodes.values()):
-        if (
-            unit.id in owned
-            and unit.name in named_visibility
-            and dict(unit.attributes).get("ruby_receiver") == "instance"
-        ):
-            attributes = dict(unit.attributes)
-            attributes["ruby_visibility"] = named_visibility[unit.name]
+    """Apply the modifier to methods already defined on that receiver."""
+    if modifier in CLASS_VISIBILITIES:
+        if singleton:  # A singleton class's own singleton methods are separate.
+            return
+        singleton = True
+    receiver = "singleton" if singleton else "instance"
+    for name in visibility_names(call) or ():
+        unit = graph.nodes.get(f"{class_id}.{'self.' if singleton else ''}{name}")
+        if unit is None or unit.kind != NodeKind.METHOD or unit.name != name:
+            continue
+        attributes = dict(unit.attributes)
+        if attributes.get("ruby_receiver") == receiver:
+            attributes["ruby_visibility"] = modifier.removesuffix("_class_method")
             graph.nodes[unit.id] = replace(unit, attributes=tuple(attributes.items()))
 
 
@@ -906,32 +923,15 @@ def _function_identity(
 
 def _inline_visibility(node: Node) -> tuple[str, list[Node]]:
     """Find declarations evaluated as arguments of a visibility modifier."""
-    method = node.child_by_field_name("method")
+    modifier = visibility_modifier(node)
     args = node.child_by_field_name("arguments")
-    receiver = node.child_by_field_name("receiver")
-    if (
-        method is None
-        or node_text(method) not in {"private", "protected", "public"}
-        or args is None
-        or receiver is not None
-    ):
+    if not modifier:
         return "", []
-    return node_text(method), [
+    if args is None:
+        return modifier, []
+    return modifier, [
         arg for arg in args.named_children if arg.type in {"method", "singleton_method"}
     ]
-
-
-def _named_visibility(child: Node, named_visibility: dict[str, str]) -> None:
-    method = child.child_by_field_name("method")
-    args = child.child_by_field_name("arguments")
-    if (
-        method is not None
-        and node_text(method) in {"private", "protected", "public"}
-        and args is not None
-    ):
-        for arg in args.named_children:
-            if arg.type == "simple_symbol":
-                named_visibility[node_text(arg).removeprefix(":")] = node_text(method)
 
 
 def _self_singleton(child: Node) -> bool:
