@@ -63,15 +63,23 @@ class SwayParser:
 
 def _visit_root(root: Node, file_path: str, module_id: str, graph: CodeGraph) -> None:
     add_module_node(root, file_path, module_id, graph)
-    for child in named_children(root):
+    children = named_children(root)
+    # Implementations may precede their declarations. Install signatures first
+    # so the concrete method always owns the body and the original method ID.
+    interfaces: dict[str, str] = {}
+    for child in children:
+        if child.type in {"abi_item", "trait_item"}:
+            if name := child.child_by_field_name("name"):
+                interfaces[node_text(name)] = child.type
+            if child.type == "abi_item":
+                _extract_abi(child, file_path, module_id, graph)
+    for child in children:
         if child.type in {"use_statement", "use_item", "use_declaration"}:
             _extract_import(child, graph, module_id, file_path)
-        elif child.type == "abi_item":
-            _extract_abi(child, file_path, module_id, graph)
         elif child.type == "struct_item":
             _extract_struct(child, file_path, module_id, module_id, graph)
         elif child.type == "impl_item":
-            _extract_impl(child, file_path, module_id, graph)
+            _extract_impl(child, file_path, module_id, graph, interfaces)
         elif child.type == "function_item":
             _extract_function(child, file_path, module_id, module_id, graph)
 
@@ -97,16 +105,33 @@ def _extract_abi(node: Node, file_path: str, module_id: str, graph: CodeGraph) -
             _extract_signature(child, file_path, module_id, abi_id, graph)
 
 
-def _extract_impl(node: Node, file_path: str, module_id: str, graph: CodeGraph) -> None:
+def _contract_interface(trait: Node, interfaces: dict[str, str]) -> tuple[str, bool]:
+    """Resolve a local trait or ABI without borrowing the last segment of a module path."""
+    base = trait.child_by_field_name("type") if trait.type == "generic_type" else trait
+    if base and base.type == "scoped_type_identifier" and not base.child_by_field_name("path"):
+        base = base.child_by_field_name("name")  # ::Name in the contract root
+    if base and base.type == "type_identifier" and (name := node_text(base)) in interfaces:
+        arguments = trait.child_by_field_name("type_arguments")
+        return name + (node_text(arguments) if arguments else ""), interfaces[name] == "abi_item"
+    # Preserve the existing heuristic for external interfaces of unknown origin.
+    return node_text(trait), True
+
+
+def _extract_impl(
+    node: Node, file_path: str, module_id: str, graph: CodeGraph, interfaces: dict[str, str]
+) -> None:
     owner = node.child_by_field_name("type")
     trait = node.child_by_field_name("trait")
     if owner is not None and owner.type == "generic_type":
         owner = owner.child_by_field_name("type")
     owner_name = node_text(owner) if owner is not None else ""
-    trait_name = node_text(trait) if trait is not None else ""
-    name = trait_name or owner_name
+    abi = owner_name == "Contract"
+    if abi and trait is not None:
+        name, abi = _contract_interface(trait, interfaces)
+    else:
+        name = node_text(trait) if trait is not None else owner_name
     container_id = f"{module_id}:{name}" if name else module_id
-    abi = owner_name == "Contract" or (
+    abi = abi or (
         container_id in graph.nodes
         and dict(graph.nodes[container_id].attributes).get("sway_abi") is True
     )
