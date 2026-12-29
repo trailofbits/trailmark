@@ -206,6 +206,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/entrypoint-patterns.md", "A same-file factory can also bind"),
     ("docs/entrypoint-patterns.md", "both branches must lead to a router"),
     ("docs/entrypoint-patterns.md", "single-field tuple struct"),
+    ("docs/entrypoint-patterns.md", "delete|options|query|any|match"),
+    ("docs/entrypoint-patterns.md", "introduced `Route::query` for the HTTP `QUERY` method"),
     ("docs/entrypoint-patterns.md", "`warp::fs::dir`"),
     ("docs/entrypoint-patterns.md", "must start with a warp path or verb filter"),
     ("docs/entrypoint-patterns.md", "Trailmark tags the trailing verb lambda"),

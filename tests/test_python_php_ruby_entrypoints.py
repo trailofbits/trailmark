@@ -458,6 +458,91 @@ class Users {
     assert fact["binding"] == "unresolved"
 
 
+@pytest.mark.parametrize("method", ["get", "query", "QUERY"])
+@pytest.mark.parametrize("handler", ["show", "edit"])
+def test_laravel_query_routes_bind_the_registered_action(
+    tmp_path: Path, method: str, handler: str
+) -> None:
+    action = f"[Users::class, '{handler}']"
+    call = f"Routes::{method}('/users', {action})"
+    engine = _engine(
+        tmp_path,
+        **{
+            "routes/web.php": rf"""<?php
+use Illuminate\Support\Facades\Route as Routes;
+use App\Users;
+{call};
+""",
+            "Users.php": """<?php namespace App;
+class Users { public function show() {} public function edit() {} }
+""",
+        },
+    )
+    assert engine.parse_diagnostics() == []
+    [entry] = engine.attack_surface()
+    assert entry["node_id"] == f"Users:App.Users.{handler}"
+    assert (entry["kind"], entry["trust_level"], entry["asset_value"]) == (
+        "api",
+        "untrusted_external",
+        "high",
+    )
+    [site] = [e for e in engine.entrypoint_evidence() if e["rule"] == "laravel.route"]
+    assert (site["node_id"], site["symbol"], site["binding"]) == (
+        entry["node_id"],
+        action,
+        "resolved",
+    )
+    assert site["reported"] is True
+    assert site["location"] == {
+        "file_path": str(tmp_path / "routes/web.php"),
+        "start_line": 4,
+        "end_line": 4,
+        "start_col": 0,
+        "end_col": len(call),
+    }
+    assert site["arguments"] == ["'/users'"]
+    assert site["details"] == {"framework": "Laravel"}
+    assert site["unresolved"] == ["registrar_semantics", "runtime_activation"]
+    assert all(e["rule"] != "laravel.route" for e in engine.entrypoint_candidates())
+
+
+def test_laravel_query_requires_a_facade_and_callable(tmp_path: Path) -> None:
+    engine = _engine(
+        tmp_path,
+        **{
+            "routes/api.php": """<?php
+Route::query('/search', fn() => 'ok');
+Route::query('/private', [Queries::class, 'hidden']);
+Route::query('/unknown', 'Missing@find');
+Route::query('/incomplete');
+class Queries { private function hidden() {} }
+""",
+            "routes/web.php": r"""<?php
+use My\Route;
+Route::query('/other', fn() => 'other');
+""",
+            "app.php": """<?php
+Route::query('/other', fn() => 'other');
+$db->query('/sql', fn() => 'sql');
+""",
+        },
+    )
+    assert engine.parse_diagnostics() == []
+    [entry] = engine.attack_surface()
+    assert entry["node_id"].startswith("routes.api:$lambda@2_")
+    sites = [e for e in engine.entrypoint_evidence() if e["rule"] == "laravel.route"]
+    assert len(sites) == 3
+    [resolved] = [e for e in sites if e["reported"]]
+    assert resolved["node_id"] == entry["node_id"]
+    assert resolved["arguments"] == ["'/search'"]
+    pending = [e for e in engine.entrypoint_candidates() if e["rule"] == "laravel.route"]
+    assert all(e["binding"] == "unresolved" and e["node_id"] is None for e in pending)
+    assert {e["symbol"]: e["arguments"] for e in pending} == {
+        "[Queries::class, 'hidden']": ["'/private'"],
+        "'Missing@find'": ["'/unknown'"],
+    }
+
+
 def test_php_ignores_namespaced_lookalikes_and_duplicate_declarations(tmp_path: Path) -> None:
     engine = _engine(
         tmp_path,

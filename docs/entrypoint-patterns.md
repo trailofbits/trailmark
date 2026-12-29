@@ -510,8 +510,12 @@ Route::get('/users/{id}', [UserController::class, 'show']);
 
 - Match the controller method, invokable controller or closure at the registration.
 - **Kind:** `api` · **Trust:** `untrusted_external` · **Asset:** `high`
-- Search for `Route::(get|post|put|patch|delete|options|any|match)\s*\(`.
+- Search for `Route::(get|post|put|patch|delete|options|query|any|match)\s*\(`.
   A bare facade alias is recognized in `routes/web.php` and `routes/api.php`.
+- Laravel [13.35.0](https://github.com/laravel/framework/releases/tag/v13.35.0)
+  introduced `Route::query` for the HTTP `QUERY` method. Trailmark records
+  the source registration without checking the installed Laravel version
+  or whether the application loads the route.
 - A literal `'Home@index'` can appear directly or in a `'uses'` entry.
   Trailmark combines literal `namespace` options on enclosing `Route::group`
   calls to find a unique public method. Dynamic namespaces and duplicate
