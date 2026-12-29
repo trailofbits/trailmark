@@ -337,8 +337,8 @@ class DeclarationCache:
         )
 
     def is_swift_main(self, unit: CodeUnit) -> bool:
-        """Match a type main method declared directly inside an @main type."""
-        if unit.name != "main":
+        """Match a zero-argument type method declared directly inside an @main type."""
+        if unit.name != "main" or unit.parameters:
             return False
         node = self.declaration(unit)
         if node is None:

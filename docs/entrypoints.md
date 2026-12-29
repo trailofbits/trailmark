@@ -150,7 +150,7 @@ registration evidence and remaining gaps separately.
 | Julia | Julia scripts, HTTP.jl server functions and listener `do` blocks |
 | Erlang | Exact name/arity exports, with separate classifications for OTP gen_server messages and Cowboy requests |
 | Miden Assembly | `begin` program blocks and `pub proc <name>` procedures |
-| Swift | Explicit type `main` methods in `@main` types, UIKit and AppKit delegates, SwiftUI URL callbacks and Vapor routes |
+| Swift | Explicit type `main` methods in `@main` types, SwiftUI app startup and URL callbacks, UIKit and AppKit delegates, and Vapor routes |
 | Objective-C | UIKit, scene and AppKit delegate selectors, including URL, file and remote notification callbacks |
 | Kotlin | Spring and JAX-RS annotations, Ktor route lambdas, messaging listeners and Android component methods |
 | Dart | Top-level `main`, enabled `@pragma('vm:entry-point')` callbacks and Dart Frog `onRequest(RequestContext …)` under `routes/` |
@@ -334,11 +334,31 @@ signature depend on `launcher_version`. Older launchers
 without preview features require that classic signature. Trailmark does
 not model all generic substitutions or classes outside the inspected sources.
 
-Swift `@main` requires an explicit
-`static` or `class` method in the owning type. SwiftUI-supplied startup
-methods require overrides. Delegate detection checks
-Swift argument labels and the first parameter type or an Objective-C selector.
-It does not prove protocol conformance.
+Swift startup follows the [`@main` type](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0281-main-attribute.md).
+When a source directory has one top-level `@main` type with a zero-argument
+type method `main`, only that method keeps the Swift `main_name` fallback.
+Trailmark checks methods on the type and linked extensions in that directory.
+A method declared directly on the type also receives the Swift app tag.
+Without a selected startup, the name alone can still produce a low-value
+CLI tag, even in a library that would fail to link as an executable.
+Separate directories keep their own candidates. Directory boundaries
+approximate build targets.
+
+SwiftUI can supply a [default main method](https://developer.apple.com/documentation/swiftui/app).
+For a top-level `@main` type that directly lists `App` or `SwiftUI.App`,
+`swiftui.app` records the attribute on the type as a startup candidate.
+Trailmark requires `import SwiftUI` or `import protocol SwiftUI.App` in that
+file. An explicit zero-argument type method `main` takes precedence. The
+graph adds no method or call for an implementation supplied by SwiftUI.
+Selecting this default also removes unrelated Swift CLI fallbacks in the
+same directory.
+
+A visible type or alias named `App` in the same source directory blocks
+the bare spelling. Qualify the protocol as `SwiftUI.App` to distinguish it.
+This heuristic does not resolve build targets, indirect conformances or
+runtime activation. Use an override for those cases. Delegate detection
+checks Swift argument labels and the first parameter type or an Objective-C
+selector. It does not prove protocol conformance.
 
 See [entrypoint patterns](entrypoint-patterns.md) for example syntax and
 proposed extensions. Use the override file for project-specific conventions.
