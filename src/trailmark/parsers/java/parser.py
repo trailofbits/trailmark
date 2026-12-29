@@ -89,6 +89,7 @@ class JavaParser:
         calls = JavaCalls()
         graph = self._parse_file(calls, file_path)
         calls.link(graph)
+        _bind_constructors(graph)
         return graph
 
     @binding_scope
@@ -101,7 +102,6 @@ class JavaParser:
             _visit_module(tree.root_node, file_path, module_id, graph)
         link_type_relationships(graph)
         bind_lexical_calls(graph)
-        _bind_constructors(graph)
         collect_source_evidence(tree.root_node, file_path, graph, source=source)
         calls.collect(graph, tree.root_node, _package_of(graph, module_id))
         return graph
@@ -111,8 +111,8 @@ class JavaParser:
         calls = JavaCalls()
 
         def link(graph: CodeGraph) -> None:
-            _bind_constructors(graph)
             calls.link(graph)
+            _bind_constructors(graph)
 
         return parse_directory(
             partial(self._parse_file, calls),
@@ -201,6 +201,7 @@ def _extract_class(
         + ((("java_package_private", True),) if _package_private(node, flags) else ())
         + ((("java_abstract", True),) if "abstract" in flags else ())
         + ((("java_private", True),) if "private" in flags else ())
+        + ((("java_protected", True),) if "protected" in flags else ())
         + ((("java_inner", True),) if inner else ()),
     )
     add_type(graph, class_unit)
@@ -846,7 +847,12 @@ def _index_constructor(
     constructors: dict[str, list[str]],
 ) -> None:
     owner = graph.nodes.get(owners.get(unit.id, ""))
-    if unit.kind == NodeKind.METHOD and owner is not None and unit.name == owner.name:
+    if (
+        unit.kind == NodeKind.METHOD
+        and owner is not None
+        and unit.name == owner.name
+        and unit.return_type is None
+    ):
         constructors.setdefault(owner.id, []).append(unit.id)
 
 

@@ -518,6 +518,9 @@ intermediates such as `FrameworkServlet` do not establish servlet ancestry.
 
 [Java and Kotlin type calls](call-resolution.md#java-and-kotlin-type-calls)
 can also reach methods across files by package or explicit import.
+Named Java subclasses can resolve [bare inherited calls](call-resolution.md#java-inherited-methods)
+through an inspected superclass chain. Moving a superclass to another file
+in the same package preserves the call’s declaring owner and confidence.
 
 Swift extensions retain methods and attach to an unambiguous extracted type without
 replacing its kind or source location. Local functions and closures own their bodies.
