@@ -40,7 +40,7 @@ header handling, and cross-file linking are in [Graph model](graph-model.md).
 | ProVerif | `.pv`, `.pvl` | `proverif` | typed pi-calculus functions, events, processes, queries and symbolic references |
 | Julia | `.jl` | `julia` | modules, types, direct supertypes, long/short functions, closures, signatures, branches, imports, conservative local calls |
 | Erlang | `.erl` | `erlang` | functions, records, behaviours, modules |
-| Miden Assembly | `.masm` | `masm` | procedures, entrypoints, constants, invocations |
+| Miden Assembly | `.masm` | `masm` | typed procedures, structs, aliases, entrypoints, constants, invocations |
 | Swift | `.swift` | `swift` | functions, classes, structs, enums, protocols, extensions |
 | Objective-C | `.m`, `.mm`, `.h` | `objc` | C functions, classes, methods (selector-based naming) |
 | Kotlin | `.kt`, `.kts` | `kotlin` | functions, classes, interfaces, data classes, objects, methods |
