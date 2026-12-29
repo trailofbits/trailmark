@@ -240,6 +240,19 @@ return types, branches, and `using`/`import` dependencies. A synthetic
 `file:<script>` function owns top-level calls; module bodies have their own
 script node. Anonymous functions and `do` blocks own their calls and branches.
 
+For `struct Route{T} <: Family{T}`, the type name is `Route`. Changing
+its parent preserves the IDs of its inner constructors and callable
+methods. A bound such as `Route{T<:Integer}` constrains the parameter.
+It does not declare a parent for `Route`.
+
+An inferred `inherits` edge points to a unique, earlier abstract type in
+the same file. The source location covers the supertype expression.
+Trailmark checks the declaring module, explicit module paths and the
+number of type arguments. It treats `Main` as the file's outer scope.
+Nested modules do not inherit unqualified type names. Conditional,
+imported, aliased and computed supertypes can remain unlinked. Dynamic
+loading and skipped macros also prevent inference.
+
 Multiple dispatch is not inferred. Every same-name method survives with an
 `@line_column` ID suffix. Trailmark can infer a single compatible method by
 positional argument count, accounting for optional positional defaults.

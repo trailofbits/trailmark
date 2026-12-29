@@ -782,6 +782,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     # Julia dispatch and macro limits
     ("docs/call-resolution.md", "Multiple dispatch is not inferred"),
     ("docs/call-resolution.md", "Anonymous functions and `do` blocks own their calls"),
+    ("docs/call-resolution.md", "For `struct Route{T} <: Family{T}`, the type name is `Route`"),
+    ("docs/languages.md", "modules, types, direct supertypes"),
     # Query semantics
     ("docs/python-api.md", "Path queries return distinct node-ID sequences"),
     ("docs/python-api.md", "exact node ID first"),

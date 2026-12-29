@@ -26,6 +26,7 @@ from trailmark.parsers._common import (
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._simple import first_child_type
 from trailmark.parsers._walk import walk_owned
+from trailmark.parsers.julia._types import TypeHead, receiver_application, type_head
 
 _LOG = logging.getLogger(__name__)
 _DYNAMIC_CALLS = frozenset(
@@ -56,6 +57,7 @@ class _Function:
     return_type: TypeRef | None = None
     binding_names: tuple[str, ...] = ()
     receiver: Parameter | None = None
+    receiver_application: tuple[str, int] | None = None
     arities: range | None = None
 
 
@@ -204,6 +206,7 @@ def _method(signature: Node, body: Node | None, start: int) -> _Function | None:
             return_type,
             (receiver.name, *bindings),
             receiver,
+            receiver_application=receiver_application(receiver_node.named_children[1]),
         )
     return _Function(
         node_text(callee),
@@ -410,19 +413,6 @@ def _bound_names(node: Node) -> Iterator[str]:
             pending.extend(reversed(name.named_children))
 
 
-def _container_name(node: Node) -> Node | None:
-    name = node.child_by_field_name("name")
-    if name is not None:
-        return name
-    head = first_child_type(node, {"type_head"})
-    if head is None or not head.named_children:
-        return None
-    name = head.named_children[0]
-    if name.type == "parametrized_type_expression":
-        return name.named_child(0)
-    return name
-
-
 def _local_names(node: Node) -> Iterator[str]:
     if node.type in {"assignment", "compound_assignment_expression"}:
         # Keyword arguments do not introduce local bindings.
@@ -490,6 +480,7 @@ class _Extractor:
         self.macro_sites = macro_sites
         self.bindings: dict[tuple[str, str], list[str | None]] = defaultdict(list)
         self.parents: dict[str, str] = {}
+        self.types: dict[str, TypeHead] = {}
         self.definition_ends: dict[str, int] = {}
         self.method_arities: dict[str, range] = {}
         self.calls: list[tuple[str, str, Node]] = []
@@ -511,6 +502,8 @@ class _Extractor:
             if not self._lookup(owner, raw.split(".", 1)[0]):
                 self._dependency(path, node)
         self._apply_closure_writes()
+        if not self.mutated and not root.has_error:
+            self._link_supertypes()
         self._resolve_calls(root.has_error)
 
     def _child_id(self, owner: str, name: str) -> str:
@@ -530,7 +523,7 @@ class _Extractor:
     def _scope(self, roots: list[Node], owner: str, caller: str | None) -> Iterator[_Scope]:
         items = _scope_items(roots, self.macro_sites)
         for node in items.containers:
-            child = self._container(node, owner)
+            child = self._container(node, owner, roots)
             if child is not None:
                 yield child
         counts = Counter(definition.name for _, definition in items.definitions)
@@ -542,11 +535,11 @@ class _Extractor:
             yield bodies, ident, ident
         self._expressions(items.expressions, owner, caller)
 
-    def _container(self, node: Node, owner: str) -> _Scope | None:
-        name_node = _container_name(node)
-        if name_node is None:
+    def _container(self, node: Node, owner: str, roots: list[Node]) -> _Scope | None:
+        head = type_head(node)
+        if head is None:
             return None
-        name = node_text(name_node)
+        name = head.name
         ident = self._child_id(owner, name)
         if ident in self.graph.nodes:
             ident += f"@{node.start_byte}"
@@ -561,9 +554,54 @@ class _Extractor:
         is_module = node.type == "module_definition"
         self.parents[ident] = "" if is_module else owner
         self.bindings[owner, name].append(None)
+        if _definite(node, roots, self.macro_sites) and (
+            owner == self.module
+            or (owner in self.types and self.graph.nodes[owner].kind == NodeKind.NAMESPACE)
+        ):
+            self.types[ident] = head
         caller = self._script(ident, node) if is_module else None
         block = first_child_type(node, {"block"})
         return ([block], ident, caller) if block is not None else None
+
+    def _link_supertypes(self) -> None:
+        """Only earlier abstract types in a visible module can be direct parents."""
+        for ident, head in self.types.items():
+            if not head.base or not (reference := head.supertype()):
+                continue
+            path, arity = reference
+            owner = self.parents[ident]
+            if len(path) > 1 and (owner, path[0]) not in self.bindings:
+                if path[0] == "Main":
+                    owner = self.module
+                    path = path[1:]
+                elif owner != self.module and path[0] == self.graph.nodes[owner].name:
+                    path = path[1:]
+            for index, name in enumerate(path):
+                if len(self.bindings.get((owner, name), ())) != 1:
+                    break
+                target = self._child_id(owner, name)
+                parent = self.types.get(target)
+                if not parent or parent.declaration.start_byte >= head.declaration.start_byte:
+                    break
+                if index < len(path) - 1:
+                    if parent.declaration.type != "module_definition":
+                        break
+                    owner = target
+                elif (
+                    parent.declaration.type == "abstract_definition"
+                    and parent.parameters is not None
+                    and len(parent.parameters) == arity
+                ):
+                    self.graph.edges.append(
+                        CodeEdge(
+                            ident,
+                            target,
+                            EdgeKind.INHERITS,
+                            EdgeConfidence.INFERRED,
+                            make_location(head.base, self.path),
+                            (("exact_target", True),),
+                        )
+                    )
 
     def _function(
         self, node: Node, definition: _Function, owner: str, roots: list[Node], overloaded: bool
@@ -577,6 +615,19 @@ class _Extractor:
             receiver_type = definition.receiver.type_ref.name
             attributes = (("julia_receiver_type", receiver_type),)
             candidate = self._child_id(owner, receiver_type)
+            if definition.receiver_application is not None:
+                # Keep the written specialization on the method and attach its
+                # body to the declaration of the generic type.
+                base, arity = definition.receiver_application
+                generic = self._child_id(owner, base)
+                declared = self.types.get(generic)
+                if (
+                    declared
+                    and declared.parameters
+                    and len(declared.parameters) == arity
+                    and len(self.bindings[owner, base]) == 1
+                ):
+                    candidate = generic
             if candidate in self.graph.nodes:
                 receiver_owner = candidate
         elif definition.name == "main" and _module_level(node):
