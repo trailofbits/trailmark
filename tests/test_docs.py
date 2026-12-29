@@ -444,6 +444,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/entrypoints.md", "After `register Sinatra::Namespace`"),
     ("docs/entrypoints.md", "`@MutationMapping` and `@SubscriptionMapping`"),
     ("docs/entrypoints.md", "A `@RabbitHandler` method needs `@RabbitListener`"),
+    ("docs/entrypoints.md", "Plumber route annotations can span blank lines"),
+    ("docs/entrypoint-patterns.md", "the app's server takes precedence"),
     ("docs/entrypoints.md", "`shinyApp`, `shinyServer` and `runGadget`"),
     ("docs/entrypoints.md", "`require_login` from `Dancer2::Plugin::Auth::Extensible`"),
     ("docs/entrypoints.md", "`$self->routes` or a local router"),
@@ -1455,6 +1457,7 @@ def test_shared_route_handler_example(tmp_path: Path) -> None:
     [
         ("### Django REST Framework", "python", "py", "Django REST Framework viewset action"),
         ("combines the literal namespace", "ruby", "rb", "Sinatra route block"),
+        ("### Plumber routes", "r", "R", "Plumber HTTP handler"),
         ("### Shiny gadgets", "r", "R", "Shiny HTTP handler"),
         ("### Mojolicious routers", "perl", "pm", "Mojolicious HTTP handler"),
         ("### Spring GraphQL", "java", "java", "Spring GraphQL handler"),

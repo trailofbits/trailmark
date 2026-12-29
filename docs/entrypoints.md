@@ -313,11 +313,14 @@ whether a route is mounted or a server starts.
   Trailmark also checks the signatures of [imported route builders](entrypoint-patterns.md#ktor-server-routes).
   The `ktor.route` evidence records the verb and its call site. Explicit
   client receivers and unknown builders fall outside this rule.
-- **R.** Plumber verb comments must immediately precede a file-level
-  function in a contiguous comment block. Shiny accepts inline servers
-  or functions bound earlier in the same body for `shinyApp`, `shinyServer`
-  and `runGadget`. Use `shiny::`, `library`, `require` or an attached
-  roxygen import. A gadget can also wrap a `shinyApp` call.
+- **R.** Plumber route annotations can span blank lines and comments
+  starting in column one. An indented comment or an intervening expression
+  breaks the association with the next file-level function.
+  Shiny accepts inline servers or functions bound earlier in the same body
+  for `shinyApp`, `shinyServer` and `runGadget`. Use `shiny::`, `library`,
+  `require` or an attached roxygen import. A supplied `shinyApp` keeps its
+  own server even when `runGadget` also receives a `server` argument.
+  See [R registration examples](entrypoint-patterns.md#plumber-routes).
 - **Perl.** Dancer, Dancer2 and Mojolicious::Lite routes accept anonymous
   subs or qualified references to unique imported package functions.
   Dancer2 also supports `require_login` from `Dancer2::Plugin::Auth::Extensible`.

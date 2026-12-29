@@ -675,14 +675,38 @@ Classes with `call(env)` method. Any Rack app's top-level `call` is the request 
 
 ## R
 
-Plumber binds a contiguous verb comment such as `#* @get /status` to the
-next file-level function. A blank line breaks the association.
+### Plumber routes
+
+Begin [Plumber annotations](https://www.rplumber.io/articles/annotations.html)
+with `#*` or `#'` in column one. A verb such as `@get` or `@post` needs a
+path. Use `@use` for all supported HTTP methods. Blank lines and comments
+starting in column one can separate the annotations from a file-level
+function. An intervening expression or indented comment ends the block.
+
+```r
+#* @get /status
+
+#' @post /check
+status <- function() 'ok'
+```
+
+Both annotations identify `status`. Check `script.handler` evidence for
+the two source locations. Trailmark skips mixed endpoint and filter, asset
+or router modifier annotations. It does not evaluate expressions to find
+dynamically constructed handlers.
 
 ### Shiny gadgets
 
 A gadget can define its own server and pass it to `shinyApp` or directly
 to `runGadget`. The server receives `api`, `untrusted_external`, `high`.
 The enclosing function and UI receive no tag from this registration.
+
+Trailmark matches named arguments before positional ones, including
+unambiguous partial names. Calls with ambiguous or repeated names,
+omitted slots or forwarded `...` remain unresolved. When
+[`runGadget`](https://shiny.posit.co/r/reference/shiny/latest/rungadget.html)
+receives an existing `shinyApp`, the app's server takes precedence over
+any separate `server` argument. The inner call supplies the source site.
 
 ```r
 launch <- function(ui) {
