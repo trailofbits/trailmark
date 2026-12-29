@@ -138,14 +138,10 @@ def _check_instrumented_orders(
         raise pytest.UsageError(f"Mutation instrumentation skipped files: {session.skipped_files}")
     command = _test_command(directory, session)
     tests = list(session.test_node_ids)
-    orders = sorted(
-        {
-            tuple(prioritize_tests(path, tests) if args.test_order == "component" else tests)
-            for path in instrumented_asts
-        }
-    )
-    if args.test_selection == "coverage":
+    if args.test_selection == "coverage" or args.test_order == "collection":
         orders = [tuple(tests)]
+    else:
+        orders = sorted({tuple(prioritize_tests(path, tests)) for path in instrumented_asts})
     context = {
         "inputs": fingerprint,
         "pytest_gremlins": VERSION,
@@ -193,12 +189,18 @@ def _check_instrumented_orders(
         return baseline_receipt(context, orders, shard)
     for index in range(shard[0] - 1, len(orders), shard[1]):
         print(f"Checking instrumented baseline order {index + 1}/{len(orders)}", flush=True)
-        control = subprocess.run(  # noqa: S603
-            command_with_node_ids_file(command, orders[index], directory),
-            env=env,
-            check=False,
-            timeout=180,
-        )
+        try:
+            control = subprocess.run(  # noqa: S603
+                command_with_node_ids_file(command, orders[index], directory),
+                env=env,
+                check=False,
+                timeout=session.mutant_timeout / 2,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise pytest.UsageError(
+                f"Instrumented baseline order {index + 1}/{len(orders)} "
+                f"(partition {shard[0]}/{shard[1]}) timed out after {exc.timeout:g}s"
+            ) from exc
         if control.returncode:
             raise pytest.UsageError(
                 "Instrumented baseline failed; mutation results would be invalid"
@@ -259,6 +261,7 @@ class _RequireCompleteInstrumentation:
         if session is not None:
             if self.args.baseline_shard:
                 session.enabled = False
+                return
             selected = select_shard(session.gremlins, self.args.shard)
             from tests.mutation_inventory import inventory
 

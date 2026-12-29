@@ -729,6 +729,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("CONTRIBUTING.md", "shared fixture setup and teardown attributed to every consumer"),
     ("CONTRIBUTING.md", "gate verifies each reported test selection against the saved plan"),
     ("CONTRIBUTING.md", "--baseline-shard=INDEX/TOTAL"),
+    ("CONTRIBUTING.md", "Full component audits use eight baseline partitions"),
+    ("CONTRIBUTING.md", "the pools share a ceiling of 32 runners"),
     ("CONTRIBUTING.md", "--baselines=PATH"),
     ("CONTRIBUTING.md", "with neutral instrumentation and per-test coverage"),
     ("CONTRIBUTING.md", "neutral failure-prefix"),

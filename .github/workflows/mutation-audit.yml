@@ -13,6 +13,9 @@ permissions:
 jobs:
   full_pool:
     name: Full pool
+    # Each pool can occupy all 32 runners. Keep the reference even if the fast gate fails.
+    needs: fast_pool
+    if: ${{ !cancelled() }}
     uses: $/.github/workflows/mutation.yml
     with:
       test-group: full
