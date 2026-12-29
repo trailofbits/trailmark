@@ -179,6 +179,25 @@ def test_sharded_campaigns_match_complete_campaign(tmp_path: Path) -> None:
 
 
 def test_runner_executes_fixtures_parameters_and_package_mutations(tmp_path: Path) -> None:
+    reports = tmp_path / ".temp-roots"
+    reports.mkdir()
+    (tmp_path / "conftest.py").write_text("""\
+import os
+from pathlib import Path
+import pytest
+from uuid import uuid4
+
+@pytest.fixture(scope="session", autouse=True)
+def record_temp_root(tmp_path_factory):
+    if os.environ.get("ACTIVE_GREMLIN"):
+        role = "mutant"
+    elif os.environ.get("TRAILMARK_PREFIX_REPORT"):
+        role = "control"
+    else:
+        return
+    report = Path(".temp-roots") / f"{role}-{uuid4().hex}"
+    report.write_text(str(tmp_path_factory.getbasetemp()))
+""")
     package = tmp_path / "toy"
     package.mkdir()
     (package / "value.txt").write_text("known resource")
@@ -274,6 +293,12 @@ def test_weak(tmp_path, value):
         r["selected_tests"] == ["test_toy.py::test_weak[0]", "test_toy.py::test_weak[1]"]
         for r in weak
     )
+    # Default numbered directories can differ while sharing the same pytest-current link.
+    assert len(list(reports.glob("mutant-*"))) == len(results)
+    assert list(reports.glob("control-*"))
+    paths = [Path(p.read_text()) for p in reports.iterdir()]
+    assert len({p.parent for p in paths}) == len(paths)
+    assert all(not p.exists() for p in paths)
 
 
 @pytest.mark.parametrize("partition", ["--shard=1/1", "--shard=99/99", "--baseline-shard=1/1"])

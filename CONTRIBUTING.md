@@ -94,6 +94,9 @@ uv run python -m tests.run_mutations --workers=4
 
 `--workers=4` already enables parallel execution. Reports are written to
 `coverage/gremlins/`.
+Each mutant and neutral verification subprocess gets a private pytest
+temporary directory. Concurrent workers can use `tmp_path` without racing
+to replace the same `pytest-current` link.
 Confirmed execution outcomes are streamed to `coverage/gremlins/progress.jsonl`
 for investigation during long campaigns. This journal can be incomplete; only
 the completed reports and `run.json` establish results for the gate.

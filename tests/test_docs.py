@@ -599,6 +599,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/python-api.md", "Binary, proxy, and synthetic nodes may retain the line range `(0, 0)`"),
     ("CONTRIBUTING.md", "Shared-helper mutants retain tests from"),
     ("CONTRIBUTING.md", "`--workers=4` already enables parallel"),
+    ("CONTRIBUTING.md", "Each mutant and neutral verification subprocess gets a private pytest"),
     ("CONTRIBUTING.md", "CI runs 32 mutation shards concurrently"),
     (
         "CONTRIBUTING.md",
