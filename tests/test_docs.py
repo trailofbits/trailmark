@@ -183,6 +183,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/entrypoint-patterns.md", "returning `IActionResult` can match by convention"),
     ("docs/entrypoint-patterns.md", "A field typed `WebApplication` needs a file-level"),
     ("docs/entrypoints.md", "tests/fixtures/entrypoints/README.md"),
+    ("docs/entrypoints.md", "rule `python.main_module` identifies the call site and target"),
+    ("docs/entrypoints.md", "a recognized guard keeps `python.main_guard`"),
     ("docs/entrypoints.md", "`vapor.route` checks typed router parameters"),
     ("docs/entrypoints.md", "`swiftui.open_url` binds"),
     ("docs/entrypoints.md", "Regal `report contains` rules"),

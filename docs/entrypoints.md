@@ -117,7 +117,7 @@ registration evidence and remaining gaps separately.
 
 | Language | Detected |
 | --- | --- |
-| Python | Flask, FastAPI, aiohttp, Starlette, Django and Django REST Framework, Pyramid, gRPC servicers, Click, Typer, Celery, `lambda_handler(event, context)`, script guards |
+| Python | Flask, FastAPI, aiohttp, Starlette, Django and Django REST Framework, Pyramid, gRPC servicers, Click, Typer, Celery, `lambda_handler(event, context)`, script guards and `__main__.py` |
 | R | Plumber route comments, Shiny server functions and Rscript bodies |
 | JavaScript | Express, Fastify, Koa, Hono and Elysia HTTP registrations, Node.js HTTP and HTTPS listeners, Deno and Bun servers, Cloudflare Workers, Lambda exports, Next.js and SvelteKit file routes |
 | TypeScript | JavaScript conventions plus typed Fastify and Hono receivers and NestJS HTTP, WebSocket and message decorators |
@@ -308,6 +308,15 @@ Other executable bodies remain candidates unless another rule applies.
 Python recognizes direct calls to uniquely resolved functions in a module-level
 `if __name__ == "__main__"` guard, including calls wrapped by `sys.exit`,
 `SystemExit` or `asyncio.run`. Existing `main` and framework tags take precedence.
+
+When [Python launches a package](https://docs.python.org/3/library/__main__.html#main-py-in-python-packages)
+with `python -m pkg`, it can run `pkg/__main__.py` without a guard. Trailmark
+uses the same startup heuristic for direct call statements at the top level
+of a file named `__main__.py`, including a directory launcher. The evidence
+rule `python.main_module` identifies the call site and target. A call under
+a recognized guard keeps `python.main_guard`. Calls inside assignments,
+other conditions and nested definitions do not qualify through the filename.
+Module selection and runtime activation remain unknown.
 
 C# [top-level statements](https://learn.microsoft.com/en-us/dotnet/csharp/fundamentals/program-structure/top-level-statements)
 take precedence over static `Main`. For example, `Program.cs` gets a
