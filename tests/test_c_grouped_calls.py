@@ -149,3 +149,112 @@ def test_grouped_target_requires_an_intact_owner(
     assert dict(uncertain.attributes)["binding_blocked"] is True
     assert (clean.source_id, clean.target_id) == (r"app\.c:clean", r"app\.c:helper")
     assert clean.confidence == EdgeConfidence.CERTAIN
+
+
+@pytest.mark.parametrize("header", [None, "typedef int Choice;", "int Choice(int);"])
+def test_unknown_preprocessing_keeps_the_cast_candidate_and_nested_call(
+    tmp_path: Path, header: str | None
+) -> None:
+    app = tmp_path / "app.c"
+    if header:
+        (tmp_path / "kind.h").write_text(header + "\n")
+    (tmp_path / "other.c").write_text("int Choice(int x) { return x + 1; }\n")
+    expression = "( /* type or function */ Choice )(read_value(17))"
+    prefix = "int invoke(void) { return "
+    body = f"int read_value(int n) {{ return n; }}\n{prefix}{expression}; }}\n"
+    app.write_text('#include "kind.h"\n' + body)
+    graph = parse_directory(str(tmp_path), "c", strict=True)
+    assert not graph.parse_diagnostics
+    owner, other = r"app\.c:invoke", r"other\.c:Choice"
+    outer, inner = [e for e in graph.edges if e.kind == EdgeKind.CALLS]
+    assert outer.source_id == inner.source_id == owner
+    assert graph.nodes[outer.target_id].kind == NodeKind.PROXY
+    assert outer.confidence == EdgeConfidence.UNCERTAIN
+    assert dict(outer.attributes)["binding_blocked"] and dict(outer.attributes)["indirect_call"]
+    assert (inner.target_id, inner.confidence) == (r"app\.c:read_value", EdgeConfidence.CERTAIN)
+    q = QueryEngine.from_graph(graph)
+    for engine in (q, QueryEngine.from_snapshot(q.to_snapshot(), verify_sources=True)):
+        assert engine.paths_between(owner, other) == []
+        candidate, operand = engine.call_sites(owner)
+        assert candidate["syntax"] == expression
+        assert candidate["location"] == {
+            "file_path": str(app),
+            "start_line": 3,
+            "start_col": len(prefix),
+            "end_line": 3,
+            "end_col": len(prefix + expression),
+        }
+        assert candidate["arguments"][0]["expression"] == operand["syntax"] == "read_value(17)"
+        assert candidate["bindings"] == [{"target_id": outer.target_id, "confidence": "uncertain"}]
+        assert operand["bindings"] == [{"target_id": inner.target_id, "confidence": "certain"}]
+
+    if header:
+        # Exposing the same declaration in the translation unit decides the site.
+        app.write_text(header + "\n" + body)
+        expanded = QueryEngine.from_directory(str(tmp_path), language="c", strict=True)
+        sites = expanded.call_sites(owner)
+        assert sites[-1]["syntax"] == "read_value(17)"
+        if header.startswith("typedef"):
+            assert len(sites) == 1
+            assert expanded.paths_between(owner, other) == []
+        else:
+            assert sites[0]["syntax"] == expression
+            assert sites[0]["bindings"] == [{"target_id": other, "confidence": "inferred"}]
+            assert expanded.paths_between(owner, other) == [[owner, other]]
+
+
+def test_grouped_external_names_distinguish_empty_arguments_and_extra_groups(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "app.c").write_text("""#include "external.h"
+int invoke(int x) {
+    return (zero)( /* empty */ ) + (( /* group */ one ))(x) + (two)(x, 1);
+}
+""")
+    (tmp_path / "external.c").write_text("""int zero(void) {return 0;}
+int one(int x) {return x;}
+int two(int a, int b) {return a + b;}
+""")
+    q = QueryEngine.from_directory(str(tmp_path), language="c", strict=True)
+    zero, one, two = q.call_sites("invoke")
+    assert not zero["arguments"]
+    assert zero["bindings"] == [{"target_id": r"external\.c:zero", "confidence": "inferred"}]
+    assert one["bindings"] == [{"target_id": r"external\.c:one", "confidence": "inferred"}]
+    # The operand of a cast could be a comma expression.
+    assert [arg["expression"] for arg in two["arguments"]] == ["x", "1"]
+    assert two["bindings"][0]["confidence"] == "uncertain"
+    assert not q.paths_between("invoke", r"external\.c:two")
+
+
+def test_grouped_calls_with_directives_obey_visible_bindings(tmp_path: Path) -> None:
+    (tmp_path / "app.c").write_text("""#include "external.h"
+int declared(int);
+int direct(int n) {return n;}
+int invoke(int n) {
+    int local(int);
+    return (declared)(n) + (direct)(n) + (local)(n) + (later)(n);
+}
+int later(int n) {return n;}
+int parameter(int (*direct)(int)) {return (direct)(2);}
+int shadow(void) {int (*direct)(int) = declared; return (direct)(3);}
+""")
+    (tmp_path / "external.c").write_text("""int declared(int n) {return n;}
+int local(int n) {return n;}
+""")
+    graph = parse_directory(str(tmp_path), "c", strict=True)
+    q = QueryEngine.from_graph(graph)
+    declared, direct, local, later = q.call_sites("invoke")
+    assert declared["bindings"] == [
+        {"target_id": r"external\.c:declared", "confidence": "inferred"}
+    ]
+    assert direct["bindings"] == [{"target_id": r"app\.c:direct", "confidence": "certain"}]
+    assert local["bindings"] == [{"target_id": r"external\.c:local", "confidence": "inferred"}]
+    assert later["bindings"][0]["confidence"] == "uncertain"
+    assert not q.paths_between("invoke", "later")
+    for owner in ("parameter", "shadow"):
+        [edge] = [
+            e for e in graph.edges if e.kind == EdgeKind.CALLS and e.source_id == rf"app\.c:{owner}"
+        ]
+        assert edge.confidence == EdgeConfidence.UNCERTAIN
+        assert dict(edge.attributes)["binding_reason"] == "lexical_callable"
+        assert not q.paths_between(owner, "direct")

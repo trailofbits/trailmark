@@ -478,7 +478,7 @@ def _extract_function(
         # after an identifier suppresses invocation of a function-like macro.
         target = call_name
         if call_name.startswith("(") and not recovered and not declaration.unresolved:
-            name = grouped_identifier(site)
+            name = grouped_identifier(site, resolve_casts=resolve_casts)
             if name is not None and (macros is None or not macros.blocks_grouped_call(site, name)):
                 target = name
         edge = _call_edge(

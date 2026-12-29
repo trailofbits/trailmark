@@ -470,6 +470,8 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ),
     ("docs/languages.md", "Grouping a function name preserves the direct target"),
     ("docs/languages.md", "The call site retains its parentheses"),
+    ("docs/languages.md", "A header alone cannot establish a direct target"),
+    ("docs/languages.md", "empty argument list in `(Name)()` rules out a cast"),
     ("docs/languages.md", "`(factory())(value)` when the grammar reads it as a cast"),
     ("docs/languages.md", "The outer call stays indirect"),
     ("docs/languages.md", "skips cast disambiguation in recovered function bodies"),

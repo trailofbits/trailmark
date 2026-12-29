@@ -39,7 +39,7 @@ def ordinary_declaration(site: Node, name: str) -> Node | None:
     )
 
 
-def grouped_identifier(site: Node) -> str | None:
+def grouped_identifier(site: Node, *, resolve_casts: bool) -> str | None:
     """Do not promote a computed designator or a possible typedef cast."""
     function = site.child_by_field_name("function")
     if (
@@ -49,9 +49,21 @@ def grouped_identifier(site: Node) -> str | None:
     ):
         return None
     inner = unwrap_callable(function)
-    if inner.type != "identifier" or typedef_cast(function, site, frozenset()):
+    if inner.type != "identifier":
         return None
-    return node_text(inner)
+    name = node_text(inner)
+    declaration = ordinary_declaration(site, name)
+    if declaration is not None:
+        # Leave value and parameter shadows to the ordinary call guard.
+        return None if declaration.type == "type_definition" else name
+
+    # An unseen typedef can turn (name)(x, y) into a cast of a comma
+    # expression. Neither ((name))(x) nor (name)() has the syntax of a cast.
+    if not resolve_casts and inner.parent == function:
+        args = site.child_by_field_name("arguments")
+        if args is not None and any(not child.is_extra for child in args.named_children):
+            return None
+    return name
 
 
 def syntax_error_context(node: Node) -> bool:

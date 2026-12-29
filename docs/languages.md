@@ -552,6 +552,14 @@ named `serve`. The call site retains its parentheses. A visible object-like
 macro can still replace `serve`, and a local callback can hide the function.
 Both cases block the direct match.
 
+With unresolved preprocessing, `(Name)(value)` could also cast `value` to a
+type supplied by a header. Without a visible declaration in the current
+translation unit, Trailmark keeps an uncertain indirect site and retains
+calls inside the operand. A header alone cannot establish a direct target.
+This ambiguity also applies to `(Name)(x, y)` because a cast can contain a
+comma expression. An extra pair of parentheses in `((Name))(value)` or an
+empty argument list in `(Name)()` rules out a cast.
+
 In C input with no unresolved preprocessing directives, a visible typedef can
 disambiguate a parenthesized cast from an indirect call. GCC diagnostic pragmas
 can remain in a preprocessed translation unit. Calls inside the cast operand
