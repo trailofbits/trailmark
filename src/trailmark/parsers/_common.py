@@ -607,7 +607,10 @@ def add_module_node(
             source = root.text if root.start_byte == 0 else Path(file_path).read_bytes()
             if source is not None:
                 graph.source_digests[file_path] = sha256(source).hexdigest()
-    initialize_bindings(root)
+    # Inline modules share the file's binding index. Replacing it here would
+    # hide declarations in sibling scopes visited later in the same file.
+    if root.parent is None:
+        initialize_bindings(root)
     module_loc = make_location(root, file_path)
     module_unit = CodeUnit(
         id=module_id,

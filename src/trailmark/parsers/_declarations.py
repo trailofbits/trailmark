@@ -166,7 +166,9 @@ def _callable_base(
 ) -> str | None:
     module = edge.source_id.split(":", 1)[0]
     name = edge.target_id.removeprefix(module + ":")
-    owner = owners.get(edge.source_id)
+    # A bare call in an Objective-C method uses C name lookup. Message
+    # expressions have their own receiver and selector resolution.
+    owner = None if declarations.graph.language == "objc" else owners.get(edge.source_id)
     if declarations.graph.language in {"javascript", "typescript"} and (
         owner not in declarations.graph.nodes
         or declarations.graph.nodes[owner].kind != NodeKind.NAMESPACE

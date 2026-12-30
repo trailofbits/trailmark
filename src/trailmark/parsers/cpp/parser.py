@@ -26,7 +26,13 @@ from trailmark.models.nodes import (
 )
 from trailmark.parsers._binding_index import binding_scope, index_tree, syntax_nodes, units_at
 from trailmark.parsers._bindings import guard_call, scope_syntax
-from trailmark.parsers._c_conditional_guards import collect_guarded_evidence
+from trailmark.parsers._c_conditional_guards import (
+    collect_guarded_evidence,
+    conditional_children,
+    conditional_target,
+    conditional_type_id,
+    conditional_types,
+)
 from trailmark.parsers._c_conditional_recovery import (
     mark_conditional_calls,
     recover_conditional_profiles,
@@ -237,7 +243,11 @@ class CppParser:
             self._parser, source, recovered, path=file_path, language="cpp", expand=expand
         )
         add_module_node(original.root_node, file_path, module_id, graph)
-        with signature_scope(signatures), _operand_scope(recovered.root_node):
+        with (
+            signature_scope(signatures),
+            _operand_scope(recovered.root_node),
+            conditional_types(recovered.root_node, physical),
+        ):
             with callable_scope(graph):
                 _visit_module(recovered.root_node, file_path, module_id, graph)
             mark_recovered_classes(graph, markers)
@@ -391,6 +401,7 @@ def _visit_top_level_node(
         "preproc_ifdef",
         "preproc_else",
         "preproc_elif",
+        "preproc_elifdef",
         "ERROR",
     ):
         for nested in child.children:
@@ -537,7 +548,7 @@ def _extract_class(
         return
     class_name = node_text(name_node)
     owner = _owner(node, module_id, graph)
-    class_id = _owned_id(owner, class_name)
+    class_id = conditional_type_id(node, _owned_id(owner, class_name))
     location = make_location(node, file_path)
     declaration_only = node.child_by_field_name("body") is None
 
@@ -586,11 +597,11 @@ def _process_base_clause(
     for child in clause.children:
         if child.type == "type_identifier":
             base_name = node_text(child)
-            base_id = f"{module_id}:{base_name}"
+            base_id = conditional_target(graph, class_id, base_name, child.start_point.row + 1)
             graph.edges.append(
                 CodeEdge(
                     source_id=class_id,
-                    target_id=base_id,
+                    target_id=base_id or f"{module_id}:{base_name}",
                     kind=EdgeKind.INHERITS,
                     confidence=EdgeConfidence.INFERRED,
                 )
@@ -608,7 +619,7 @@ def _visit_class_body(
     body = node.child_by_field_name("body")
     if body is None:
         return
-    for child in body.children:
+    for child in conditional_children(body):
         if child.type == "function_definition":
             _extract_function(
                 child,
@@ -673,7 +684,7 @@ def _extract_struct(
         return
     struct_name = node_text(name_node)
     owner = _owner(node, module_id, graph)
-    struct_id = _owned_id(owner, struct_name)
+    struct_id = conditional_type_id(node, _owned_id(owner, struct_name))
     location = make_location(node, file_path)
     declaration_only = node.child_by_field_name("body") is None
 
@@ -704,7 +715,7 @@ def _extract_enum(
         return
     enum_name = node_text(name_node)
     owner = _owner(node, module_id, graph)
-    enum_id = _owned_id(owner, enum_name)
+    enum_id = conditional_type_id(node, _owned_id(owner, enum_name))
     location = make_location(node, file_path)
 
     unit = CodeUnit(

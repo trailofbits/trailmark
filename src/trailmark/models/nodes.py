@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING
@@ -13,6 +14,31 @@ if TYPE_CHECKING:
 
 type AttributeValue = str | int | float | bool | None
 type Attribute = tuple[str, AttributeValue]
+
+
+def conditional_guards(attributes: tuple[Attribute, ...]) -> list[dict[str, str | bool]] | None:
+    """Decode well-formed physical guards, tolerating legacy or unknown attributes."""
+    raw = dict(attributes).get("conditional_guards")
+    if not isinstance(raw, str):
+        return None
+    try:
+        guards = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    if (
+        isinstance(guards, list)
+        and guards
+        and all(
+            isinstance(test, dict)
+            and test.keys() == {"expression", "value"}
+            and isinstance(test["expression"], str)
+            and test["expression"].strip()
+            and isinstance(test["value"], bool)
+            for test in guards
+        )
+    ):
+        return guards
+    return None
 
 
 class NodeKind(Enum):

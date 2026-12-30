@@ -273,3 +273,36 @@ def test_diff_source_filters_apply_to_git_worktrees(
     result = json.loads(capsys.readouterr().out)
     assert result["nodes"] == {"added": [], "removed": [], "modified": []}
     assert result["source_coverage"] == {"before": {"python": 1}, "after": {"python": 1}}
+
+
+@pytest.mark.mutation_fast
+def test_cpp_guard_diff_preserves_structural_edges(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    snapshots = []
+    for i, flag in enumerate(("FIRST", "SECOND")):
+        folder = tmp_path / str(i)
+        folder.mkdir()
+        (folder / "app.cpp").write_text(
+            f"class Base {{}};\n#if {flag}\nclass Child : public Base {{}};\n#endif\n"
+        )
+        snapshot = folder / "graph.json"
+        snapshot.write_text(QueryEngine.from_directory(str(folder), "cpp").to_snapshot())
+        snapshots.append(str(snapshot))
+    monkeypatch.setattr(sys, "argv", ["trailmark", "diff", "--json", *snapshots])
+    main()
+    diff = json.loads(capsys.readouterr().out)
+    assert diff["edges"] == diff["call_sites"] == {"added": [], "removed": []}
+    (change,) = diff["nodes"]["modified"]
+    assert change["id"] == r"app\.cpp:Child"
+    assert list(change["changes"]) == ["attributes"]
+    for side, name in (("added", "SECOND"), ("removed", "FIRST")):
+        rows = diff["relationship_guards"][side]
+        assert sorted(row["kind"] for row in rows) == ["contains", "inherits"]
+        base = next(row for row in rows if row["kind"] == "inherits")
+        assert base["source"]["name"] == "Child" and base["target"]["name"] == "Base"
+        assert base["conditional_guards"] == [{"expression": name, "value": True}]
+        assert base["confidence"] == "inferred" and base["occurrence"] == 1
+    monkeypatch.setattr(sys, "argv", ["trailmark", "diff", *snapshots])
+    main()
+    assert "Relationship guards: +2  -2" in capsys.readouterr().out

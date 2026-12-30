@@ -2270,6 +2270,12 @@ def test_cpp_identity_and_preprocessing_contracts() -> None:
         "report the missing graph coverage explicitly",
         "For balanced preprocessor groups",
         "bindings[*].conditional_guards",
+        "A `contains` edge follows the child declaration",
+        "Competing function definitions keep their own bodies",
+        "base or protocol declared earlier in the same arm",
+        "A category adds a protocol adoption under the category's own guard",
+        "A plain C call and an Objective-C message use separate name lookup",
+        "definition visible in the same physical arm",
         '{"expression": "defined(LEFT)", "value": false}',
         '{"expression": "MODE == 2", "value": true}',
         "Snapshot diffs report a changed guard under `call_sites`",
@@ -2279,7 +2285,12 @@ def test_cpp_identity_and_preprocessing_contracts() -> None:
         "calls stay uncertain after directory linking",
     ):
         assert text in guide
+    for guide in ("python-api", "cli", "skills-compatibility"):
+        assert "`relationship_guards`" in _flat(f"docs/{guide}.md")
+    assert "decoded guards and confidence break the tie" in _flat("docs/python-api.md")
     assert "bindings[*].conditional_guards" in _flat("docs/python-api.md")
+    assert "Node and edge records in queries" in _flat("docs/python-api.md")
+    assert "A guarded call can have a `certain` destination" in _flat("docs/graph-model.md")
     assert "preprocessor conditions around C, C++, and Objective-C calls" in _flat("README.md")
 
 
@@ -2529,3 +2540,16 @@ def test_javascript_and_typescript_handler_binding_limits() -> None:
     assert "Multiple return paths and async factories stay unresolved" in patterns
     assert "Both forms retain `export_value` uncertainty" in guide
     assert "`receiver_binding`, `handler_binding` and `wrapper_result` as unresolved" in patterns
+
+
+def test_rust_external_module_limits() -> None:
+    assert "Moving `lib.inner:check` to `inner:check` changes its ID" in _flat("docs/languages.md")
+    assert "Kani alias imported with `use super::gate`" in _flat("docs/parser-coverage.md")
+    guide = _flat("docs/call-resolution.md")
+    assert "Competing layouts or parents, cyclic owners, excluded files" in guide
+    assert "An inline module under `#[cfg(test)]` still has a lexical parent" in guide
+    assert "Each link in a chain of aliases resolves in the block that declares it" in guide
+    assert "without redirecting an earlier import" in guide
+    assert "An import can shadow an outer parameter or local variable" in guide
+    assert "`r#chosen` and `chosen` name the same binding" in guide
+    assert "An unresolved explicit alias cannot select an unrelated same-named function" in guide

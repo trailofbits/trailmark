@@ -288,6 +288,31 @@ after directory merging so later declarations can retract a per-file candidate.
 
 ## Rust limits
 
+Directory parsing follows direct free-function calls through explicit module
+paths and `use` aliases, including `crate`, `self` and `super`. Starting at
+`lib.rs`, `main.rs` or `mod.rs`, a declaration such as `mod service;` can
+select either `service.rs` or `service/mod.rs`. A nested `mod api;` in
+either file looks under `service/`. The selected source must supply one
+unambiguous module. Competing layouts or parents, cyclic owners, excluded
+files, conditional modules and `#[path]` overrides block file discovery.
+An inline module under `#[cfg(test)]` still has a lexical parent. A
+`crate::` import in that body starts at the known crate root even after
+the surrounding module moves to a file.
+
+The nearest visible block import takes precedence over an outer alias.
+Each link in a chain of aliases resolves in the block that declares it.
+A nested block can introduce its own alias without redirecting an earlier
+import. An import can shadow an outer parameter or local variable. A nearer
+closure parameter or a visible local variable in the importing block still
+takes precedence over the import.
+Raw identifiers such as `r#type` retain their source spelling in calls.
+`r#chosen` and `chosen` name the same binding for shadowing.
+An unresolved explicit alias cannot select an unrelated same-named function.
+
+Trailmark does not load Cargo metadata, expand macros, evaluate build options
+or check all Rust visibility rules. Directory lookup does not expand glob
+imports across files or infer receiver types.
+
 Rust code commonly produces many proxies. Common patterns:
 
 | Pattern | Behavior |

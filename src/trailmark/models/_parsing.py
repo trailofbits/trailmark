@@ -104,6 +104,8 @@ class ObjCTypeScope:
     forwards: dict[str, tuple[int, int]] = field(default_factory=dict)
     macros: dict[str, int] = field(default_factory=dict)
     bases: list[CodeEdge] = field(default_factory=list)
+    guarded_owners: set[SourceLocation] = field(default_factory=set)
+    guarded_targets: dict[SourceLocation, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -150,6 +152,7 @@ class ParseState:
     arguments: dict[str, dict[str, ArgumentScope]] = field(default_factory=dict)
     contract_hooks: dict[SourceLocation, list[ContractHook]] = field(default_factory=dict)
     resolved_type_files: set[str] = field(default_factory=set)
+    conditional_type_targets: dict[tuple[str, str], str] = field(default_factory=dict)
     sql_triggers: list[SQLTrigger] = field(default_factory=list)
     sql_functions: dict[SourceLocation, SQLFunction] = field(default_factory=dict)
     call_sites: dict[str, CallSite] = field(default_factory=dict)
@@ -179,6 +182,7 @@ class ParseState:
             self.arguments.setdefault(owner, {}).update(scopes)
         self.contract_hooks.update(other.contract_hooks)
         self.resolved_type_files.update(other.resolved_type_files)
+        self.conditional_type_targets.update(other.conditional_type_targets)
         self.sql_triggers.extend(other.sql_triggers)
         self.sql_functions.update(other.sql_functions)
         self.call_sites.update(other.call_sites)

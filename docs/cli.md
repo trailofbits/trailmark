@@ -192,6 +192,11 @@ including each changed edge's confidence and both snapshots' per-language
 [diff comparison scope](python-api.md#diff-and-export) for the full field list
 and limits. Both sides must inspect source files unless `--allow-empty` is set.
 
+The text report counts changes to relationship guards. Inspect
+`relationship_guards` in JSON for non-call occurrences, `call_sites` for
+calls and modified node attributes for declarations. Changing a guard
+alone leaves the structural edge set intact.
+
 An `error_evidence` change on a modified node can reveal a discarded error
 return, a dropped `await`, or a call that moved outside a handler. Use
 `--json` to inspect the earlier and later evidence.

@@ -41,7 +41,13 @@ from trailmark.models.nodes import (
 )
 from trailmark.parsers._binding_index import binding_scope
 from trailmark.parsers._bindings import guard_call
-from trailmark.parsers._c_conditional_guards import collect_guarded_evidence
+from trailmark.parsers._c_conditional_guards import (
+    collect_guarded_evidence,
+    conditional_children,
+    conditional_type_id,
+    conditional_types,
+    enclosing_arms,
+)
 from trailmark.parsers._c_conditional_recovery import (
     mark_conditional_calls,
     recover_conditional_profiles,
@@ -66,9 +72,10 @@ from trailmark.parsers._common import (
     module_id_from_path,
     node_text,
     parse_directory,
+    planned_root,
     planned_source,
 )
-from trailmark.parsers._declarations import add_type, callable_scope
+from trailmark.parsers._declarations import add_callable, add_type, callable_scope
 from trailmark.parsers._nesting import bounded_nesting
 from trailmark.parsers._walk import walk_owned
 from trailmark.parsers.c._macros import DeclarationMacros
@@ -153,11 +160,10 @@ class ObjCParser:
         )
         if preserve_original:
             add_module_node(original.root_node, file_path, module_id, graph)
-        with signature_scope(signatures):
+        with signature_scope(signatures), conditional_types(tree.root_node, physical):
             with callable_scope(graph):
                 _visit_module(tree.root_node, file_path, module_id, graph, macros)
                 _add_enum_macros(graph, module_id, file_path, source, enum_macros)
-            collect_bases(tree.root_node, module_id, graph)
             if preserve_original:
                 unit = graph.nodes[module_id]
                 graph.nodes[module_id] = replace(
@@ -176,7 +182,12 @@ class ObjCParser:
                 )
             _bind_self_messages(graph)
             bind_ivar_messages(graph)
-            collect_guarded_evidence(tree.root_node, file_path, graph, source=physical)
+            pending = collect_bases(tree.root_node, module_id, graph)
+            collect_guarded_evidence(
+                tree.root_node, file_path, graph, source=physical, pending_bases=pending
+            )
+            if planned_root() is None:
+                link_bases(graph)
         return graph, tree
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
@@ -255,7 +266,14 @@ def _visit_top_level_node(
         _extract_class_implementation(child, file_path, module_id, graph)
     elif child.type == "preproc_include":
         _extract_import(child, module_id, graph)
-    elif child.type in {"preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif", "ERROR"}:
+    elif child.type in {
+        "preproc_if",
+        "preproc_ifdef",
+        "preproc_else",
+        "preproc_elif",
+        "preproc_elifdef",
+        "ERROR",
+    }:
         for nested in child.children:
             _visit_top_level_node(nested, file_path, module_id, graph, macros)
     else:
@@ -310,7 +328,7 @@ def _extract_c_function(
         branches=tuple(branches),
         attributes=function_attributes(node, func_name, wrapper),
     )
-    graph.nodes[func_id] = unit
+    func_id = add_callable(graph, unit)
     add_contains_edge(graph, module_id, func_id)
     _add_blocks(body, file_path, func_id, graph, macro_parameters)
     _add_call_edges(calls, func_id, file_path, graph, macro_parameters)
@@ -340,7 +358,7 @@ def _extract_protocol(node: Node, file_path: str, module_id: str, graph: CodeGra
     name = _first_identifier_text(node)
     if not name:
         return
-    owner = f"{module_id}:{protocol_name(name)}"
+    owner = conditional_type_id(node, f"{module_id}:{protocol_name(name)}")
     if owner not in graph.nodes:
         graph.nodes[owner] = CodeUnit(
             id=owner,
@@ -350,14 +368,7 @@ def _extract_protocol(node: Node, file_path: str, module_id: str, graph: CodeGra
             attributes=(("objc_protocol", True),),
         )
         add_contains_edge(graph, module_id, owner)
-    for child in node.named_children:
-        if child.type == "method_declaration":
-            _extract_method_signature(child, file_path, owner, graph)
-        elif child.type == "qualified_protocol_interface_declaration":
-            optional = first_child_by_type(child, "@optional") is not None
-            for method in child.named_children:
-                if method.type == "method_declaration":
-                    _extract_method_signature(method, file_path, owner, graph, optional=optional)
+    _extract_signatures(node, file_path, owner, graph)
 
 
 def _extract_class_interface(
@@ -370,7 +381,7 @@ def _extract_class_interface(
     class_name = _first_identifier_text(node)
     if not class_name:
         return
-    class_id = f"{module_id}:{class_name}"
+    class_id = conditional_type_id(node, f"{module_id}:{class_name}")
     if class_id not in graph.nodes:
         graph.nodes[class_id] = CodeUnit(
             id=class_id,
@@ -380,9 +391,7 @@ def _extract_class_interface(
         )
         add_contains_edge(graph, module_id, class_id)
 
-    for child in node.children:
-        if child.type == "method_declaration":
-            _extract_method_signature(child, file_path, class_id, graph)
+    _extract_signatures(node, file_path, class_id, graph)
     record_class(node, class_id, graph)
 
 
@@ -396,7 +405,7 @@ def _extract_class_implementation(
     class_name = _first_identifier_text(node)
     if not class_name:
         return
-    class_id = f"{module_id}:{class_name}"
+    class_id = conditional_type_id(node, f"{module_id}:{class_name}")
     if class_id not in graph.nodes:
         graph.nodes[class_id] = CodeUnit(
             id=class_id,
@@ -424,9 +433,29 @@ def _implementation_methods(node: Node) -> Iterator[Node]:
             "preproc_if",
             "preproc_ifdef",
             "preproc_elif",
+            "preproc_elifdef",
             "preproc_else",
         }:
             pending.extend(reversed(child.named_children))
+
+
+def _extract_signatures(node: Node, path: str, owner: str, graph: CodeGraph) -> None:
+    """Keep separate declarations for a selector written in competing arms."""
+    groups: dict[str, dict[int, tuple[Node, str, bool]]] = {}
+    for child in conditional_children(node):
+        qualified = child.type == "qualified_protocol_interface_declaration"
+        optional = qualified and first_child_by_type(child, "@optional") is not None
+        for method in conditional_children(child) if qualified else (child,):
+            if method.type != "method_declaration" or not (selector := _objc_selector(method)):
+                continue
+            base = _method_id(method, owner, selector)
+            arm = next(enclosing_arms(method.start_point.row + 1), 0)
+            groups.setdefault(base, {}).setdefault(arm, (method, selector, optional))
+    for base, arms in groups.items():
+        for method, selector, optional in arms.values():
+            line, col = method.start_point
+            key = base if len(arms) == 1 else f"{base}@{line + 1}_{col}"
+            _extract_method_signature(method, path, owner, graph, key, selector, optional)
 
 
 def _extract_method_signature(
@@ -434,14 +463,11 @@ def _extract_method_signature(
     file_path: str,
     class_id: str,
     graph: CodeGraph,
-    *,
-    optional: bool = False,
+    method_id: str,
+    selector: str,
+    optional: bool,
 ) -> None:
     """Add a method node for an interface or protocol declaration without a body."""
-    selector = _objc_selector(node)
-    if not selector:
-        return
-    method_id = _method_id(node, class_id, selector)
     if method_id in graph.nodes:
         return
     attributes: list[Attribute] = [("objc_method_definition", False)]
@@ -508,9 +534,13 @@ def _extract_method_definition(
             ("objc_definition_count", definition_count + 1),
         ),
     )
-    if method_id not in graph.nodes:
+    signature = previous is not None and not dict(previous.attributes).get("objc_method_definition")
+    if signature:
+        # Keep the existing containment edge when replacing a bodyless signature.
+        del graph.nodes[method_id]
+    method_id = add_callable(graph, unit)
+    if not signature:
         add_contains_edge(graph, class_id, method_id)
-    graph.nodes[method_id] = unit
     _add_blocks(body, file_path, method_id, graph)
     _add_call_edges(calls, method_id, file_path, graph)
 
@@ -735,11 +765,14 @@ def _add_blocks(
 def _bind_self_messages(graph: CodeGraph) -> None:
     owners = {e.target_id: e.source_id for e in graph.edges if e.kind == EdgeKind.CONTAINS}
     methods: dict[tuple[str, str, bool], list[str]] = {}
+    definitions: dict[tuple[str, str, bool], list[str]] = {}
     for unit in graph.nodes.values():
         if unit.kind == NodeKind.METHOD:
-            methods.setdefault((owners.get(unit.id, ""), unit.name, ".+" in unit.id), []).append(
-                unit.id
-            )
+            key = (owners.get(unit.id, ""), unit.name, ".+" in unit.id)
+            index = definitions if dict(unit.attributes).get("objc_method_definition") else methods
+            index.setdefault(key, []).append(unit.id)
+    # Multiple guarded signatures can describe one implementation.
+    methods.update(definitions)
     graph.edges[:] = [_self_message_edge(edge, owners, methods) for edge in graph.edges]
 
 

@@ -222,6 +222,10 @@ single-file parsing. Bash syntax errors warn that the graph may be incomplete.
 
 - Calls to local helper functions, and relative imports such as `use super::*`,
   resolve to declarations in the same file.
+- Directory parsing also follows explicit `mod inner;` declarations to
+  `inner.rs` or `inner/mod.rs`. The parent contains the selected file module.
+  Moving `lib.inner:check` to `inner:check` changes its ID. Qualified calls,
+  explicit aliases and source contracts can still resolve across that boundary.
 - Bare calls search function and module scopes, and respect block scope.
 - Explicit calls to known local types and modules resolve within the file.
   Associated items use paths such as `Type::method`.

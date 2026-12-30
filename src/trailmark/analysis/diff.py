@@ -39,7 +39,7 @@ def compute_diff(before: CodeGraph, after: CodeGraph) -> dict[str, Any]:
           and confidence. A confidence change is a removal and an addition.
         - ``entrypoints``: ``{added, removed, modified}`` entrypoint entries
           with trust/asset before/after.
-        - ``annotations``, ``call_sites``, ``parse_diagnostics``,
+        - ``annotations``, ``call_sites``, ``relationship_guards``, ``parse_diagnostics``,
           ``entrypoint_evidence``: portable semantic multiset changes.
         - ``subgraphs``: membership changes and named-set creation/deletion.
     """
@@ -294,6 +294,7 @@ def _format_evidence(diff: dict[str, Any]) -> str:
         ("edges", "Edges"),
         ("annotations", "Annotations"),
         ("call_sites", "Call sites"),
+        ("relationship_guards", "Relationship guards"),
         ("parse_diagnostics", "Parse diagnostics"),
         ("entrypoint_evidence", "Entrypoint evidence"),
     )
