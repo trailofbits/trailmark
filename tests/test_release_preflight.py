@@ -61,6 +61,16 @@ def test_wheel_mismatch_rejected(project: Path) -> None:
         check_release(project, "v0.7.0", _wheel(project, "0.6.0"))
 
 
+def test_unreleased_notes_can_precede_a_dated_release(project: Path) -> None:
+    changelog = project / "CHANGELOG.md"
+    changelog.write_text("## Unreleased\n\n" + changelog.read_text())
+    assert check_release(project, "v0.7.0") == "0.7.0"
+
+    changelog.write_text("## Unreleased\n\n## 0.6.0 (2026-10-01)\n")
+    with pytest.raises(ValueError, match="dated release"):
+        check_release(project, "v0.7.0")
+
+
 def test_missing_changelog_rejected(project: Path) -> None:
     (project / "CHANGELOG.md").write_text("## 0.6.0\n")
     with pytest.raises(ValueError, match="changelog"):

@@ -1198,6 +1198,15 @@ def test_every_cli_option_is_documented() -> None:
                 )
 
 
+def test_analyze_synopsis_covers_output_modes() -> None:
+    synopsis = _code_block_after("docs/cli.md", "## `trailmark analyze`", "bash")
+    analyze = _subparsers(build_parser())["analyze"]
+    (output,) = analyze._mutually_exclusive_groups  # noqa: SLF001
+    modes = {option.option_strings[0] for option in output._group_actions}  # noqa: SLF001
+    assert modes <= set(re.findall(r"--[a-z-]+", synopsis))
+    assert "--error-trace NAME [--max-depth N] [--max-paths N]" in _flatten(synopsis)
+
+
 def test_analyze_defaults_match_docs() -> None:
     analyze = _subparsers(build_parser())["analyze"]
     assert _find_option(analyze, "--language").default == "python"
@@ -1275,6 +1284,7 @@ def test_exception_evidence_contract_is_documented() -> None:
     assert "`error_trace(name)`" in _flat("README.md")
     assert "error_trace(name, *, max_depth=8, max_paths=100)" in _flat("docs/python-api.md")
     assert "--error-trace NAME" in _flat("docs/cli.md")
+    assert 'hasattr(engine, "error_trace")' in _flat("docs/skills-compatibility.md")
     assert "CodeGraph.error_evidence" in guide
     assert "Compare failure evidence with `trailmark diff`" in _flat("README.md")
     assert "An `error_evidence` change on a modified node" in _flat("docs/cli.md")
@@ -1543,6 +1553,33 @@ def test_unresolved_confidence_varies_by_frontend(
     guide = _flat("docs/graph-model.md")
     assert "In the [Python example](#example)" in guide
     assert "Confidence varies by frontend" in guide
+
+
+def test_readme_quick_start_uses_released_queries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The install command selects a release, even while the guides track main."""
+    example = _code_block_after("README.md", "## Quick start", "python")
+    notes = _raw("docs/python-api.md").split("### Version notes", 1)[1].split("\n## ", 1)[0]
+    for method in (
+        "call_metrics",
+        "recursive_groups",
+        "module_cycles",
+        "call_structure",
+        "error_trace",
+    ):
+        assert f"`{method}`" in notes
+    for row in notes.splitlines():
+        if row.startswith("| Unreleased |"):
+            for method in re.findall(r"`(\w+)`", row):
+                if hasattr(QueryEngine, method):
+                    monkeypatch.delattr(QueryEngine, method)
+
+    project = tmp_path / "path/to/project"
+    project.mkdir(parents=True)
+    (project / "client.py").write_text("def verify_signature(): pass\n")
+    monkeypatch.chdir(tmp_path)
+    exec(compile(example, "readme-quick-start", "exec"), {})  # noqa: S102
 
 
 @pytest.mark.mutation_fast

@@ -73,6 +73,11 @@ Selected dependency roots and effective exclusions are exposed by
   complexity, direct caller and callee counts, recursive groups and module
   cycles. It excludes uncertain edges, including deferred owner-to-body calls.
   Compare reports built with the same version, roots and parser selection.
+- Check `hasattr(engine, "error_trace")` before
+  [tracing failures](exceptions.md#tracing-errors-through-callers).
+  Inspect `gaps` and `truncated` before interpreting an empty path list.
+  A plugin or an older snapshot can lack failure evidence even when the
+  installed engine supports the query.
 
 ## Constraint annotations (v0.10.0)
 
@@ -149,7 +154,7 @@ update gates only after those tests pass.
 The publishing workflow runs `tests/release_preflight.py` before building and
 again against the built wheel and sdist. The release tag, pyproject version,
 runtime version, dated changelog heading, wheel metadata and root sdist `PKG-INFO`
-must agree. Publishing rejects an `(unreleased)` heading; ordinary test runs can
-retain it. This does not publish or tag anything during ordinary development.
+must agree. An `## Unreleased` section can coexist with dated entries.
+Only a dated entry for the intended version satisfies preflight.
 See [Preparing a release](../CONTRIBUTING.md#preparing-a-release) for the
 maintainer's build and validation steps.

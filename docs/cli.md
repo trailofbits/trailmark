@@ -54,7 +54,9 @@ supplied, 2 for invalid input, strict source diagnostics or a bad snapshot, and
 ## `trailmark analyze`
 
 ```bash
-trailmark analyze [--language LANG] [--allow-empty] [--no-progress] [--preanalysis] [--json] [--summary | --complexity N | --call-structure | --resolution | --snapshot] PATH
+trailmark analyze [--language LANG] [--allow-empty] [--no-progress] [--preanalysis]
+    [--json] [--summary | --complexity N | --call-structure | --resolution |
+    --error-trace NAME [--max-depth N] [--max-paths N] | --snapshot] PATH
 ```
 
 Parses `PATH` and prints the graph. `--summary`, `--complexity`, `--call-structure`,
@@ -379,6 +381,10 @@ trailmark --version     # or -V
 Prints `trailmark X.Y.Z`.
 
 ## Version notes
+
+**Unreleased.** `trailmark analyze` adds `--call-structure` and
+`--error-trace NAME`. Only the trace accepts `--max-depth` and `--max-paths`.
+Check `trailmark analyze --help` for the options in your installation.
 
 `trailmark diagram` was added in 0.4.0, and `trailmark analyze --resolution` in
 0.7.0. Entrypoint `--evidence` and `--candidates`, along with source-selection

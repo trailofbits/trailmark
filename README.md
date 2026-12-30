@@ -72,7 +72,6 @@ from trailmark.query.api import QueryEngine
 engine = QueryEngine.from_directory("path/to/project", language="auto")
 print(engine.callers_of("verify_signature"))
 print(engine.entrypoint_paths_to("verify_signature"))
-print(engine.module_cycles())
 ```
 
 ## Features
