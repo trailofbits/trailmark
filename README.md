@@ -72,7 +72,6 @@ from trailmark.query.api import QueryEngine
 engine = QueryEngine.from_directory("path/to/project", language="auto")
 print(engine.callers_of("verify_signature"))
 print(engine.entrypoint_paths_to("verify_signature"))
-print(engine.module_cycles())
 ```
 
 ## Features
@@ -166,6 +165,7 @@ before relying on a missing path.
 [CLI reference](https://github.com/trailofbits/trailmark/blob/main/docs/cli.md)
 · [Python API](https://github.com/trailofbits/trailmark/blob/main/docs/python-api.md)
 · [Graph model](https://github.com/trailofbits/trailmark/blob/main/docs/graph-model.md)
+· [All guides](https://github.com/trailofbits/trailmark/blob/main/docs/README.md)
 
 ## Agent skills
 

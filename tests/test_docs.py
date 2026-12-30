@@ -22,6 +22,7 @@ import json
 import re
 import tomllib
 from enum import Enum
+from fractions import Fraction
 from functools import cache
 from pathlib import Path
 from typing import cast
@@ -95,11 +96,14 @@ def pyproject_data() -> dict[str, object]:
 # ── Pinned contracts ──────────────────────────────────────────────────
 
 PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
-    ("CONTRIBUTING.md", "publication workflow uses the same staging action"),
-    ("CONTRIBUTING.md", "Only the first mutation baseline on a push to main writes this cache"),
-    ("CONTRIBUTING.md", "Package and release builds generate their own sources"),
+    ("docs/ci-and-release.md", "publication workflow uses the same staging action"),
     (
-        "CONTRIBUTING.md",
+        "docs/ci-and-release.md",
+        "Only the first mutation baseline on a push to main writes this cache",
+    ),
+    ("docs/ci-and-release.md", "Package and release builds generate their own sources"),
+    (
+        "docs/mutation-testing.md",
         "retaining every test as fallback and validating each complete neutral order",
     ),
     ("README.md", "Inspect explicit preconditions and postconditions with source spans"),
@@ -412,7 +416,10 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/languages.md", "diagnosed once per opaque boundary"),
     ("docs/entrypoints.md", "except declarations explicitly marked non-executable"),
     ("docs/entrypoints.md", "can receive a `List<String>`, even when that parameter is optional"),
-    ("CONTRIBUTING.md", "supplies unstripped symbols only after every executable byte matches"),
+    (
+        "tests/fixtures/binary/README.md",
+        "supplies unstripped symbols only after every executable byte matches",
+    ),
     (
         "docs/binaries.md",
         "Each unambiguous folded alias can add its own inferred source correspondence",
@@ -634,7 +641,7 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/languages.md", "The outer call stays indirect"),
     ("docs/languages.md", "skips cast disambiguation in recovered function bodies"),
     ("docs/languages.md", "disambiguate a parenthesized cast from an indirect call"),
-    ("CONTRIBUTING.md", "tests/release_preflight.py --tag vX.Y.Z --dist dist/release"),
+    ("docs/ci-and-release.md", "tests/release_preflight.py --tag vX.Y.Z --dist dist/release"),
     ("CONTRIBUTING.md", "CI tests Python 3.12 through 3.15."),
     ("docs/installation.md", "CI tests Python 3.12 through 3.15."),
     ("docs/installation.md", "`tree-sitter-language-pack` 1.25.2 or newer, below 2.3"),
@@ -669,15 +676,15 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/installation.md", "compiled source contents, Python ABI"),
     ("docs/installation.md", "Tree-sitter CLI 0.27.3"),
     ("docs/installation.md", "run `npm ci` with npm install scripts enabled"),
-    ("CONTRIBUTING.md", "retries failed downloads at most three times"),
-    ("CONTRIBUTING.md", "Parser loading during tests uses these verified local assets"),
-    ("CONTRIBUTING.md", "installed language-pack version before loading parsers"),
+    ("docs/ci-and-release.md", "up to three attempts per download"),
+    ("docs/ci-and-release.md", "Tests load parsers from these verified local assets"),
+    ("docs/ci-and-release.md", "installed language-pack version before loading parsers"),
     ("docs/installation.md", "generated parser and headers are gitignored"),
     ("docs/installation.md", "The build hook pins each generated grammar's ABI"),
     ("docs/installation.md", "installing published packages needs neither"),
     # Mutation testing
     ("CONTRIBUTING.md", "tests.benchmark_analysis /path/to/corpus --language python --repeat 7"),
-    ("CONTRIBUTING.md", "complete graph output with `graph_sha256`"),
+    ("CONTRIBUTING.md", "`graph_sha256` fingerprints of the complete graph output"),
     ("docs/cli.md", "`--source-root`, `--include`, and `--exclude` options, were added in 0.7.1."),
     (
         "docs/python-api.md",
@@ -693,83 +700,116 @@ PINNED_CONTRACTS: tuple[tuple[str, str], ...] = (
     ("docs/cli.md", "This command has been available since 0.8.0"),
     ("docs/binaries.md", "been available since 0.8.0"),
     ("CONTRIBUTING.md", "tests.run_mutations --reviewed --workers=4"),
-    ("CONTRIBUTING.md", "tests.run_mutations --workers=4"),
+    ("docs/mutation-testing.md", "tests.run_mutations --workers=4"),
     ("CONTRIBUTING.md", "tests.mutation_gate"),
-    ("CONTRIBUTING.md", "Confirmed execution outcomes are streamed to"),
-    ("CONTRIBUTING.md", "confirmed kills by all assigned mutants"),
-    ("CONTRIBUTING.md", "a drop of at most one percentage point"),
-    ("CONTRIBUTING.md", "At most 0.1% of all mutants may time out"),
-    ("CONTRIBUTING.md", "tests.mutation_campaign coverage/outcomes --shards=32 --scope=reviewed"),
-    ("CONTRIBUTING.md", "including outside the reviewed scope"),
+    ("docs/mutation-testing.md", "`coverage/gremlins/progress.jsonl` for confirmed outcomes"),
+    ("docs/mutation-testing.md", "confirmed kills by all assigned mutants"),
+    ("docs/mutation-testing.md", "a drop of at most one percentage point"),
+    ("docs/mutation-testing.md", "At most 0.1% of all mutants may time out"),
+    (
+        "docs/mutation-testing.md",
+        "tests.mutation_campaign coverage/outcomes --shards=32 --scope=reviewed",
+    ),
+    ("docs/mutation-testing.md", "including outside the reviewed scope"),
     (
         "docs/entrypoints.md",
         "PHP `namespace\\` prefixes resolve first-class function and method references",
     ),
-    ("CONTRIBUTING.md", "pushes to main"),
-    ("CONTRIBUTING.md", "manual trigger"),
-    ("CONTRIBUTING.md", "component unit tests run first"),
-    ("CONTRIBUTING.md", "Snapshot and binary model mutants start with `test_snapshots.py`"),
+    (
+        "docs/mutation-testing.md",
+        "pushes to main and the workflow's manual trigger cover the whole repository",
+    ),
+    ("docs/mutation-testing.md", "on `v*` release tags and on manual dispatch"),
+    ("docs/mutation-testing.md", "component unit tests run first"),
+    (
+        "docs/mutation-testing.md",
+        "Snapshot and binary model mutants start with `test_snapshots.py`",
+    ),
     ("docs/python-api.md", "newline characters in POSIX filenames"),
     ("docs/python-api.md", "directories, including consecutive globstar segments"),
     ("docs/python-api.md", "Binary, proxy, and synthetic nodes may retain the line range `(0, 0)`"),
-    ("CONTRIBUTING.md", "Shared-helper mutants retain tests from"),
-    ("CONTRIBUTING.md", "`--workers=4` already enables parallel"),
-    ("CONTRIBUTING.md", "TRAILMARK_MUTATION_PRECOMPILE=1"),
-    ("CONTRIBUTING.md", "The job discards compiled code with its private temporary directory"),
-    ("CONTRIBUTING.md", "time before the first test across successful neutral checks"),
-    ("CONTRIBUTING.md", "Each mutant and neutral verification subprocess gets a private pytest"),
-    ("CONTRIBUTING.md", "CI runs 32 mutation shards concurrently"),
-    ("CONTRIBUTING.md", "New pushes supersede earlier mutation runs"),
-    ("CONTRIBUTING.md", "Download shared baseline receipts from the baseline artifact"),
     (
-        "CONTRIBUTING.md",
+        "docs/mutation-testing.md",
+        "Shared-helper mutants retain tests from every language that covers the line",
+    ),
+    ("docs/mutation-testing.md", "`--workers=4` already enables parallel execution"),
+    ("docs/mutation-testing.md", "`TRAILMARK_MUTATION_PRECOMPILE=1` for coverage runs"),
+    (
+        "docs/mutation-testing.md",
+        "The job discards compiled code with its private temporary directory",
+    ),
+    ("docs/mutation-testing.md", "time before the first test across successful neutral checks"),
+    (
+        "docs/mutation-testing.md",
+        "Each mutant and neutral verification subprocess gets a private pytest",
+    ),
+    ("docs/mutation-testing.md", "CI runs 32 mutation shards concurrently with four workers each"),
+    (
+        "docs/mutation-testing.md",
+        "New pushes supersede earlier mutation runs on the same PR or main",
+    ),
+    ("docs/mutation-testing.md", "Download shared baseline receipts from the baseline artifact"),
+    (
+        "docs/mutation-testing.md",
         "`TRAILMARK_REQUIRE_BINARY_TOOLS=1` so missing native-image dependencies fail",
     ),
-    ("CONTRIBUTING.md", "--shard=INDEX/TOTAL"),
-    ("CONTRIBUTING.md", "mutants with identical ordered test lists"),
-    ("CONTRIBUTING.md", "--plan-shards=32"),
+    ("docs/mutation-testing.md", "--shard=INDEX/TOTAL"),
+    ("docs/mutation-testing.md", "mutants with identical ordered test lists"),
+    ("docs/mutation-testing.md", "--plan-shards=32"),
     (
-        "CONTRIBUTING.md",
+        "docs/mutation-testing.md",
         "Without a planned baseline the runner deals each file's mutants round-robin",
     ),
-    ("CONTRIBUTING.md", "tests.mutation_gate --shard=1/32"),
-    ("CONTRIBUTING.md", "all 32 mutation shards to pass"),
-    ("CONTRIBUTING.md", "without replaying"),
-    ("CONTRIBUTING.md", "Coverage-driven"),
-    ("CONTRIBUTING.md", "--test-selection=full"),
-    ("CONTRIBUTING.md", "--baseline-shard=1/1"),
-    ("CONTRIBUTING.md", "shared fixture setup and teardown attributed to every consumer"),
-    ("CONTRIBUTING.md", "gate verifies each reported test selection against the saved plan"),
-    ("CONTRIBUTING.md", "--baseline-shard=INDEX/TOTAL"),
-    ("CONTRIBUTING.md", "Full component audits use eight baseline partitions"),
-    ("CONTRIBUTING.md", "the pools share a ceiling of 32 runners"),
-    ("CONTRIBUTING.md", "--baselines=PATH"),
-    ("CONTRIBUTING.md", "with neutral instrumentation and per-test coverage"),
-    ("CONTRIBUTING.md", "neutral failure-prefix"),
-    ("CONTRIBUTING.md", "same selected tests"),
-    ("CONTRIBUTING.md", "longest prefix also validates its shorter failure prefixes"),
-    ("CONTRIBUTING.md", "git -C ROOT rev-parse HEAD"),
-    ("CONTRIBUTING.md", "Missing, stale, or incomplete receipts fail the run"),
-    ("CONTRIBUTING.md", "Runner and dependency changes do not expand pull-request mutation scope"),
-    ("CONTRIBUTING.md", "on `v*` release tags"),
-    ("CONTRIBUTING.md", "each dependent mutant counts as a timeout"),
-    ("CONTRIBUTING.md", "A candidate timeout on a reference kill counts as a lost kill"),
-    ("CONTRIBUTING.md", "pins pytest-gremlins 1.14.3"),
-    ("CONTRIBUTING.md", "Harness failures and unrelated internal errors remain errors"),
-    ("CONTRIBUTING.md", "pytest timeout markers, or test subprocess deadlines"),
-    ("CONTRIBUTING.md", "--test-group=fast"),
-    ("CONTRIBUTING.md", "tests.compare_mutations coverage/reference coverage/fast"),
-    ("CONTRIBUTING.md", "tests.benchmark_mutations --workers=4 --repeat=3"),
-    ("CONTRIBUTING.md", "Mutation campaigns use the fast pool by default"),
-    ("CONTRIBUTING.md", "--allow-coverage-reference"),
-    ("CONTRIBUTING.md", "--max-lost-kill-percent=0"),
-    ("CONTRIBUTING.md", "up to 1% of the full reference's kills"),
-    ("CONTRIBUTING.md", "Extra candidate kills do not offset lost kills"),
-    ("CONTRIBUTING.md", "including dataclass fields and function defaults"),
-    ("CONTRIBUTING.md", "work counters use Python's monitoring API alongside coverage"),
-    ("CONTRIBUTING.md", "Standard native tool names are discovered on `PATH`"),
-    ("CONTRIBUTING.md", "weekly on Monday at 06:00 UTC"),
-    ("CONTRIBUTING.md", "Pull requests run one mutation campaign, using the fast pool"),
+    ("docs/mutation-testing.md", "tests.mutation_gate --shard=1/32"),
+    ("docs/mutation-testing.md", "all 32 mutation shards to pass validation"),
+    ("docs/mutation-testing.md", "Shards reuse that baseline without replaying the clean suite"),
+    ("docs/mutation-testing.md", "The runner selects tests that executed the line"),
+    ("docs/mutation-testing.md", "--test-group=full --test-selection=full --test-order=component"),
+    ("docs/mutation-testing.md", "--baseline-shard=1/1"),
+    ("docs/mutation-testing.md", "attributes shared fixture setup and teardown to every consumer"),
+    (
+        "docs/mutation-testing.md",
+        "gate verifies each reported test selection against the saved plan",
+    ),
+    ("docs/mutation-testing.md", "--baseline-shard=INDEX/TOTAL"),
+    ("docs/mutation-testing.md", "Full component audits use eight baseline partitions"),
+    ("docs/mutation-testing.md", "the pools share a ceiling of 32 runners"),
+    ("docs/mutation-testing.md", "supply their directory with `--baselines=PATH`"),
+    ("docs/mutation-testing.md", "with neutral instrumentation and per-test coverage"),
+    ("docs/mutation-testing.md", "neutral failure-prefix"),
+    ("docs/mutation-testing.md", "collects the same selected tests, runs through the failing test"),
+    ("docs/mutation-testing.md", "longest prefix also validates its shorter failure prefixes"),
+    ("docs/mutation-testing.md", "git -C ROOT rev-parse HEAD"),
+    ("docs/mutation-testing.md", "Missing, stale or incomplete receipts fail the run"),
+    (
+        "docs/mutation-testing.md",
+        "Runner and dependency changes do not expand pull-request mutation scope",
+    ),
+    ("docs/mutation-testing.md", "weekly on Monday at 06:00 UTC, on `v*` release tags"),
+    ("docs/mutation-testing.md", "each dependent mutant counts as a timeout"),
+    ("docs/mutation-testing.md", "A candidate timeout on a reference kill counts as a lost kill"),
+    ("docs/mutation-testing.md", "pins pytest-gremlins 1.14.3"),
+    ("docs/mutation-testing.md", "Harness failures and unrelated internal errors remain errors"),
+    (
+        "docs/mutation-testing.md",
+        "Avoid elapsed-time assertions, pytest timeout markers and test subprocess deadlines",
+    ),
+    ("docs/mutation-testing.md", "the fast pool by default (`--test-group=fast`)"),
+    ("docs/mutation-testing.md", "tests.compare_mutations coverage/reference coverage/fast"),
+    ("docs/mutation-testing.md", "tests.benchmark_mutations --workers=4 --repeat=3"),
+    ("docs/mutation-testing.md", "Mutation campaigns use the fast pool by default"),
+    (
+        "docs/mutation-testing.md",
+        "tests.compare_mutations coverage/full coverage/fast --allow-coverage-reference",
+    ),
+    ("docs/mutation-testing.md", "--max-lost-kill-percent=0"),
+    ("docs/mutation-testing.md", "up to 1% of the full reference's kills"),
+    ("docs/mutation-testing.md", "Extra candidate kills do not offset lost kills"),
+    ("docs/mutation-testing.md", "including dataclass fields and function defaults"),
+    ("docs/mutation-testing.md", "work counters use Python's monitoring API alongside coverage"),
+    ("docs/mutation-testing.md", "fingerprints native tools on `PATH` and at configured paths"),
+    ("docs/mutation-testing.md", "`mutation-audit.yml` runs weekly on Monday at 06:00 UTC"),
+    ("docs/mutation-testing.md", "Pull requests run one mutation campaign, using the fast pool"),
     # CLI output streams
     ("docs/python-api.md", "| 0.10.0 | Source call sites"),
     ("docs/skills-compatibility.md", "## Constraint annotations (v0.10.0)"),
@@ -1119,6 +1159,21 @@ def test_sdist_ships_docs(pyproject_data: dict[str, object]) -> None:
     assert "docs" not in included
 
 
+def test_mutation_score_table_matches_campaign_gate() -> None:
+    from tests.mutation_campaign import MAX_DROP, MAX_TIMEOUT_RATE, REFERENCE
+
+    guide = _raw("docs/mutation-testing.md")
+    for label, scope in (("Reviewed files", "reviewed"), ("Repository", "repository")):
+        row = next(line for line in guide.splitlines() if line.startswith(f"| {label} |"))
+        _, _, _, counts, minimum, _ = row.split("|")
+        kills, total = counts.replace(",", "").split("/")
+        assert Fraction(int(kills), int(total)) == REFERENCE[scope]
+        assert minimum.strip() == f"{float(REFERENCE[scope] - MAX_DROP):.3%}"
+    assert f"At most {float(MAX_TIMEOUT_RATE):.1%} of all mutants may time out" in _flat(
+        "docs/mutation-testing.md"
+    )
+
+
 # ── CLI ────────────────────────────────────────────────────────────────
 
 
@@ -1198,6 +1253,15 @@ def test_every_cli_option_is_documented() -> None:
                 )
 
 
+def test_analyze_synopsis_covers_output_modes() -> None:
+    synopsis = _code_block_after("docs/cli.md", "## `trailmark analyze`", "bash")
+    analyze = _subparsers(build_parser())["analyze"]
+    (output,) = analyze._mutually_exclusive_groups  # noqa: SLF001
+    modes = {option.option_strings[0] for option in output._group_actions}  # noqa: SLF001
+    assert modes <= set(re.findall(r"--[a-z-]+", synopsis))
+    assert "--error-trace NAME [--max-depth N] [--max-paths N]" in _flatten(synopsis)
+
+
 def test_analyze_defaults_match_docs() -> None:
     analyze = _subparsers(build_parser())["analyze"]
     assert _find_option(analyze, "--language").default == "python"
@@ -1275,6 +1339,7 @@ def test_exception_evidence_contract_is_documented() -> None:
     assert "`error_trace(name)`" in _flat("README.md")
     assert "error_trace(name, *, max_depth=8, max_paths=100)" in _flat("docs/python-api.md")
     assert "--error-trace NAME" in _flat("docs/cli.md")
+    assert 'hasattr(engine, "error_trace")' in _flat("docs/skills-compatibility.md")
     assert "CodeGraph.error_evidence" in guide
     assert "Compare failure evidence with `trailmark diff`" in _flat("README.md")
     assert "An `error_evidence` change on a modified node" in _flat("docs/cli.md")
@@ -1545,6 +1610,33 @@ def test_unresolved_confidence_varies_by_frontend(
     assert "Confidence varies by frontend" in guide
 
 
+def test_readme_quick_start_uses_released_queries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The install command selects a release, even while the guides track main."""
+    example = _code_block_after("README.md", "## Quick start", "python")
+    notes = _raw("docs/python-api.md").split("### Version notes", 1)[1].split("\n## ", 1)[0]
+    for method in (
+        "call_metrics",
+        "recursive_groups",
+        "module_cycles",
+        "call_structure",
+        "error_trace",
+    ):
+        assert f"`{method}`" in notes
+    for row in notes.splitlines():
+        if row.startswith("| Unreleased |"):
+            for method in re.findall(r"`(\w+)`", row):
+                if hasattr(QueryEngine, method):
+                    monkeypatch.delattr(QueryEngine, method)
+
+    project = tmp_path / "path/to/project"
+    project.mkdir(parents=True)
+    (project / "client.py").write_text("def verify_signature(): pass\n")
+    monkeypatch.chdir(tmp_path)
+    exec(compile(example, "readme-quick-start", "exec"), {})  # noqa: S102
+
+
 @pytest.mark.mutation_fast
 def test_documented_example_graph(tmp_path: Path) -> None:
     """The README and guide diagrams match the guide's executable example."""
@@ -1702,8 +1794,43 @@ def _link_target(relative: str, url: str) -> tuple[str, str] | None:
     return target.relative_to(REPO_ROOT).as_posix(), anchor
 
 
-@pytest.mark.parametrize("relative", LINKED_FILES)
+def test_docs_index_links_to_every_public_guide() -> None:
+    index = "docs/README.md"
+    links = {
+        target[0]
+        for url in _LINK.findall(_prose(index))
+        if (target := _link_target(index, url)) is not None
+    }
+    assert {name for name in LINKED_FILES if name.startswith("docs/")} - {index} <= links
+
+
+def test_documentation_links_lead_to_index(pyproject_data: dict[str, object]) -> None:
+    project = cast("dict[str, object]", pyproject_data["project"])
+    urls = cast("dict[str, str]", project["urls"])
+    index = "docs/README.md"
+    assert urls["Documentation"] == REPO_URL_PREFIX + index
+    assert urls["Documentation"] in _LINK.findall(_prose("README.md"))
+    assert index in _LINK.findall(_prose("CONTRIBUTING.md"))
+
+
+@pytest.mark.parametrize(
+    "relative",
+    (*LINKED_FILES, "tests/fixtures/binary/README.md", "tests/fixtures/entrypoints/README.md"),
+)
 def test_internal_links_resolve(relative: str) -> None:
+    _check_internal_links(relative)
+
+
+@pytest.mark.skipif((REPO_ROOT / "PKG-INFO").is_file(), reason="AGENTS.md is checkout-only")
+def test_agent_guide_links_to_preprocessing_limits() -> None:
+    _check_internal_links("AGENTS.md")
+    assert (
+        "[preprocessing limitations and agent workarounds]"
+        "(docs/parser-coverage.md#c-family-preprocessing-limitations)" in _flat("AGENTS.md")
+    )
+
+
+def _check_internal_links(relative: str) -> None:
     for url in _LINK.findall(_prose(relative)):
         resolved = _link_target(relative, url)
         if resolved is None:
@@ -2152,9 +2279,6 @@ def test_cpp_identity_and_preprocessing_contracts() -> None:
         "calls stay uncertain after directory linking",
     ):
         assert text in guide
-    assert (
-        "preprocessing limitations and agent workarounds" in (REPO_ROOT / "AGENTS.md").read_text()
-    )
     assert "bindings[*].conditional_guards" in _flat("docs/python-api.md")
     assert "preprocessor conditions around C, C++, and Objective-C calls" in _flat("README.md")
 

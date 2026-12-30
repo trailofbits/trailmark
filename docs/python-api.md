@@ -687,8 +687,9 @@ unknown members.
 
 ### Version notes
 
-Methods not listed here have been available since 0.2.2. Clients that must work
-with older releases can check `trailmark.__version__` or probe with `hasattr()`.
+Development builds can share a version number with the previous release.
+To support both, check for the method you need. For example, use
+`hasattr(engine, "error_trace")` before requesting a failure trace.
 
 | Since | Added |
 | --- | --- |
@@ -700,6 +701,7 @@ with older releases can check `trailmark.__version__` or probe with `hasattr()`.
 | 0.9.0 | `edge_kinds` on `reachable_from`, `ancestors_of`, and `paths_between` |
 | 0.9.1 | Reloadable `to_snapshot()` and `from_snapshot()` on `CodeGraph`, `GraphStore`, and `QueryEngine` |
 | 0.10.0 | Source call sites, constraint annotations and summaries, entailment, preconditions, wrapper forwarding, caller inventories, and portable claim import/export; evidence-aware diffs and snapshot format 2 |
+| Unreleased | [Call structure](#call-structure) with `call_metrics`, `recursive_groups`, `module_cycles` and `call_structure`, plus [failure tracing](exceptions.md#tracing-errors-through-callers) with `error_trace` |
 
 ## Source analysis diagnostics
 

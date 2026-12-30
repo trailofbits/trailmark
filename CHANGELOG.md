@@ -1,5 +1,65 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- [Trace failures through callers](docs/exceptions.md#tracing-errors-through-callers)
+  with `trailmark analyze --error-trace NAME PATH` or `engine.error_trace(name)`.
+  All 47 built-in frontends report the evidence they can establish. Check
+  `gaps` and `truncated` when a trace ends early. Binary traces can show
+  calls to named routines such as `abort` but cannot recover stack unwinding.
+- [Find recursive groups and module cycles](docs/python-api.md#call-structure)
+  with `trailmark analyze --call-structure PATH`. Inspect complexity alongside
+  caller and callee counts. Each resolved caller–callee pair counts once.
+- Inspect [source contracts](docs/python-api.md#source-contracts) with their
+  original text, location and, where available, scope and guards. Query
+  unresolved contract candidates separately. To check a predicate against
+  callers, add a typed policy explicitly.
+- Inspect the [preprocessor conditions](docs/parser-coverage.md#c-family-preprocessing-limitations)
+  around C, C++ and Objective-C calls. Trailmark records the conditions
+  without evaluating the build configuration.
+
+### Changed
+
+- [Call resolution](docs/parser-coverage.md#callable-ownership-and-binding)
+  now follows more cross-file imports, including relative default imports in
+  JavaScript and TypeScript and `use function` aliases in PHP. Ambiguous calls
+  can still point to proxies.
+- [Graph diffs](docs/cli.md#trailmark-diff) show changes in parameter bindings
+  and failure handling. For example, a diff can show that a call moved outside
+  a handler even when its target stayed the same.
+- [Entrypoint detection](docs/entrypoints.md) recognizes more framework and
+  startup conventions, including inherited ASP.NET Core actions and aliased
+  Symfony routes. Imports, visibility and shadowing can change which handlers
+  qualify.
+- [Constraint summaries](docs/constraints.md) require stronger evidence when
+  Python decorators can reorder arguments or Go declarations shadow built-in
+  types.
+
+### Fixed
+
+- Parse Swift extensions in separate files without losing call sites or
+  crashing when overloads share a source position.
+- Keep calls with the correct Go initializer, resolve Rust types in their
+  nearest scope and exclude calls in unevaluated C++ operands from call graphs
+  and failure traces.
+- Parse Java records with a zero-argument `equals()` accessor and recognize
+  direct C# exception bases in `System` when matching handlers.
+- Track comma-separated table sources in quoted PostgreSQL routines and
+  respect common table expressions that shadow table names.
+
+### Upgrade notes
+
+- Rebuild both sides of a comparison with the same Trailmark build. Check
+  stored [node IDs](docs/graph-model.md#node-ids) when declarations share a name.
+  Repeated Go `init` functions in one file now have distinct source positions
+  in their IDs.
+- Trailmark supports `tree-sitter-language-pack>=1.25.2,<2.3`. For
+  [offline installs](docs/installation.md#grammars), copy a cache that matches
+  the installed version. Trailmark uses `tree-sitter-rust` if it cannot load
+  the bundled Rust grammar.
+
 ## 0.10.0 (2026-12-07)
 
 ### Added

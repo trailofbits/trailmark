@@ -2,7 +2,9 @@
 
 These tiny freestanding images are inspected statically and never executed.
 They contain only the adjacent Apache-2.0 source, compiler metadata, and linker
-bookkeeping. `manifest.json` records SHA-256 hashes and the compiler version.
+bookkeeping. `manifest.json` records the compiler version and the SHA-256
+digest of every fixture file, including this README. If you edit only this
+guide, update its entry using `shasum -a 256 tests/fixtures/binary/README.md`.
 
 Rebuild from the repository root with LLVM/LLD (the checked-in set uses
 Homebrew LLVM 23.1.4 and LLD 23.1.4):
@@ -46,3 +48,24 @@ tests can opt into the same requirement with `TRAILMARK_REQUIRE_BINARY_TOOLS=1`.
 Debug and SDK-version directives are removed so LLVM can reproducibly assemble
 the snapshot without requiring GCC or a macOS SDK. `macho-cold.dylib` retains
 both hot and `.cold` entries; their connecting branch is not a tail call.
+
+## Running native checks
+
+Use the [native test command](../../../CONTRIBUTING.md#running-checks) from the
+repository root. Set `TRAILMARK_LLVM_OBJDUMP`, `TRAILMARK_LLVM_SYMBOLIZER`,
+`TRAILMARK_GNU_OBJDUMP` and `TRAILMARK_GNU_SYMBOLIZER` to select specific
+executables. For LLVM, the tests also look beside `llvm-objdump` for tools
+such as `llvm-readobj` and `llvm-nm`.
+
+## Checking a reference image
+
+Run `uv run --extra binary python -m tests.smoke_binary_projects --help` for
+the optional arm64 library checks. Supply the pinned checkout and local build.
+The harness neither downloads nor runs the target. It checks executable
+coverage against `llvm-readobj`, symbol boundaries against `llvm-nm` and
+direct calls against AArch64 instruction encodings.
+
+For a stripped image, `--reference-image` supplies unstripped symbols only
+after every executable byte matches. Use `--compare-graph` to check a graph
+exported by a separate process. Whole-tree function counts include inactive
+code. Use them as regression floors when comparing builds.
