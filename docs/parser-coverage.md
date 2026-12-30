@@ -50,7 +50,12 @@ Parsing runs no verifier and establishes no proof result.
 
 Rust resolution uses qualified paths and visible imports, including aliases,
 groups and supported preludes. It follows `self::`, `super::` and `crate::` to
-imports in the same file, treating the file's outer scope as the crate root.
+imports in the same file and across unambiguous, inspected `mod` declarations.
+A standalone file uses its outer scope as the crate root. For example, a
+Kani alias imported with `use super::gate` can still identify a precondition
+after the function moves from an inline module to a separate file. The
+annotation keeps the spelling and location in the new file. See the
+[Rust module lookup limits](call-resolution.md#rust-limits).
 Raw identifiers such as `r#kani` and `kani` introduce the same binding.
 `#[hax_lib::attributes]` supplies context for bare Hax attributes inside the
 marked item. `cfg_attr` predicates stay with
@@ -1168,8 +1173,27 @@ earlier tests in that group to fail. An `#else` requires them all to fail.
 Trailmark normalizes direct macro-definition tests to `defined(NAME)` and
 retains other expressions without evaluating them. A macro test such as
 `#if DEBUG(1)` does not call a runtime function named `DEBUG`.
-The underlying `calls` and `references` edges store `conditional_guards` as
-JSON text. Snapshot diffs report a changed guard under `call_sites` even when
+Declarations and relationships store `conditional_guards` as JSON text in
+their attributes. A `contains` edge follows the child declaration. A
+`type_uses` edge from a signature follows the declaring unit. Base classes
+and protocol adoptions follow the declaration that names them. A call or
+reference follows its own source occurrence, even when its target has a
+different guard. The parser still requires a visible base or protocol.
+An Objective-C interface can use a base or protocol declared earlier in the
+same arm or an enclosing arm. A conditional interface alone cannot supply
+a base outside its arm. A category adds a protocol adoption under the
+category's own guard. Its class must already be visible. A plain C call
+and an Objective-C message use separate name lookup even inside a method.
+
+Competing function definitions keep their own bodies and positioned IDs.
+The same applies to repeated named C-family struct and enum definitions and
+C++ classes, Objective-C interfaces, protocols and method signatures in
+conditional arms. When type definitions compete, signature and inheritance
+links can select the definition visible in the same physical arm. Matching
+guard text in a separate group does not establish visibility. Rebuild
+stored IDs for these alternatives.
+
+Snapshot diffs report a changed guard under `call_sites` even when
 the caller, callee and confidence stay the same. The absence of this field
 does not establish that a call runs in every build. Check the selected
 configuration with the compiler, especially for generated or recovered code.

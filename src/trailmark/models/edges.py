@@ -27,7 +27,7 @@ class EdgeKind(Enum):
 
 
 class EdgeConfidence(Enum):
-    """How confident we are that this edge exists at runtime."""
+    """How the parser bound the destination, independent of build conditions."""
 
     CERTAIN = "certain"
     INFERRED = "inferred"

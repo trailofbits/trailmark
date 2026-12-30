@@ -17,8 +17,9 @@
   unresolved contract candidates separately. To check a predicate against
   callers, add a typed policy explicitly.
 - Inspect the [preprocessor conditions](docs/parser-coverage.md#c-family-preprocessing-limitations)
-  around C, C++ and Objective-C calls. Trailmark records the conditions
-  without evaluating the build configuration.
+  around C, C++ and Objective-C declarations, calls, references and type
+  relationships. Trailmark keeps competing declarations and links to types
+  visible in each branch without evaluating the build configuration.
 
 ### Changed
 
@@ -29,6 +30,9 @@
 - [Graph diffs](docs/cli.md#trailmark-diff) show changes in parameter bindings
   and failure handling. For example, a diff can show that a call moved outside
   a handler even when its target stayed the same.
+- Graph diffs report changes to build conditions on relationships such as
+  class inheritance, even when the endpoints stay the same. They ignore
+  changes to line numbers alone.
 - [Entrypoint detection](docs/entrypoints.md) recognizes more framework and
   startup conventions, including inherited ASP.NET Core actions and aliased
   Symfony routes. Imports, visibility and shadowing can change which handlers
@@ -39,6 +43,10 @@
 
 ### Fixed
 
+- Keep [Rust module calls and contract aliases](docs/call-resolution.md#rust-limits)
+  bound to inspected declarations when moving an inline module to its own file.
+  Preserve guarded Kani clauses and follow block imports, chained aliases
+  and raw identifiers without selecting unrelated functions.
 - Parse Swift extensions in separate files without losing call sites or
   crashing when overloads share a source position.
 - Keep calls with the correct Go initializer, resolve Rust types in their
@@ -51,6 +59,9 @@
 
 ### Upgrade notes
 
+- Allow the new `relationship_guards` section in strict diff validators.
+  It reports preprocessor tests on non-call relationships. Call guards
+  remain under `call_sites`.
 - Rebuild both sides of a comparison with the same Trailmark build. Check
   stored [node IDs](docs/graph-model.md#node-ids) when declarations share a name.
   Repeated Go `init` functions in one file now have distinct source positions

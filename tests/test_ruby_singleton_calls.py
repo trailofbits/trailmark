@@ -42,6 +42,8 @@ def test_move_singleton_keeps_owner_site_and_independent_call(
     tmp_path: Path, declaration: str
 ) -> None:
     source = tmp_path / "pair.rb"
+    # A different constant exposes the same singleton name in both layouts.
+    (tmp_path / "decoy.rb").write_text(declaration.replace("Api", "Decoy"))
     source.write_text(declaration + _CALLER)
     local = parse_directory(str(tmp_path), "ruby", strict=True)
     provider = tmp_path / "lib.rb"
@@ -55,6 +57,11 @@ def test_move_singleton_keeps_owner_site_and_independent_call(
     for graph, module, line in ((standalone, "pair", 6), (local, "pair", 6), (moved, "lib", 3)):
         target = f"{module}:Api.self.alpha"
         _call(graph, "pair:route", target)
+        assert graph.nodes[target].location.file_path == str(
+            source if module == "pair" else provider
+        )
+        if graph is not standalone:
+            assert "decoy:Decoy.self.alpha" in graph.nodes
         query = QueryEngine.from_graph(graph)
         assert not query.paths_between("pair:route", f"{module}:Api.alpha")
         (site,) = query.call_sites("pair:route")

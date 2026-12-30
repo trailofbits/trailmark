@@ -24,7 +24,11 @@ from trailmark.models.nodes import (
 )
 from trailmark.parsers._binding_index import binding_scope, initialize_bindings
 from trailmark.parsers._bindings import guard_call
-from trailmark.parsers._c_conditional_guards import collect_guarded_evidence
+from trailmark.parsers._c_conditional_guards import (
+    collect_guarded_evidence,
+    conditional_type_id,
+    conditional_types,
+)
 from trailmark.parsers._c_signature_macros import (
     recover_signature_macros,
     signature_attributes,
@@ -113,7 +117,7 @@ class CParser:
         )
         module_id = module_id_from_path(file_path)
         resolve_casts = _has_resolved_preprocessing(source, original, headers, Path(file_path))
-        with signature_scope(signatures):
+        with signature_scope(signatures), conditional_types(tree.root_node, source):
             with callable_scope(graph):
                 add_module_node(original, file_path, module_id, graph)
                 initialize_bindings(tree.root_node)
@@ -271,6 +275,7 @@ _PREPROC_CONTAINER_TYPES = frozenset(
         "preproc_ifdef",
         "preproc_else",
         "preproc_elif",
+        "preproc_elifdef",
         "ERROR",
     }
 )
@@ -366,7 +371,7 @@ def _extract_struct(
     struct_name = node_text(name_node) if name_node else fallback_name
     if not struct_name:
         return
-    struct_id = f"{module_id}:{struct_name}"
+    struct_id = conditional_type_id(node, f"{module_id}:{struct_name}")
     existing = graph.nodes.get(struct_id)
     location = make_location(node, file_path)
 
@@ -396,7 +401,7 @@ def _extract_enum(
     enum_name = node_text(name_node) if name_node else fallback_name
     if not enum_name:
         return
-    enum_id = f"{module_id}:{enum_name}"
+    enum_id = conditional_type_id(node, f"{module_id}:{enum_name}")
     location = make_location(node, file_path)
 
     unit = CodeUnit(

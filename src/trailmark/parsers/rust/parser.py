@@ -24,6 +24,7 @@ from trailmark.models.nodes import (
 from trailmark.parsers._binding_index import binding_scope
 from trailmark.parsers._bindings import guard_call
 from trailmark.parsers._common import (
+    _directory_plan,
     add_contains_edge,
     add_module_node,
     collect_body_info,
@@ -38,6 +39,7 @@ from trailmark.parsers._contracts import order_contracts
 from trailmark.parsers._evidence import collect_source_evidence
 from trailmark.parsers._signature_types import link_signature_types
 from trailmark.parsers.rust._contracts import RustContracts
+from trailmark.parsers.rust._modules import RustModules
 from trailmark.parsers.rust._scopes import VerusScope, resolve_calls, verus_scope
 from trailmark.parsers.rust._templates import extract_templates, finalize_templates
 from trailmark.parsers.rust._type_scopes import SignatureTypes
@@ -116,18 +118,24 @@ class RustParser:
         self._uses: list[tuple[str, Node]] = []
         self._declarations: dict[str, Node] = {}
 
-    @binding_scope
     def parse_file(self, file_path: str) -> CodeGraph:
         """Parse a single Rust file into a CodeGraph."""
-        source = Path(file_path).read_bytes()
-        tree = self._parser.parse(source)
+        return self._parse_file(file_path, None)
+
+    @binding_scope
+    def _parse_file(self, file_path: str, modules: RustModules | None) -> CodeGraph:
+        if modules is None:
+            source = Path(file_path).read_bytes()
+            tree = self._parser.parse(source)
+        else:
+            source, tree = modules.files[Path(file_path)]
         graph = CodeGraph(language="rust", root_path=file_path)
         module_id = module_id_from_path(file_path)
         self._uses = []
         self._declarations = {}
         self._verus_scopes.clear()
         add_module_node(tree.root_node, file_path, module_id, graph)
-        self._visit_scope(tree.root_node, source, file_path, module_id, graph)
+        self._visit_scope(tree.root_node, source, file_path, module_id, graph, modules=modules)
         templates = extract_templates(
             tree.root_node,
             source,
@@ -139,7 +147,16 @@ class RustParser:
                 root, source, file_path, namespace, graph, owner=owner
             ),
         )
-        context = resolve_calls(graph, self._uses, module_id, self._declarations, source)
+        origins = modules.record_imports(graph, self._uses, source) if modules else None
+        context = resolve_calls(
+            graph,
+            self._uses,
+            module_id,
+            self._declarations,
+            source,
+            import_origins=origins,
+            external_root=modules is not None and tree.root_node in modules.parents,
+        )
         finalize_templates(graph, templates)
         order_contracts(graph)
         types = SignatureTypes(context, source)
@@ -157,13 +174,14 @@ class RustParser:
         graph: CodeGraph,
         *,
         owner: str | None = None,
+        modules: RustModules | None = None,
     ) -> None:
         """Visit declarations while retaining their module and method owners."""
         stack: list[tuple[Node, str, str | None]] = [
             (child, module_id, owner) for child in reversed(_declarations_in(root))
         ]
         has_verus = b"verus" in source
-        contracts = RustContracts(source, file_path, graph) if owner is None else None
+        contracts = RustContracts(source, file_path, graph, modules) if owner is None else None
         while stack:
             child, module_id, container_id = stack.pop()
             if child.type in {"function_signature_item", "assume_specification_item"}:
@@ -308,12 +326,15 @@ class RustParser:
 
     def parse_directory(self, dir_path: str) -> CodeGraph:
         """Parse all .rs files under dir_path into a merged graph."""
-        return parse_directory(
-            self.parse_file,
-            "rust",
-            dir_path,
-            _EXTENSIONS,
-        )
+        with _directory_plan(dir_path, "rust", _EXTENSIONS):
+            modules = RustModules(dir_path, self._parser)
+            return parse_directory(
+                lambda path: self._parse_file(path, modules),
+                "rust",
+                dir_path,
+                _EXTENSIONS,
+                link_calls=modules.link_calls,
+            )
 
 
 def _macro_name(node: Node) -> Node | None:
@@ -923,6 +944,7 @@ def _add_call_edges(
                 ),
                 call_node,
                 graph=graph,
+                call_name=call_name.removeprefix("r#"),
             )
         )
 

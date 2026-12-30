@@ -1,16 +1,19 @@
-"""Resolve explicitly imported framework syntax within the current Rust file."""
+"""Resolve explicitly imported framework syntax in selected Rust modules."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from tree_sitter import Node
 
 from trailmark.parsers._common import node_text
 from trailmark.parsers.rust._contract_syntax import Path, attributes
 from trailmark.parsers.rust._scopes import _use_paths
+
+if TYPE_CHECKING:
+    from trailmark.parsers.rust._modules import RustModules
 
 _FRAMEWORKS: dict[Path, str] = {
     ("kani",): "kani",
@@ -162,23 +165,40 @@ def _bindings(scope: Node, data: bytes) -> _Bindings:
 class Names:
     """A missing framework denotes a candidate. A known unrelated binding is skipped."""
 
-    def __init__(self, source: bytes, *, frameworks: Mapping[Path, str] = _FRAMEWORKS) -> None:
+    def __init__(
+        self,
+        source: bytes,
+        *,
+        frameworks: Mapping[Path, str] = _FRAMEWORKS,
+        modules: RustModules | None = None,
+    ) -> None:
         self.source = source
+        self.modules = modules
         self._frameworks = frameworks
         self._max_path = max(map(len, frameworks), default=0) + 1
         self._bindings: dict[Node, _Bindings] = {}
 
     def _index(self, scope: Node) -> _Bindings:
+        if self.modules and scope in self.modules.bindings:
+            return self.modules.bindings[scope]
         if scope not in self._bindings:
             self._bindings[scope] = _bindings(scope, self.source)
         return self._bindings[scope]
 
     def _module_path(self, scope: Node, path: Path) -> tuple[Node, Path, bool] | None:
-        """Consume the part of a path that names visible modules in this file."""
+        """Consume the part of a path that names visible modules."""
         conditional = False
         while path:
             if path[0] in _RELATIVE:
                 target = _module_scope(scope, path[0])
+                if self.modules and path[0] == "crate" and target is not None:
+                    # The containing file can have a known crate root even if
+                    # competing inline modules have no unique directory scope.
+                    target = self.modules.root(target)
+                elif self.modules and path[0] == "super":
+                    origin = _module_scope(scope, "self")
+                    if origin is not None and origin in self.modules.bindings:
+                        target = self.modules.parents.get(origin)
                 if target is None:
                     return None
             else:

@@ -121,6 +121,8 @@ class _Resolution(NamedTuple):
     locals: dict[tuple[str, str], list[str]]
     declarations: dict[str, Node]
     root: str
+    external_root: bool = False
+    import_origins: dict[SourceLocation, SourceLocation] | None = None
 
 
 def _enclosing_block(node: Node) -> Node | None:
@@ -166,7 +168,10 @@ def _resolve_edge(edge: CodeEdge, context: _Resolution) -> CodeEdge:
         target = _receiver_target(edge, context)
     else:
         path = tuple(edge.target_id.split("::"))
-        target = _path_target(path, edge.source_id, context, edge.location)
+        location = edge.location
+        if location is not None and context.import_origins:
+            location = context.import_origins.get(location, location)
+        target = _path_target(path, edge.source_id, context, location)
     if target is None:
         return edge
     if edge.kind == EdgeKind.CALLS and context.graph.nodes[target].kind == NodeKind.MODULE:
@@ -283,7 +288,7 @@ def _path_start(
 ) -> str | None:
     first = path.pop(0)
     if first == "crate":
-        return context.root
+        return None if context.external_root else context.root
     module = _module_scope(source, context)
     if first == "self":
         return module
@@ -370,10 +375,21 @@ def resolve_calls(
     root: str,
     functions: dict[str, Node],
     source: bytes,
+    *,
+    import_origins: dict[SourceLocation, SourceLocation] | None = None,
+    external_root: bool = False,
 ) -> _Resolution:
     """Link lexical helpers and retain the same-file import table for signatures."""
     imports: dict[str, list[tuple[str, str, Node]]] = {}
-    context = _Resolution(graph, {}, _scope_members(graph, functions), functions, root)
+    context = _Resolution(
+        graph,
+        {},
+        _scope_members(graph, functions),
+        functions,
+        root,
+        external_root,
+        import_origins,
+    )
     for scope, node in uses:
         argument = node.child_by_field_name("argument")
         if argument is None:

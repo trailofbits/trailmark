@@ -32,7 +32,7 @@ from trailmark.models.edges import CodeEdge, EdgeKind
 from trailmark.models.entrypoints import EntrypointEvidence
 from trailmark.models.exceptions import ExceptionEvent
 from trailmark.models.graph import CodeGraph
-from trailmark.models.nodes import CodeUnit, NodeOrigin, TypeParameter, TypeRef
+from trailmark.models.nodes import CodeUnit, NodeOrigin, TypeParameter, TypeRef, conditional_guards
 from trailmark.plugins import ParserSelection
 from trailmark.source_policy import SourcePolicy
 from trailmark.storage.graph_store import GraphStore
@@ -986,6 +986,8 @@ def _unit_to_dict(unit: CodeUnit) -> dict[str, Any]:
         d.pop("type_parameters", None)
     if unit.attributes:
         d["attributes"] = _attributes_to_dict(unit.attributes)
+        if guards := conditional_guards(unit.attributes):
+            d["conditional_guards"] = guards
     else:
         d.pop("attributes", None)
     return d
@@ -1001,25 +1003,7 @@ def _exception_event_to_dict(event: ExceptionEvent) -> dict[str, Any]:
 def _call_binding(edge: CodeEdge) -> dict[str, Any]:
     """Expose well-formed source guards without requiring them in older graphs."""
     binding: dict[str, Any] = {"target_id": edge.target_id, "confidence": edge.confidence.value}
-    raw = dict(edge.attributes).get("conditional_guards")
-    if not isinstance(raw, str):
-        return binding
-    try:
-        guards = json.loads(raw)
-    except (ValueError, RecursionError):
-        return binding
-    if (
-        isinstance(guards, list)
-        and guards
-        and all(
-            isinstance(test, dict)
-            and test.keys() == {"expression", "value"}
-            and isinstance(test["expression"], str)
-            and test["expression"].strip()
-            and isinstance(test["value"], bool)
-            for test in guards
-        )
-    ):
+    if guards := conditional_guards(edge.attributes):
         binding["conditional_guards"] = guards
     return binding
 
@@ -1034,6 +1018,8 @@ def _edge_to_dict(edge: CodeEdge) -> dict[str, Any]:
     }
     if edge.attributes:
         result["attributes"] = _attributes_to_dict(edge.attributes)
+        if guards := conditional_guards(edge.attributes):
+            result["conditional_guards"] = guards
     if (
         edge.kind in {EdgeKind.READS, EdgeKind.WRITES, EdgeKind.REFERENCES}
         and edge.location is not None

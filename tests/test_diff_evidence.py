@@ -16,6 +16,7 @@ from trailmark.models import (
     AnnotationKind,
     ArgumentRef,
     ClaimProvenance,
+    CodeEdge,
     CodeGraph,
     CodeUnit,
     ConstraintBoolean,
@@ -23,6 +24,7 @@ from trailmark.models import (
     ConstraintLiteral,
     ConstraintPredicate,
     EdgeConfidence,
+    EdgeKind,
     NodeKind,
     NodeOrigin,
     Parameter,
@@ -353,6 +355,7 @@ def test_relocated_reannotated_graphs_have_no_evidence_churn(tmp_path: Path, pre
     result = diff_evidence(before._store._graph, after._store._graph)
     assert result == {
         "annotations": {"added": [], "removed": []},
+        "relationship_guards": {"added": [], "removed": []},
         "call_sites": {"added": [], "removed": []},
         "parse_diagnostics": {"added": [], "removed": []},
         "entrypoint_evidence": {"added": [], "removed": []},
@@ -765,3 +768,90 @@ def test_literal_at_digit_names_and_their_owners_are_preserved() -> None:
         "$lambda@1_20": "$lambda",
         "$money@123": "$money@123",
     }
+
+
+def test_repeated_references_keep_distinct_guard_occurrences(tmp_path: Path) -> None:
+    def snapshot(name: str, prefix: str, guard: str) -> QueryEngine:
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "app.c").write_text(
+            prefix + "void tick(void) {}\nvoid run(void) {\n"
+            "  register_cb(tick);\n#if ENABLED\n  register_cb(tick);\n#endif\n"
+            + guard
+            + "\n  register_cb(tick);\n"
+            + ("#endif\n" if guard else "")
+            + "}\n"
+        )
+        return QueryEngine.from_directory(str(folder), "c", strict=True)
+
+    before = snapshot("old", "", "#if SECOND")
+    moved = snapshot("new", "\n\n", "#if SECOND")
+    assert moved.diff_against(before)["relationship_guards"] == {"added": [], "removed": []}
+    diff = snapshot("changed", "", "").diff_against(before)
+    assert diff["relationship_guards"]["added"] == []
+    (row,) = diff["relationship_guards"]["removed"]
+    assert row["kind"] == "references" and row["occurrence"] == 3
+    assert row["conditional_guards"] == [{"expression": "SECOND", "value": True}]
+    assert row["location"]["start_line"] == 8
+    assert diff["edges"] == {"added": [], "removed": []}
+
+
+def test_reference_order_uses_columns_instead_of_graph_insertion_order() -> None:
+    location = SourceLocation("/source/app.c", 1, 1)
+    graph = CodeGraph(language="c", root_path="/source")
+    graph.nodes = {
+        f"app:{name}": CodeUnit(f"app:{name}", name, NodeKind.FUNCTION, location)
+        for name in ("caller", "work")
+    }
+    later = CodeEdge(
+        "app:caller",
+        "app:work",
+        EdgeKind.REFERENCES,
+        location=replace(location, start_col=32),
+        attributes=(("conditional_guards", '[{"expression":"FEATURE","value":true}]'),),
+    )
+    earlier = replace(later, location=replace(location, start_col=8), attributes=())
+    graph.edges.extend([later, earlier])
+    (record,) = diff_evidence(CodeGraph(), graph)["relationship_guards"]["added"]
+    assert record["occurrence"] == 2
+    reordered = deepcopy(graph)
+    reordered.edges[:] = [replace(earlier, location=location), later]
+    assert diff_evidence(graph, reordered)["relationship_guards"] == {"added": [], "removed": []}
+
+
+@pytest.mark.parametrize("located", [False, True], ids=["unlocated", "same-position"])
+def test_relationship_ties_use_decoded_guards_and_confidence(located: bool) -> None:
+    location = SourceLocation("/source/app.cpp", 2, 2, 7)
+    graph = CodeGraph(language="cpp", root_path="/source")
+    graph.nodes = {
+        f"app:{name}": CodeUnit(f"app:{name}", name, NodeKind.CLASS, location)
+        for name in ("Child", "Base")
+    }
+    plain = CodeEdge(
+        "app:Child", "app:Base", EdgeKind.INHERITS, location=location if located else None
+    )
+    first = replace(
+        plain, attributes=(("conditional_guards", '[{"expression":"A","value":true}]'),)
+    )
+    inferred = replace(first, confidence=EdgeConfidence.INFERRED)
+    second = replace(
+        plain, attributes=(("conditional_guards", '[{"expression":"B","value":true}]'),)
+    )
+    graph.edges.extend((plain, first, inferred, second))
+    reordered = deepcopy(graph)
+    # Equivalent JSON with a different key order must not affect the tie-breaker.
+    equivalent = replace(
+        first, attributes=(("conditional_guards", '[{"value":true,"expression":"A"}]'),)
+    )
+    reordered.edges[:] = [second, inferred, equivalent, plain]
+    assert diff_evidence(graph, reordered)["relationship_guards"] == {"added": [], "removed": []}
+
+    reordered.edges[0] = replace(
+        second, attributes=(("conditional_guards", '[{"expression":"C","value":true}]'),)
+    )
+    delta = diff_evidence(graph, reordered)["relationship_guards"]
+    for side, expression in (("removed", "B"), ("added", "C")):
+        (record,) = delta[side]
+        assert record["occurrence"] == 4 and record["confidence"] == "certain"
+        assert record["conditional_guards"] == [{"expression": expression, "value": True}]
+        assert ("location" in record) is located

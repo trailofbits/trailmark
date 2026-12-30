@@ -9,6 +9,7 @@ from tree_sitter import Node
 from trailmark.models.edges import CodeEdge, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import TYPE_KINDS, CodeUnit, NodeKind
+from trailmark.parsers._c_conditional_guards import conditional_target
 from trailmark.parsers._common import node_text
 from trailmark.parsers._simple import descendants, first_child_type
 
@@ -165,7 +166,10 @@ def _target(graph: CodeGraph, unit: CodeUnit, name: str) -> CodeUnit | None:
             owner = owner.rsplit(".", 1)[0]
             if local := graph.nodes.get(f"{module}:{owner}.{name}"):
                 return local
-    return graph.nodes.get(f"{module}:{name}")
+    base = f"{module}:{name}"
+    if graph.language == "c":
+        base = conditional_target(graph, unit.id, name, unit.location.start_line) or base
+    return graph.nodes.get(base)
 
 
 def link_signature_types(

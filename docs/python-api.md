@@ -408,6 +408,10 @@ current target bindings, and explicit gaps. For C, C++, and Objective-C,
 that select a guarded occurrence. The field is optional. A binding's
 `confidence` describes its target independently of the build configuration.
 
+Node and edge records in queries and `to_json()` expose the same optional
+`conditional_guards` list alongside the original attributes. Inspect each
+occurrence separately. An absent list cannot establish build coverage.
+
 `annotate_constraint(...)` saves a
 source-bound predicate claim; `constraints_of(name)` includes snapshot-relative
 freshness, `stale_reasons`, and a human-readable `rendered` predicate. The query
@@ -558,6 +562,17 @@ annotations. Subgraph changes include membership and creation or deletion of
 empty named subgraphs. Call-site changes include operands, receiver, execution,
 gaps, target bindings, confidence and edge attributes.
 
+The `relationship_guards` section compares guarded non-call relationships
+using portable endpoints, relationship kind, confidence and occurrence.
+Occurrence numbers start at one and count unguarded occurrences of the
+same relationship too. Trailmark orders occurrences by line and column.
+When positions tie or are missing, decoded guards and confidence break
+the tie so graph insertion order cannot change the diff.
+Each added or removed record carries the decoded
+`conditional_guards` and a location when available. A guard change replaces
+the evidence while the same structural edge can remain present. Guarded
+calls appear under `call_sites` and declaration tests under `changes.attributes`.
+
 For a shared node, `changes.error_evidence` compares the recorded failure
 operations. The `before` and `after` objects contain the language, execution
 mode, gaps, signals, error returns, result uses, handler exits, diagnostics,
@@ -585,7 +600,7 @@ tables and does not run error traces or determine runtime handler matches.
 
 Diffs compare extracted evidence and do not establish semantic equivalence. Comparison ignores
 source bodies, docstrings, branch conditions, absolute positions (except node line
-span), and attributes or locations of edges without call-site evidence. Missing
+span), and edge locations. Outside call sites, only conditional guard attributes enter the comparison. Missing
 call sites retain an explicit missing state; their original occurrence cannot be
 reconstructed from a claim alone. Build both
 snapshots with the same Trailmark version and language selection before

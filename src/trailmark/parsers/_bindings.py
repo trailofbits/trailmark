@@ -13,6 +13,7 @@ from trailmark.models.edges import CodeEdge, EdgeConfidence
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import CodeUnit
 from trailmark.parsers._binding_index import (
+    ScopeIndex,
     cached_import_target,
     call_parameter,
     local_unit,
@@ -142,6 +143,11 @@ def scope_syntax(language: str) -> frozenset[str]:
     return _SCOPE_POLICIES.get(language, _SCOPES) | {name for name, _ in policy}
 
 
+def call_scope_index(occurrence: Node, language: str) -> ScopeIndex:
+    """Share the call guard's lexical index with frontend import resolution."""
+    return scope_index(occurrence, _SCOPE_POLICIES.get(language, _SCOPES), _DECLARATIONS[language])
+
+
 def guard_call(
     edge: CodeEdge, occurrence: Node, *, graph: CodeGraph, call_name: str | None = None
 ) -> CodeEdge:
@@ -160,7 +166,7 @@ def guard_call(
             if name is not None and name.text is not None and source is not None
             else None
         )
-        return _local_edge(edge, local) if local is not None else _blocked(edge, "$iife")
+        return local_binding_edge(edge, local.id) if local is not None else _blocked(edge, "$iife")
     if function is not None and (
         function.type in {"call", "call_expression"}
         or edge.target_id.startswith("$indirect@", edge.target_id.rfind(":") + 1)
@@ -182,9 +188,7 @@ def guard_call(
 def _guard_named_call(edge: CodeEdge, occurrence: Node, graph: CodeGraph, name: str) -> CodeEdge:
     if shadows_parameter(occurrence, name):
         return _blocked(edge, name)
-    policy = _DECLARATIONS[graph.language]
-    scopes = _SCOPE_POLICIES.get(graph.language, _SCOPES)
-    index = scope_index(occurrence, scopes, policy)
+    index = call_scope_index(occurrence, graph.language)
     if index.callback_parameter(occurrence, name):
         return _blocked(edge, name)
     directive = index.directive(occurrence, name)
@@ -332,7 +336,7 @@ def _declared_edge(
     if declaration is None:
         return edge
     if local is not None:
-        return _local_edge(edge, local)
+        return local_binding_edge(edge, local.id)
     if declaration is not None and declaration.type == "function_declaration":
         # A later member body may not be extracted yet; lexical linking runs
         # after the complete class is available. Callable fields remain blocked.
@@ -349,21 +353,20 @@ def _declared_inside(local: CodeUnit | None, source: CodeUnit | None) -> bool:
     return start < position < end
 
 
-def _local_edge(edge: CodeEdge, local: CodeUnit) -> CodeEdge:
+def local_binding_edge(edge: CodeEdge, target: str) -> CodeEdge:
+    """Discard a provisional block once a nearer lexical binding is established."""
     attributes = tuple(
         (key, value)
         for key, value in edge.attributes
         if key not in {"binding_blocked", "binding_reason"}
     )
     if (edge.target_id, edge.confidence, edge.attributes) == (
-        local.id,
+        target,
         EdgeConfidence.CERTAIN,
         attributes,
     ):
         return edge
-    return replace(
-        edge, target_id=local.id, confidence=EdgeConfidence.CERTAIN, attributes=attributes
-    )
+    return replace(edge, target_id=target, confidence=EdgeConfidence.CERTAIN, attributes=attributes)
 
 
 def _require_target(declaration: Node | None, name: str, source: CodeUnit | None) -> str | None:

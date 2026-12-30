@@ -9,12 +9,16 @@ from tree_sitter import Node
 from trailmark.models._parsing import ObjCTypeScope
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
-from trailmark.models.nodes import NodeKind
+from trailmark.models.nodes import Attribute, NodeKind
+from trailmark.parsers._c_conditional_guards import (
+    conditional_children,
+    conditional_type_id,
+    enclosing_arms,
+)
 from trailmark.parsers._common import (
     first_child_by_type,
     make_location,
     node_text,
-    planned_root,
     planned_source,
 )
 from trailmark.parsers.c._macros import _include_guard
@@ -51,10 +55,12 @@ def _protocols(node: Node) -> Iterator[Node]:
             yield from names
 
 
-def _declaration(node: Node, module: str, path: str, scope: ObjCTypeScope) -> None:
+def _declaration(
+    node: Node, module: str, path: str, scope: ObjCTypeScope
+) -> tuple[str, str] | None:
     name = first_child_by_type(node, "identifier")
     if name is None or node.has_error:
-        return
+        return None
     protocol = node.type == "protocol_declaration"
     key = protocol_name(node_text(name)) if protocol else node_text(name)
     if not first_child_by_type(node, "("):
@@ -63,7 +69,7 @@ def _declaration(node: Node, module: str, path: str, scope: ObjCTypeScope) -> No
         )
         position = (name.start_point.row + 1, name.start_point.column)
         declarations[key] = None if key in declarations else position
-    owner = f"{module}:{key}"
+    owner = conditional_type_id(node, f"{module}:{key}")
     superclass = node.child_by_field_name("superclass")
     if superclass is not None:
         scope.bases.append(
@@ -85,15 +91,54 @@ def _declaration(node: Node, module: str, path: str, scope: ObjCTypeScope) -> No
                 make_location(adopted, path),
             )
         )
+    return key, owner
 
 
-def collect_bases(root: Node, module: str, graph: CodeGraph) -> None:
+def collect_bases(root: Node, module: str, graph: CodeGraph) -> list[CodeEdge]:
     """Collect direct declarations and selected local headers, retaining source order."""
     scope = ObjCTypeScope()
     graph._parse_state.objc_types[module] = scope
     first = next((node for node in root.named_children if node.type != "comment"), None)
     body = first if first and _include_guard(first) else root
-    for node in body.named_children:
+    guarded: dict[tuple[int, str], str | None] = {}
+
+    def visible(line: int, name: str) -> str | None:
+        for arm in enclosing_arms(line):
+            if (arm, name) in guarded:
+                return guarded[arm, name]
+        return None
+
+    for node in conditional_children(body):
+        if node.parent != body:
+            if node.type not in {"class_interface", "protocol_declaration"}:
+                continue
+            line = node.start_point.row + 1
+            arm = next(enclosing_arms(line), None)
+            if arm is None:
+                continue
+            local = ObjCTypeScope()
+            declaration = _declaration(node, module, graph.root_path, local)
+            if declaration is None:
+                continue
+            key, owner_id = declaration
+            owner = graph.nodes.get(owner_id)
+            category = first_child_by_type(node, "(") is not None
+            if owner is None or (
+                not category and owner.location != make_location(node, graph.root_path)
+            ):
+                continue
+            for edge in local.bases:
+                if not edge.location:
+                    continue
+                # A category can extend an earlier class, but never declares one.
+                if not category or visible(line, key) == owner_id:
+                    scope.guarded_owners.add(edge.location)
+                if target := visible(line, edge.target_id):
+                    scope.guarded_targets[edge.location] = target
+                scope.bases.append(edge)
+            if not category:
+                guarded[arm, key] = owner_id if (arm, key) not in guarded else None
+            continue
         if node.type in {"class_interface", "class_implementation", "protocol_declaration"}:
             _declaration(node, module, graph.root_path, scope)
         elif node.type == "protocol_forward_declaration":
@@ -113,8 +158,7 @@ def collect_bases(root: Node, module: str, graph: CodeGraph) -> None:
                 scope.imports.setdefault(header[0], node.start_point.row + 1)
         elif node.type == "preproc_def" and (name := node.child_by_field_name("name")):
             scope.macros.setdefault(node_text(name), node.start_point.row + 1)
-    if planned_root() is None:
-        link_bases(graph)
+    return scope.bases
 
 
 def _headers(module: str, scopes: dict[str, ObjCTypeScope]) -> dict[str, int]:
@@ -166,7 +210,7 @@ def _target(
 def link_bases(graph: CodeGraph) -> None:
     """Use definitions visible where a base is written, never a directory-wide namesake."""
     scopes = graph._parse_state.objc_types
-    linked: dict[tuple[str, str], CodeEdge] = {}
+    linked: dict[tuple[str, str, tuple[Attribute, ...]], CodeEdge] = {}
     for module, scope in scopes.items():
         if not scope.bases:
             continue
@@ -178,7 +222,16 @@ def link_bases(graph: CodeGraph) -> None:
             position = (edge.location.start_line, edge.location.start_col or 0)
             visible = [module, *(key for key, line in headers.items() if line < position[0])]
             declaration = _target(owner.id.partition(":")[2], position, visible, scopes)
+            if (
+                edge.location in scope.guarded_owners
+                and owner.id.partition(":")[2] not in scope.declarations
+            ):
+                declaration = owner.id
             target = _target(edge.target_id, position, visible, scopes)
+            if local := scope.guarded_targets.get(edge.location):
+                if any(edge.target_id in scopes[key].declarations for key in visible):
+                    continue
+                target = local
             if not declaration or not target or target == edge.source_id:
                 continue
             base = graph.nodes.get(target)
@@ -203,7 +256,9 @@ def link_bases(graph: CodeGraph) -> None:
             elif base.kind != NodeKind.INTERFACE:
                 continue
             linked.setdefault(
-                (edge.source_id, target),
-                replace(edge, target_id=target, attributes=(("exact_target", True),)),
+                (edge.source_id, target, edge.attributes),
+                replace(
+                    edge, target_id=target, attributes=(*edge.attributes, ("exact_target", True))
+                ),
             )
     graph.edges.extend(linked.values())

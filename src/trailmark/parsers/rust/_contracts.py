@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from tree_sitter import Node
 
@@ -31,6 +32,9 @@ from trailmark.parsers.rust._verus import (
     type_invariant,
     verus_item,
 )
+
+if TYPE_CHECKING:
+    from trailmark.parsers.rust._modules import RustModules
 
 _FUNCTIONS = {"function_item", "function_signature_item", "closure_expression"}
 _TYPES = {"struct_item", "enum_item"}
@@ -193,14 +197,16 @@ def _has_operand(tree: Node | None) -> bool:
 class RustContracts:
     """Associate attributes and proof expressions with declared Rust owners."""
 
-    def __init__(self, source: bytes, path: str, graph: CodeGraph) -> None:
+    def __init__(
+        self, source: bytes, path: str, graph: CodeGraph, modules: RustModules | None = None
+    ) -> None:
         self.source = source
         self.path = path
         self.graph = graph
-        self.names = Names(source)
+        self.names = Names(source, modules=modules)
         # Kani supplies the only supported function calls. All other body
         # forms require an attribute or a macro invocation, even with aliases.
-        self._has_kani = b"kani" in source
+        self._has_kani = modules.has_kani if modules else b"kani" in source
         self._check_bodies = self._has_kani or b"#" in source or b"!" in source
         self._attrs: dict[Node, list[Attribute]] = {}
         self._containers: dict[Node, tuple[bool, tuple[str, ...]]] = {}

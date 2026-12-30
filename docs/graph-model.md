@@ -309,6 +309,11 @@ Sway, and Tact are `uncertain`. To find unresolved calls, look for edges to
 matching. Lean resolves explicit types with its own namespace, import, visibility,
 and declaration-order rules and marks those `type_uses` edges `inferred`.
 
+C, C++ and Objective-C record lexical preprocessor tests separately from
+confidence. A guarded call can have a `certain` destination. Its
+`conditional_guards` describe the call site, and the destination declaration
+can carry different tests. See [preprocessing limits](parser-coverage.md#c-family-preprocessing-limitations).
+
 Compound signatures can name more than one local declaration. For example,
 `fn read(p: Option<&Page>) -> Result<Line, ()>` can link to both `Page`
 and `Line`. The written parameter and result stay intact in `type_references()`.

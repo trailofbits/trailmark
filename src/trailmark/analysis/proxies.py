@@ -13,7 +13,14 @@ from trailmark.models.constraints import CallSite
 from trailmark.models.edges import CodeEdge, EdgeConfidence, EdgeKind
 from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import TYPE_KINDS as _TYPE_KINDS
-from trailmark.models.nodes import CodeUnit, NodeKind, NodeOrigin, SourceLocation, TypeRef
+from trailmark.models.nodes import (
+    Attribute,
+    CodeUnit,
+    NodeKind,
+    NodeOrigin,
+    SourceLocation,
+    TypeRef,
+)
 
 _PROXY_MODULE = "proxy"
 _PROXY_FILE = "<proxy>"
@@ -48,7 +55,7 @@ def _connect_deferred_calls(graph: CodeGraph) -> None:
                     EdgeKind.CALLS,
                     confidence=EdgeConfidence.UNCERTAIN,
                     location=unit.location,
-                    attributes=(("deferred", True),),
+                    attributes=(("deferred", True), *_guard_attributes(unit)),
                 )
             )
             digest = graph.source_digests.get(unit.location.file_path)
@@ -178,6 +185,11 @@ def _bound_type_names(graph: CodeGraph) -> dict[str, set[str]]:
     return bound
 
 
+def _guard_attributes(unit: CodeUnit) -> tuple[Attribute, ...]:
+    """Late-created edges inherit the tests on their source occurrence."""
+    return tuple(pair for pair in unit.attributes if pair[0] == "conditional_guards")
+
+
 def materialize_type_use_edges(graph: CodeGraph) -> None:
     """Link type references before language-local candidate sets are merged.
 
@@ -204,7 +216,15 @@ def materialize_type_use_edges(graph: CodeGraph) -> None:
         for type_ref in unit_type_refs(unit):
             if not type_ref.module and type_ref.name in bound.get(unit.id, ()):
                 continue
-            target_id = _resolve_type_ref(type_ref, type_index, unit.id)
+            # Same-arm targets were resolved while the physical directive
+            # boundaries were still available. A bare name can select a decoy.
+            target_id = None
+            if not type_ref.module and graph._parse_state.conditional_type_targets:
+                target_id = graph._parse_state.conditional_type_targets.get(
+                    (unit.id, type_ref.name)
+                )
+            if target_id is None:
+                target_id = _resolve_type_ref(type_ref, type_index, unit.id)
             if target_id is None:
                 continue
             key = (unit.id, target_id, EdgeKind.TYPE_USES)
@@ -216,7 +236,7 @@ def materialize_type_use_edges(graph: CodeGraph) -> None:
                     source_id=unit.id,
                     target_id=target_id,
                     kind=EdgeKind.TYPE_USES,
-                    attributes=(("type_name", type_ref.name),),
+                    attributes=(("type_name", type_ref.name), *_guard_attributes(unit)),
                 )
             )
     graph.edges.extend(new_edges)

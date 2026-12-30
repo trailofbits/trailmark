@@ -28,7 +28,8 @@ Selected dependency roots and effective exclusions are exposed by
   No diagnostics does not establish feature completeness.
 - Native structural diffs include `source_coverage.before` and `.after` and
   signature/type/attribute changes, plus annotation, named-subgraph, call-site,
-  parse-diagnostic and entrypoint-evidence sections. Evidence uses portable
+  parse-diagnostic and entrypoint-evidence sections. Inspect `relationship_guards`
+  for changes to guards on non-call relationships, even when `edges` is empty. Evidence uses portable
   source identities and occurrence ordinals; repeated identical calls remain
   distinct. Confidence changes appear as an edge removal
   and addition. Strict validators must accept the complete current output;

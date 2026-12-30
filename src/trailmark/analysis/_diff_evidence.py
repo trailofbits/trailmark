@@ -20,7 +20,13 @@ from trailmark.models.constraints import (
 from trailmark.models.edges import CodeEdge, EdgeKind
 from trailmark.models.entrypoints import EntrypointEvidence
 from trailmark.models.graph import CodeGraph
-from trailmark.models.nodes import CodeUnit, NodeKind, NodeOrigin, SourceLocation
+from trailmark.models.nodes import (
+    CodeUnit,
+    NodeKind,
+    NodeOrigin,
+    SourceLocation,
+    conditional_guards,
+)
 from trailmark.models.source_paths import SourcePathIndex
 
 type _Record = tuple[dict[str, Any], SourceLocation | None]
@@ -29,6 +35,16 @@ type _Value = None | bool | int | float | str | list[_Value] | dict[str, _Value]
 
 def _key(value: object) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def _relationship_order(
+    item: tuple[CodeEdge, list[dict[str, str | bool]] | None],
+) -> tuple[int, int, str, str]:
+    """Break source-position ties by the evidence that participates in the diff."""
+    edge, guards = item
+    loc = edge.location
+    line, column = (loc.start_line, loc.start_col or 0) if loc else (0, 0)
+    return line, column, _key(guards) if guards else "", edge.confidence.value
 
 
 def _children(value: object) -> tuple[object, ...]:
@@ -335,6 +351,43 @@ class EvidenceContext:
             else None,
         }
 
+    def _relationship_guards(self) -> list[_Record]:
+        """Number repeated relationships in source order, including unguarded sites."""
+        result: list[_Record] = []
+        groups: dict[tuple[str, str, EdgeKind], list[CodeEdge]] = {
+            (edge.source_id, edge.target_id, edge.kind): []
+            for edge in self.graph.edges
+            if edge.kind != EdgeKind.CALLS
+            and any(k == "conditional_guards" for k, _ in edge.attributes)
+        }
+        if not groups:
+            return result
+        for edge in self.graph.edges:
+            group = groups.get((edge.source_id, edge.target_id, edge.kind))
+            if group is not None:
+                group.append(edge)
+        for edges in groups.values():
+            records = [(edge, conditional_guards(edge.attributes)) for edge in edges]
+            if len(records) > 1:
+                records.sort(key=_relationship_order)
+            for occurrence, (edge, guards) in enumerate(records, 1):
+                if not guards:
+                    continue
+                result.append(
+                    (
+                        {
+                            "source": self.node(edge.source_id),
+                            "target": self.node(edge.target_id),
+                            "kind": edge.kind.value,
+                            "confidence": edge.confidence.value,
+                            "occurrence": occurrence,
+                            "conditional_guards": guards,
+                        },
+                        edge.location,
+                    )
+                )
+        return result
+
     def records(self) -> dict[str, list[_Record]]:
         return {
             "annotations": [
@@ -342,6 +395,7 @@ class EvidenceContext:
                 for owner, annotations in self.graph.annotations.items()
                 for annotation in annotations
             ],
+            "relationship_guards": self._relationship_guards(),
             "call_sites": [
                 (self.call(site), site.location) for site in self.graph.call_sites.values()
             ],

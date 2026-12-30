@@ -274,6 +274,7 @@ class ScopeIndex:
         self.callback_names: set[str] = set()
         self._class_scopes: set[int] = set()
         self._python = scopes == frozenset({"function_definition", "lambda"})
+        self._rust = ("let_declaration", "pattern") in fields
         self._c_declarations = "init_declarator" in dict(fields)
         self._cpp_declarations = "field_declaration" in dict(fields)
         self._skip_c_globals = root.type == "translation_unit" and dict(fields) == {
@@ -454,6 +455,9 @@ class ScopeIndex:
         if scope.export_to is not None:
             self._remember(scope.export_to, names, node)
         for name in names:
+            # A raw Rust identifier and its ordinary spelling share a binding.
+            if self._rust:
+                name = name.removeprefix("r#")
             scope.declarations.setdefault(name, []).append(node)
             scope.latest[name] = node
             self.names.add(name)
