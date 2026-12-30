@@ -165,6 +165,7 @@ before relying on a missing path.
 [CLI reference](https://github.com/trailofbits/trailmark/blob/main/docs/cli.md)
 · [Python API](https://github.com/trailofbits/trailmark/blob/main/docs/python-api.md)
 · [Graph model](https://github.com/trailofbits/trailmark/blob/main/docs/graph-model.md)
+· [All guides](https://github.com/trailofbits/trailmark/blob/main/docs/README.md)
 
 ## Agent skills
 

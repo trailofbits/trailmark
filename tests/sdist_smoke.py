@@ -15,9 +15,11 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 PUBLIC_GUIDES = {
+    "docs/README.md",
     "docs/augmenting.md",
     "docs/binaries.md",
     "docs/call-resolution.md",
+    "docs/ci-and-release.md",
     "docs/cli.md",
     "docs/constraints.md",
     "docs/entrypoint-patterns.md",
@@ -27,9 +29,10 @@ PUBLIC_GUIDES = {
     "docs/installation.md",
     "docs/languages.md",
     "docs/links.md",
-    "docs/python-api.md",
+    "docs/mutation-testing.md",
     "docs/parser-coverage.md",
     "docs/plugins.md",
+    "docs/python-api.md",
     "docs/roadmap.md",
     "docs/skills-compatibility.md",
 }

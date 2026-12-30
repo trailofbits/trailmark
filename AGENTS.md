@@ -1,14 +1,9 @@
 # Agents
 
-Development context for AI agents working on this codebase.
-
-## Project Overview
-
-Trailmark parses source code into directed graphs of functions, classes,
-calls, and semantic metadata for security analysis. It supports more than
-twenty language frontends via tree-sitter-language-pack plus bundled
-custom grammars, and uses rustworkx for graph traversal. Treat
-`README.md` as the authoritative public feature list.
+Trailmark parses source into directed graphs of declarations, calls and
+semantic evidence. Use the [README](README.md) for the public feature list,
+the [language table](docs/languages.md#supported-languages) for frontend keys
+and the [contributor guide](CONTRIBUTING.md) for setup and checks.
 
 ## Agent Skills
 
@@ -33,122 +28,75 @@ When analyzing C-family source with macros or conditional compilation, follow th
 Check diagnostics and expected source declarations before trusting graph coverage.
 Config overrides cannot restore a function that the parser omitted.
 
-## Architecture
+## Follow the data through the graph
 
-```
-CodeGraph (data) -> GraphStore (indexed storage) -> QueryEngine (facade)
-```
+Start at the layer that owns the behavior. Add tests for each layer you change.
+Paths below are relative to `src/trailmark/`.
 
-- **CodeGraph** holds raw nodes, edges, annotations, entrypoints. Mutable.
-- **GraphStore** wraps CodeGraph in a rustworkx PyDiGraph. Validates
-  node existence. Returns model objects.
-- **QueryEngine** resolves names to node IDs, delegates to GraphStore,
-  and returns JSON-serializable data structures for user-facing APIs.
+1. **Parse.** `parse.py` registers frontends and exposes file and directory
+   parsing. A parser implements `LanguageParser` in `parsers/base.py`. Shared
+   traversal and linking live in `parsers/_common.py`.
+2. **Record.** `models/graph.py` owns mutable `CodeGraph` data. Use frozen
+   dataclasses for units, edges and annotations. Analysis passes in `analysis/`
+   usually store derived results as annotations or named subgraphs.
+   Preserve [annotation sources](docs/augmenting.md), including `llm`,
+   `docstring`, `manual`, `preanalysis`, `sarif:<tool>` and `weaudit:<author>`.
+3. **Index.** `storage/graph_store.py` wraps the graph in a rustworkx
+   `PyDiGraph`. Validate node IDs before mutations. Return model objects
+   and node IDs here.
+4. **Query.** `query/api.py` resolves names and returns JSON-compatible
+   results. Use `models/lookup.py` for ranking shared with diagrams.
+   Return empty collections or `False` for missing nodes where practical.
+   Factories and invalid inputs may raise `ValueError` or exit through the CLI.
 
-## Key Conventions
+Use absolute imports from `trailmark.*`. Keep conversion helpers such as
+`_unit_to_dict()` at module level. Cover changes to public results in the
+relevant model, storage, query and CLI tests.
 
-- Query/read methods should return `False`, `[]`, or empty sets for
-  missing nodes where practical. Factory methods and invalid-input paths
-  may raise `ValueError` or exit via the CLI.
-- QueryEngine returns JSON-serializable data structures; GraphStore
-  returns model objects and node IDs.
-- Node IDs follow `module:function`, `module:Class`, `module:Class.method`.
-- Edge confidence: `certain`, `inferred`, `uncertain`.
-- Annotation sources: `"llm"`, `"docstring"`, `"manual"` for user
-  annotations; built-in passes use `"preanalysis"`, `"sarif:<tool>"`, and
-  `"weaudit:<author>"`.
-- Frozen dataclasses for immutable data. `CodeGraph` is mutable.
-- No relative (`..`) imports. Use `from trailmark.*`.
-- When documented behavior changes, update the guide in `docs/` that covers
-  it (or `README.md` for the landing page) and the matching check in
-  `tests/test_docs.py`. `CONTRIBUTING.md` maps topics to files.
+## Change a frontend
 
-## File Layout
+- Follow the [new parser checklist](CONTRIBUTING.md#adding-a-new-language-parser).
+  Keep compiler-backed replacements in separate [plugins](docs/plugins.md).
+- Check the exact caller, target, location and confidence of each changed edge.
+  Use `certain`, `inferred` or `uncertain` consistently with the
+  [graph model](docs/graph-model.md). An empty diagnostic list alone cannot
+  establish that a declaration or call survived parsing.
+- Preserve [node identity](docs/graph-model.md#node-ids) through directory
+  merges. Test collisions with a second declaration and assert which calls
+  belong to each. A test that counts declarations alone can miss swapped owners.
+- Keep pending references and resolved type files in the private parse state
+  until the frontend finishes linking. Preserve it through merges and keep it
+  out of graph JSON. Formal and Lean adapters share declaration indexes,
+  import traversal and tiered lookup. Apply each language's own scope rules.
+- For a [bundled grammar](docs/installation.md#bundled-grammars), record the
+  upstream revision and local changes in its notice or wrapper. Include
+  every compiled input in the cache identity in `tree_sitter_custom/_native.py`.
+  Check scanner and header dependencies when changing `bundled_grammar()`.
 
-```
-src/trailmark/
-  models/          # Data classes: CodeUnit, CodeEdge, Annotation, CodeGraph
-    graph.py       # CodeGraph with add_annotation, clear_annotations, merge
-    nodes.py       # CodeUnit, Parameter, TypeRef, BranchInfo, NodeKind, NodeOrigin
-    edges.py       # CodeEdge, EdgeKind, EdgeConfidence
-    annotations.py # Annotation, AnnotationKind, EntrypointTag
-    lookup.py      # Name-to-node-ID ranking shared by queries and diagrams
-  parsers/         # Language-specific tree-sitter parsers
-    base.py        # LanguageParser protocol
-    _common.py     # Shared parser utilities, directory walking, cross-file linking
-    python/        # One subpackage per language
-    javascript/
-    ...
-  tree_sitter_custom/ # Bundled Circom, Miden Assembly, Move, and Verus grammars
-  analysis/        # entrypoints, links, proxies, diff, augment, binary, preanalysis
-  storage/
-    graph_store.py # GraphStore: rustworkx-backed indexed storage
-  query/
-    api.py         # QueryEngine: high-level facade
-  parse.py         # Public parse API and language registry
-  diagram.py       # Mermaid diagram generation
-  cli.py           # CLI entry point
-docs/              # User guides; see CONTRIBUTING.md for the topic map
-tests/             # pytest test suite
-```
+## Verify a change
 
-## Running Checks
+- Start with a minimal regression that fails on the original behavior.
+  Include a negative control. For a binding change, try a shadowed name or
+  a declaration in a second file. For diffs, compare two different inputs
+  and check both the changed evidence and what must stay the same.
+- Use deterministic work bounds for loops. Use a simulated clock and process
+  for timeout behavior. Keep wall-clock measurements in benchmarks.
+- Run the [contributor checks](CONTRIBUTING.md#running-checks). For native
+  images, require the toolchains so skipped tests cannot hide a missing tool.
+- Use the [repository mutation runner](CONTRIBUTING.md#mutation-testing).
+  Its `--workers` option already runs tests in parallel. Keep
+  `TRAILMARK_UPDATE_SNAPSHOTS` disabled in CI and mutation campaigns.
+  When reproducing a shard, use its matching baseline and coverage plan.
+  See [reproduction and scoring](docs/mutation-testing.md) for exact commands.
+- Keep raw reports, probes and source copies [out of Git](CONTRIBUTING.md#audit-artifacts).
+  Commit the smallest regression and the fix. Never force-add audit directories.
 
-```bash
-npm ci
-uv sync --all-groups
-uv run ruff check hatch_build.py src/ tests/
-uv run ruff format --check hatch_build.py src/ tests/
-uv run --locked ty check
-uv run pytest -q tests/
-```
+## Update documentation
 
-## Mutation Testing
-
-```bash
-uv run python -m tests.run_mutations --reviewed --workers=4
-uv run python -m tests.mutation_gate
-```
-
-The runner uses real pytest subprocesses and coverage-driven test selection.
-It validates clean and instrumented baselines, expands shared-fixture coverage
-to every consumer, and retains tests whose subprocesses or tracing obscure
-coverage. Import-time and unmapped mutations run the entire selected pool.
-Ordinary kills require a passing neutral failure-prefix check or a matching
-validated complete-pool order. The control retains the full selected collection
-and fixture teardown. Use it rather than invoking the pinned plugin directly. Omit
-`--reviewed` for a full repository campaign; CI runs that after merges
-and on manual dispatch. `--workers` already enables parallel execution.
-CI produces one baseline receipt and coverage plan from a single instrumented
-coverage pass. Its 32 mutation jobs reuse that evidence and execute mutants
-without replaying full baselines or prevalidating selected subsets.
-Local runs validate their own baselines by default and deal mutants round-robin.
-To reproduce CI's balanced assignments, add `--plan-shards=32` to the shared
-coverage preparation and use the resulting `--baselines=PATH` with the runner.
-Pass the same `--shard=1/32` (one-based index/total) to the runner and gate.
-Use `--test-group=full --test-selection=full` for an unfiltered full-suite reference.
-Shared coverage preparation uses `--baseline-shard=1/1`; copy both
-`baseline-1-of-1.json` and `coverage-plan.json` together when using `--baselines=PATH`.
-See `CONTRIBUTING.md` for baseline sharing and failure-prefix confirmation.
-Do not enable `TRAILMARK_UPDATE_SNAPSHOTS` during CI or mutation testing.
-
-## Adding Features
-
-- Follow the three-layer pattern: add to CodeGraph first, then GraphStore
-  (with validation), then QueryEngine (with name resolution and dict
-  conversion).
-- Analysis passes live under `trailmark.analysis` and should usually
-  persist results as annotations or named subgraphs rather than
-  bypassing the graph model.
-- Add tests at each relevant layer: `test_models.py`, `test_storage.py`,
-  `test_query.py`, plus focused parser/analysis/doc regression tests.
-- Update `README.md` and the matching regression tests if adding or
-  changing user-facing API.
-
-The `mutation_fast` pool is the default; use `--test-group=full` for the full pool.
-Pull requests always run one mutation campaign with the fast pool, coverage-driven
-selection, and reviewed source scope, including changes to mutation infrastructure
-or dependencies. Weekly, release-tag, and manual audits compare it with the
-unfiltered full pool. The fast pool runs first. The full component reference
-splits its neutral orders across eight baseline jobs and needs every receipt.
-See CONTRIBUTING.md for comparisons and release audits.
+Use the [guide index](docs/README.md) to find the topic.
+Update its matching check in `tests/test_docs.py` with the behavior. Preserve
+the distinction between source evidence, inferred relationships and unknowns.
+For user-visible changes, add a short note to the Unreleased section of
+[CHANGELOG.md](CHANGELOG.md). Keep the README quick start runnable on the
+published package. Link to detailed guides instead of copying them into the
+landing page.
