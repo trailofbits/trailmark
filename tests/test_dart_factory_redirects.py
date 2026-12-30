@@ -4,7 +4,8 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from tree_sitter_language_pack import get_parser
+from tree_sitter import Parser
+from tree_sitter_language_pack import get_language
 
 from trailmark.models import CodeGraph, EdgeConfidence, EdgeKind, NodeKind, SourceLocation
 from trailmark.parse import parse_directory, parse_file
@@ -261,7 +262,7 @@ def test_incomplete_spans_cannot_borrow_redirect_syntax(tmp_path: Path, missing:
     }[missing]
     graph.call_sites.clear()
     graph.edges = [replace(edge, location=location)]
-    root = get_parser("dart").parse(text.encode()).root_node
+    root = Parser(get_language("dart")).parse(text.encode()).root_node
     collect_call_sites(root, str(tmp_path / "app.dart"), graph)
     (site,) = graph.call_sites.values()
     assert site.execution == "unknown" and site.syntax == ""

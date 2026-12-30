@@ -6,8 +6,8 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from tree_sitter import Node
-from tree_sitter_language_pack import get_parser
+from tree_sitter import Node, Parser
+from tree_sitter_language_pack import get_language
 
 from trailmark.models.edges import EdgeKind
 from trailmark.models.nodes import NodeKind, Parameter
@@ -18,7 +18,7 @@ from trailmark.query.api import QueryEngine
 
 
 def source(text: str, name: str = "sample") -> tuple[Source, Node]:
-    root = get_parser("python").parse(text.encode()).root_node
+    root = Parser(get_language("python")).parse(text.encode()).root_node
     return Source(root, f"{name}.py", "fixture"), root
 
 

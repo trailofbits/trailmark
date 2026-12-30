@@ -23,17 +23,18 @@ See [compiled binary evidence](binaries.md) for the target matrix and limits.
 
 Trailmark uses three sources of tree-sitter grammars.
 
-The Python bindings support tree-sitter 0.25.2 and 0.26.1. Version 0.26.0 has a
+The Python bindings support tree-sitter 0.25.2 through 0.27.x. Version 0.26.0 has a
 native Point lifetime regression and is excluded from the dependency range.
 
 **`tree-sitter-language-pack`** provides most languages. Trailmark requires
-`tree-sitter-language-pack` 1.25.2 or newer. The package downloads each grammar
-the first time it is used and caches it. Root-owned grammar caches are
-supported when they are not group- or other-writable, which lets a system-wide
-install share one read-only cache.
+`tree-sitter-language-pack` 1.25.2 or newer, below 2.3. Version 2.3 changes
+the C# and Dart grammars in ways that cause Trailmark to miss declarations.
+The package downloads grammars on first use and caches them. Root-owned grammar
+caches are supported when they are not group- or other-writable, which lets a
+system-wide install share one read-only cache.
 
-**`tree-sitter-sql`** provides the SQL grammar. It ships as a wheel dependency
-and does not use the language-pack cache.
+**Grammar wheels** supply the SQL grammar (`tree-sitter-sql`) and the Rust
+fallback (`tree-sitter-rust`). Both work without the language-pack cache.
 
 **Bundled grammars** ship as C sources inside Trailmark. See
 [below](#bundled-grammars) for build requirements. Grammar licenses, revisions
@@ -44,17 +45,24 @@ Rego uses a bundled grammar that accepts compound reference indices.
 
 Grammar downloads use the platform certificate store and honor `HTTPS_PROXY`.
 If the target machine cannot download grammars, populate the cache on a
-machine with the same platform and language-pack version, then copy it over.
-Run these commands with the Python executable from Trailmark's environment;
-`uv tool install` keeps that environment separate from your system Python.
+machine with the same platform and language-pack version. Run this script
+with the Python executable from Trailmark's environment. `uv tool install`
+keeps that environment separate from your system Python.
 
 ```bash
-python -c "import tree_sitter_language_pack as p; p.download_all(); print(p.cache_dir())"
+python - <<'PY'
+import tree_sitter_language_pack as languages
+
+pack = languages.Pack.new() if hasattr(languages, "Pack") else languages
+pack.download_all()
+print(pack.cache_dir())
+PY
 ```
 
-Copy the printed cache directory to the target machine's effective cache location.
-Find that location there with
-`python -c "import tree_sitter_language_pack as p; print(p.cache_dir())"`.
+Version 2 exposes the cache operations on a `Pack` instance. Version 1
+exposes them on the module. On the offline machine, omit `pack.download_all()`
+to print the destination. Copy the entire directory, including the checksum
+files, to that location in the default cache.
 
 ## Bundled grammars
 
@@ -85,9 +93,10 @@ Strict parsing rejects that diagnostic. A compiler failure's warning
 includes the exit status and stderr.
 
 If the bundled Rust grammar cannot be built or loaded, Trailmark logs one warning
-per process and parses Rust with the language-pack grammar instead. That scanner
-can misread Unicode inside block comments; install the build requirements above
-to restore the corrected scanner.
+per process and uses the prebuilt `tree-sitter-rust` wheel. This keeps Rust
+attributes and `verus!` invocations in the syntax tree shapes Trailmark expects.
+The wheel's scanner can misread Unicode inside block comments. Install the build
+requirements above to restore the corrected scanner.
 
 Compiled bindings are cached under a key derived from the compiled source
 contents, Python ABI, platform, and compiler options. When any of those change,

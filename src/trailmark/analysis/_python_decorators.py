@@ -871,7 +871,7 @@ def _returns_parameter(function: Node, returned: Node | None = None) -> bool:
 def _statements(function: Node) -> list[Node]:
     body = function.child_by_field_name("body")
     statements = [node for node in (body.named_children if body else []) if node.type != "comment"]
-    if statements and statements[0].type == "string":
+    if statements and statements[0].type in {"string", "docstring"}:
         return statements[1:]
     return statements
 

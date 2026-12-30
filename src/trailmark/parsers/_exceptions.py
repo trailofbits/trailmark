@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections.abc import Callable, Iterable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from tree_sitter import Node
 
@@ -70,6 +70,7 @@ _KINDS = {
     "python": {
         "raise_statement": ExceptionEventKind.RAISE,
         "except_clause": ExceptionEventKind.HANDLER,
+        "except_group_clause": ExceptionEventKind.HANDLER,
         "finally_clause": ExceptionEventKind.CLEANUP,
         "with_statement": ExceptionEventKind.CLEANUP,
     },
@@ -808,10 +809,30 @@ def _php_handler(node: Node) -> _Types:
     return _type_refs(target.named_children) if target is not None else ()
 
 
-def _python_handler(node: Node) -> _Types:
-    target = node.child_by_field_name("value")
+@dataclass(frozen=True)
+class _PythonHandler:
+    target: Node | None
+    alias: Node | None
+    is_group: bool
+
+
+def _python_handler_parts(node: Node) -> _PythonHandler:
+    """Return the exception type, alias and group flag across Python grammars."""
+    # Older grammars give except* a separate star token. Newer grammars
+    # use a distinct clause without a value field, or a splat for "except *".
+    group = node.type == "except_group_clause"
+    target = node.named_child(0) if group else node.child_by_field_name("value")
+    alias = None
     if target is not None and target.type == "as_pattern":
-        target = target.named_children[0] if target.named_children else None
+        alias = target.child_by_field_name("alias")
+        target = target.named_child(0)
+    if target is not None and target.type == "list_splat":
+        return _PythonHandler(target.child_by_field_name("expression"), alias, True)
+    return _PythonHandler(target, alias, group or any(c.type == "*" for c in node.children))
+
+
+def _python_handler(node: Node) -> _Types:
+    target = _python_handler_parts(node).target
     if target is not None and target.type == "tuple":
         return _type_refs(target.named_children)
     return _type_ref(target)
@@ -929,6 +950,11 @@ def _protected_region(
     return make_location(body, file_path) if body is not None else None
 
 
+def _python_group_clause(node: Node, event: ExceptionEvent, file_path: str) -> ExceptionEvent:
+    """Keep the serialized syntax stable when the grammar splits out except*."""
+    return replace(event, syntax="except_clause")
+
+
 def _dart_on_clause(node: Node, event: ExceptionEvent, file_path: str) -> ExceptionEvent:
     """An on-only Dart handler spans ``on Type { ... }`` around its type name."""
     begin, end = node.prev_sibling, node.next_named_sibling
@@ -993,6 +1019,7 @@ _HANDLER_TYPES: dict[str, Callable[[Node], _Types]] = {
     "objc": _catch_declaration,
 }
 _RESHAPERS: dict[tuple[str, str], Callable[[Node, ExceptionEvent, str], ExceptionEvent]] = {
+    ("python", "except_group_clause"): _python_group_clause,
     ("dart", "type_identifier"): _dart_on_clause,
     ("func", "try_statement"): _func_catch,
 }

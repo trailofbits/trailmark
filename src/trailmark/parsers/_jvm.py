@@ -187,6 +187,17 @@ def _shadowed(receiver: Node, name: str, extra: dict[str, set[int]]) -> bool:
     return False
 
 
+def java_modifiers(node: Node) -> set[str]:
+    """Read Java keywords as tokens or named visibility and modifier nodes."""
+    return {
+        node_text(flag)
+        for child in node.named_children
+        if child.type == "modifiers"
+        for flag in child.children
+        if not flag.is_named or flag.type in {"visibility", "modifier"}
+    }
+
+
 def java_bases(node: Node) -> Iterator[tuple[EdgeKind, str]]:
     """Yield each written base name before any graph-wide name inference."""
     for clause in node.named_children:

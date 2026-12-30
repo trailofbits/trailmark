@@ -19,7 +19,7 @@ from trailmark.models.graph import CodeGraph
 from trailmark.models.nodes import SourceLocation
 from trailmark.parsers._binding_index import syntax_nodes
 from trailmark.parsers._common import make_location, node_text
-from trailmark.parsers._exceptions import _span
+from trailmark.parsers._exceptions import _python_handler_parts, _span
 
 _CLAUSES = frozenset(
     {
@@ -123,7 +123,7 @@ def _match(
         return "all"
     if language in {"javascript", "typescript", "julia", "func", "tact"}:
         return "all"
-    if language == "python" and any(c.type == "*" for c in node.children):
+    if language == "python" and _python_handler_parts(node).is_group:
         # A partially handled ExceptionGroup can still escape.
         return "unknown"
     if language in {"c_sharp", "vb"} and (
@@ -159,8 +159,7 @@ def _binding(node: Node, language: str) -> str | None:
     if language == "kotlin":
         name = next((c for c in node.named_children if c.type == "simple_identifier"), None)
     elif language == "python":
-        value = node.child_by_field_name("value")
-        name = value.child_by_field_name("alias") if value else None
+        name = _python_handler_parts(node).alias
     elif language == "c_sharp":
         decl = next((c for c in node.named_children if c.type == "catch_declaration"), None)
         name = decl.child_by_field_name("name") if decl else None
@@ -277,6 +276,8 @@ def collect_structured_errors(root: Node, path: str, graph: CodeGraph) -> None:
         return
     syntax = {"catch": "try_statement", "on_clause": "type_identifier"}
     types = frozenset(syntax.get(e.syntax, e.syntax) for _, e in clauses.values())
+    if "except_clause" in types:
+        types |= {"except_group_clause"}
     exits: dict[str, list[HandlerExit]] = defaultdict(list)
     for node in syntax_nodes(root, types):
         item = clauses.get(_location(node, path))

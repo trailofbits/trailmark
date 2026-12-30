@@ -145,6 +145,27 @@ def fail():
     assert [p.outcome for p in paths] == ["unknown_handler_exit", "graph_boundary"]
 
 
+@pytest.mark.parametrize("keyword", ["except*", "except *"])
+def test_python_exception_group_alias_keeps_partial_dispatch(tmp_path: Path, keyword: str) -> None:
+    graph = _graph(
+        tmp_path,
+        "py",
+        f"""
+def fail():
+    try: raise ExceptionGroup("bad", [TypeError(), KeyError()])
+    {keyword} (TypeError, ValueError) as caught:
+        raise caught
+""",
+    )
+    unit = graph.nodes["app:fail"]
+    (branch,) = unit.branches
+    (handler,) = [e for e in unit.exception_events if e.kind == ExceptionEventKind.HANDLER]
+    assert branch.condition == handler.syntax == "except_clause"
+    assert [t.name for t in handler.types] == ["TypeError", "ValueError"]
+    paths = [p for p in _paths(graph, "fail") if p.origin == 0]
+    assert _actions(paths) == ["throw catch rethrow", "throw possible_bypass"]
+
+
 def test_python_nested_owner_is_not_protected_by_outer_try(tmp_path: Path) -> None:
     graph = _graph(
         tmp_path,

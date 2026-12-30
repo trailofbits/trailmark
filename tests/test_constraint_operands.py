@@ -7,7 +7,8 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from tree_sitter_language_pack import get_parser
+from tree_sitter import Parser
+from tree_sitter_language_pack import get_language
 
 from trailmark.models import CodeEdge, CodeUnit, EdgeKind, NodeKind, ParseDiagnostic, SourceLocation
 from trailmark.parse import parse_file
@@ -332,7 +333,7 @@ def test_func_argument_groups_do_not_hide_or_invent_operands(
 
 def test_callee_receiver_unwraps_the_solidity_function_expression() -> None:
     data = b"contract C { function run() external { thing.act(7); } }"
-    root = get_parser("solidity").parse(data).root_node
+    root = Parser(get_language("solidity")).parse(data).root_node
     start = data.index(b"thing")
     call = root.named_descendant_for_byte_range(start, start + len(b"thing.act(7)"))
     assert call is not None
@@ -360,7 +361,7 @@ def test_incomplete_call_spans_cannot_borrow_an_enclosing_invocation(
     }[missing]
     graph.call_sites.clear()
     graph.edges = [replace(edge, location=location)]
-    root = get_parser("solidity").parse(data).root_node
+    root = Parser(get_language("solidity")).parse(data).root_node
     collect_call_sites(root, str(path), graph, source=data)
     (site,) = graph.call_sites.values()
     assert site.execution == "unknown"
@@ -388,7 +389,7 @@ def test_clean_retry_preserves_only_its_own_syntax_errors(
     location = SourceLocation(str(original), 1, 1, 0, 1)
     graph.parse_diagnostics.append(ParseDiagnostic("python", "python", location, kind, "test"))
     graph.call_sites.clear()
-    root = get_parser("python").parse(data).root_node
+    root = Parser(get_language("python")).parse(data).root_node
     collect_call_sites(root, str(path), graph, source=data)
     (site,) = graph.call_sites.values()
     assert ("source_parse_errors" in site.gaps) == expected
@@ -402,7 +403,7 @@ def test_unsupported_statement_locations_preserve_an_explicit_arity_gap(tmp_path
     path.write_bytes(data)
     graph = parse_file(str(path), "c_sharp")
     graph.call_sites.clear()
-    root = get_parser("c_sharp").parse(data).root_node
+    root = Parser(get_language("c_sharp")).parse(data).root_node
     pending = [root]
     while (node := pending.pop()).type != "expression_statement":
         pending.extend(node.named_children)
@@ -450,7 +451,9 @@ def test_signature_evidence_is_never_borrowed_from_another_file(tmp_path: Path) 
         location=replace(own.location, file_path=str(tmp_path / "other.py")),
     )
     graph.nodes[foreign.id] = foreign
-    collect_call_sites(get_parser("python").parse(data).root_node, str(path), graph, source=data)
+    collect_call_sites(
+        Parser(get_language("python")).parse(data).root_node, str(path), graph, source=data
+    )
     assert "app:caller" in graph.parameter_bindings
     assert "other:caller" not in graph.parameter_bindings
 
@@ -463,7 +466,7 @@ def test_statement_locations_retain_the_invocations_operands(tmp_path: Path) -> 
     path.write_bytes(data)
     graph = parse_file(str(path), "cpp")
     graph.call_sites.clear()
-    root = get_parser("cpp").parse(data).root_node
+    root = Parser(get_language("cpp")).parse(data).root_node
     pending = [root]
     while (node := pending.pop()).type != "expression_statement":
         pending.extend(node.named_children)
@@ -520,7 +523,7 @@ def test_collection_uses_the_complete_parse_time_source(tmp_path: Path, bom: boo
     path.write_bytes(data)
     graph = parse_file(str(path), "python")
     graph.call_sites.clear()
-    root = get_parser("python").parse(data).root_node
+    root = Parser(get_language("python")).parse(data).root_node
     if not bom:
         path.unlink()  # The tree already retains all bytes, so no file read is needed.
     collect_call_sites(root, str(path), graph)
@@ -546,7 +549,9 @@ def test_unlocated_calls_retain_uncertainty_and_other_files_are_ignored(tmp_path
             CodeEdge("app:caller", "target", EdgeKind.CALLS, location=other),
         ]
     )
-    collect_call_sites(get_parser("python").parse(data).root_node, str(path), graph, source=data)
+    collect_call_sites(
+        Parser(get_language("python")).parse(data).root_node, str(path), graph, source=data
+    )
     (site,) = graph.call_sites.values()
     assert site.caller_id == "app:caller"
     assert site.execution == "unknown"
@@ -560,5 +565,7 @@ def test_legacy_csharp_spelling_gets_canonical_site_language(tmp_path: Path) -> 
     graph = parse_file(str(path), "c_sharp")
     graph.call_sites.clear()
     graph.language = "csharp"
-    collect_call_sites(get_parser("c_sharp").parse(data).root_node, str(path), graph, source=data)
+    collect_call_sites(
+        Parser(get_language("c_sharp")).parse(data).root_node, str(path), graph, source=data
+    )
     assert {site.language for site in graph.call_sites.values()} == {"c_sharp"}

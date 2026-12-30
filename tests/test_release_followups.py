@@ -189,7 +189,9 @@ def test_returned_call_is_indirect(tmp_path: Path, extension: str) -> None:
 
 
 @pytest.mark.mutation_fast
-@pytest.mark.parametrize("conditional", ["if flag:", "for _ in [1]:"])
+@pytest.mark.parametrize(
+    "conditional", ["if flag:", "for _ in [1]:", "try: pass\n except* ValueError:"]
+)
 def test_python_conditional_parameter_rebinding(tmp_path: Path, conditional: str) -> None:
     graph = _graph(
         tmp_path, f"def run(f, flag):\n {conditional}\n  def f(): pass\n return f()\n", "py"

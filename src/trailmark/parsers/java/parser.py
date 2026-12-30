@@ -40,7 +40,7 @@ from trailmark.parsers._declarations import (
     callable_scope,
 )
 from trailmark.parsers._evidence import collect_source_evidence
-from trailmark.parsers._jvm import explicit_imports, java_bases
+from trailmark.parsers._jvm import explicit_imports, java_bases, java_modifiers
 from trailmark.parsers._nesting import bounded_nesting
 from trailmark.parsers._walk import walk_owned
 from trailmark.parsers.java._records import RecordScope, guard_implicit_methods
@@ -188,7 +188,7 @@ def _extract_class(
     class_id = f"{parent_id}.{class_name}" if parent_id else f"{module_id}:{class_name}"
     kind = _CLASS_NODE_KINDS.get(node.type, NodeKind.CLASS)
     location = make_location(node, file_path)
-    flags = _modifiers(node)
+    flags = java_modifiers(node)
     record = node.type == "record_declaration"
     if (
         record
@@ -902,17 +902,6 @@ def _package_of(graph: CodeGraph, ident: str) -> str:
     return str(dict(module.attributes).get("java_package", "")) if module is not None else ""
 
 
-def _modifiers(node: Node) -> set[str]:
-    # Some grammars wrap the keyword in a named visibility or modifier node.
-    return {
-        node_text(flag)
-        for child in node.named_children
-        if child.type == "modifiers"
-        for flag in child.children
-        if not flag.is_named or flag.type in {"visibility", "modifier"}
-    }
-
-
 def _package_private(node: Node, flags: set[str]) -> bool:
     owner = node.parent.parent if node.parent is not None else None
     return not flags & {"public", "protected", "private"} and (
@@ -1022,7 +1011,7 @@ def _function_unit(
     node: Node, file_path: str, *, func_id: str, func_name: str, kind: NodeKind
 ) -> tuple[CodeUnit, list[tuple[str, Node]]]:
     params = _extract_parameters(node)
-    flags = _modifiers(node)
+    flags = java_modifiers(node)
     return_type = _extract_return_type(node)
     body = node.child_by_field_name("body")
     branches, exception_types, calls = _walk_body(
